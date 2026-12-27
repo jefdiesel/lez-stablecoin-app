@@ -4,20 +4,25 @@ mod admin;
 mod close;
 mod debt;
 mod decode;
+mod display;
 mod freeze;
 mod health;
+mod insight;
 mod plan;
 mod position;
 mod program;
 mod projection;
 mod quote;
 mod request;
+pub mod risk;
 mod withdraw;
 
 mod actors;
 
 #[cfg(test)]
 mod health_tests;
+#[cfg(test)]
+mod risk_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -37,6 +42,10 @@ pub use decode::{
 };
 pub use freeze::{freeze_plan, unfreeze_plan};
 pub use health::position_health;
+pub use insight::{
+    holds_position, operation_preview, position_overview, position_projection, protocol_state,
+    DEFAULT_ALLOWANCE_MILLISECONDS, DEFAULT_WARNING_MARGIN,
+};
 pub use plan::{
     accrue_stability_fee_plan, deposit_collateral_plan, initialize_program_plan,
     open_position_plan, position_addresses, refresh_globals_plan, repay_debt_plan,
@@ -51,8 +60,9 @@ pub use request::{
     CurrentGlobalStateRequest, DecodePositionRequest, DecodeProtocolParametersRequest,
     DecodeRedemptionPriceStateRequest, DecodeStabilityFeeAccumulatorRequest,
     DepositCollateralPlanRequest, FreezeAuthorityPlanRequest, GenerateDebtPlanRequest,
-    InitializeProgramPlanRequest, OpenPositionPlanRequest, PositionAddressesRequest,
-    PositionHealthRequest, PositionInfoRequest, ProgramInfoRequest,
+    InitializeProgramPlanRequest, OpenPositionPlanRequest, OperationPreviewRequest,
+    PositionAddressesRequest, PositionHealthRequest, PositionInfoRequest, PositionOverviewRequest,
+    PositionProjectionRequest, ProgramInfoRequest, ProtocolStateRequest,
     RedemptionRateUpdateQuoteRequest, RefreshGlobalsPlanRequest, RepayDebtPlanRequest,
     SetAdminPlanRequest, SetControllerGainsPlanRequest, SetDebtLimitsPlanRequest,
     SetFreezeAuthorityPlanRequest, SetMarketPriceOraclePlanRequest,

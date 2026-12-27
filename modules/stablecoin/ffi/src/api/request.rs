@@ -319,6 +319,64 @@ pub struct SetDebtLimitsPlanRequest {
     pub debt_ceiling: Value,
 }
 
+/// Protocol state for display. `twap_oracle_program_id` comes from the host.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolStateRequest {
+    pub stablecoin_program_id: String,
+    pub twap_oracle_program_id: Option<String>,
+    pub engine: AccountRead,
+    pub market_price_oracle: AccountRead,
+    pub clock: AccountRead,
+}
+
+/// `warning_margin` is fixed point (`10^27` is 100 percentage points).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionOverviewRequest {
+    pub stablecoin_program_id: String,
+    pub owner_id: String,
+    pub position: AccountRead,
+    pub engine: AccountRead,
+    pub clock: AccountRead,
+    pub warning_margin: Option<Value>,
+    pub allowance_milliseconds: Option<Value>,
+}
+
+/// `operation` is `open`, `deposit`, `withdraw`, `mint` or `repay`. Collateral and
+/// stablecoin amounts apply where the operation uses them; `open` takes both.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationPreviewRequest {
+    pub stablecoin_program_id: String,
+    pub owner_id: String,
+    pub operation: String,
+    pub collateral_amount: Option<Value>,
+    pub stablecoin_amount: Option<Value>,
+    pub user_collateral_holding_id: Option<String>,
+    pub user_collateral_holding: Option<AccountRead>,
+    pub user_stablecoin_holding_id: Option<String>,
+    pub user_stablecoin_holding: Option<AccountRead>,
+    pub position: AccountRead,
+    pub engine: AccountRead,
+    pub clock: AccountRead,
+    pub warning_margin: Option<Value>,
+    pub allowance_milliseconds: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionProjectionRequest {
+    pub stablecoin_program_id: String,
+    pub owner_id: String,
+    pub position: AccountRead,
+    pub engine: AccountRead,
+    pub clock: AccountRead,
+    pub horizon_milliseconds: Value,
+    pub samples: Option<Value>,
+    pub warning_margin: Option<Value>,
+}
+
 // Older callers may explicitly select position zero. Reject any other selector:
 // accepting it would operate on a different position than the caller requested.
 fn zero_nonce<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {

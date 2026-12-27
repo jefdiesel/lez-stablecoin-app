@@ -9,10 +9,11 @@ use crate::api::{
     self, AccrueStabilityFeePlanRequest, CurrentGlobalStateRequest, DecodePositionRequest,
     DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
     DecodeStabilityFeeAccumulatorRequest, DepositCollateralPlanRequest,
-    InitializeProgramPlanRequest, OpenPositionPlanRequest, PositionAddressesRequest,
-    PositionInfoRequest, ProgramInfoRequest, RedemptionRateUpdateQuoteRequest,
-    RefreshGlobalsPlanRequest, RepayDebtPlanRequest, StablecoinResult,
-    UpdateRedemptionRatePlanRequest,
+    InitializeProgramPlanRequest, OpenPositionPlanRequest, OperationPreviewRequest,
+    PositionAddressesRequest, PositionInfoRequest, PositionOverviewRequest,
+    PositionProjectionRequest, ProgramInfoRequest, ProtocolStateRequest,
+    RedemptionRateUpdateQuoteRequest, RefreshGlobalsPlanRequest, RepayDebtPlanRequest,
+    StablecoinResult, UpdateRedemptionRatePlanRequest,
 };
 
 #[derive(Serialize)]
@@ -100,6 +101,58 @@ pub unsafe extern "C" fn stablecoin_read_public_account(
 ) -> *mut c_char {
     // SAFETY: Forwarded from this function's caller contract.
     unsafe { call(request_json, crate::public_account::read_public_account) }
+}
+
+#[unsafe(no_mangle)]
+/// Describes the protocol for display: yearly rates, price feed age, blocked actions.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_protocol_state(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<ProtocolStateRequest>(request_json, api::protocol_state) }
+}
+
+#[unsafe(no_mangle)]
+/// Describes one position: ratio, margin, maximum withdraw and mint, payoff.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_position_overview(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<PositionOverviewRequest>(request_json, api::position_overview) }
+}
+
+#[unsafe(no_mangle)]
+/// Previews one operation at the clock's time without building a transaction.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_operation_preview(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<OperationPreviewRequest>(request_json, api::operation_preview) }
+}
+
+#[unsafe(no_mangle)]
+/// Projects a position's ratio over a horizon at the current rates.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_position_projection(
+    request_json: *const c_char,
+) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<PositionProjectionRequest>(request_json, api::position_projection) }
+}
+
+#[unsafe(no_mangle)]
+/// Tells whether an account holds a position of this program.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_holds_position(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<DecodePositionRequest>(request_json, api::holds_position) }
 }
 
 #[unsafe(no_mangle)]

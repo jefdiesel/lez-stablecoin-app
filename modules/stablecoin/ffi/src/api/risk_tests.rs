@@ -1,0 +1,545 @@
+//! Boundaries of the risk arithmetic. Each maximum is checked against the program's
+//! own answer at the value and one past it.
+
+use alloy_primitives::U512;
+use serde_json::{json, Value};
+use stablecoin_core::{
+    math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS as WINDOW, Engine, Position, StablecoinState,
+    FIXED_POINT_ONE as ONE,
+};
+use twap_oracle_core::{OraclePrice, OracleState};
+
+use super::{
+    risk::*,
+    test_support::{clock, engine, engine_read, id, read, ORACLE, PROGRAM, TOKEN},
+    *,
+};
+use crate::{account::account_id_hex, AccountRead};
+use lee_core::account::Actor;
+
+const NOW: u64 = 1_000;
+const DAY: u64 = 86_400_000;
+/// About 4.8% a year.
+const FEE: u128 = ONE + 1_500_000_000_000_000;
+
+fn protocol(ratio: u128, fee: u128, rate: u128) -> Engine {
+    let mut e = engine();
+    e.parameters.minimum_collateralization_ratio = ratio;
+    e.parameters.stability_fee_per_millisecond = fee;
+    e.redemption.redemption_rate_per_millisecond = rate;
+    e
+}
+
+fn held(collateral: u128, normalized_debt: u128) -> Holdings {
+    Holdings {
+        collateral,
+        normalized_debt,
+    }
+}
+
+fn violation(e: &Engine, h: Holdings, operation: Operation, at: u64) -> Option<&'static str> {
+    outcome(e, h, operation, at).unwrap().violation
+}
+
+#[test]
+fn a_ratio_equal_to_the_minimum_is_healthy_and_one_unit_less_is_not() {
+    let e = protocol(ONE * 3 / 2, ONE, ONE);
+    let p = prices(&e, NOW).unwrap();
+    let at = standing(held(150, 100), p, ONE * 3 / 2).unwrap();
+    assert!(at.is_healthy);
+    assert_eq!(at.ratio, Some(U512::from(ONE * 3 / 2)));
+    assert_eq!(at.price_at_minimum, Some(U512::from(ONE)));
+    let under = standing(held(149, 100), p, ONE * 3 / 2).unwrap();
+    assert!(!under.is_healthy);
+    assert!(under.ratio.unwrap() < U512::from(ONE * 3 / 2));
+}
+
+#[test]
+fn without_debt_there_is_no_ratio_and_all_collateral_is_free() {
+    let mut e = protocol(ONE * 3 / 2, FEE, ONE);
+    let s = standing(held(7, 0), prices(&e, NOW).unwrap(), ONE * 3 / 2).unwrap();
+    assert_eq!((s.ratio, s.price_at_minimum), (None, None));
+    assert!(s.is_healthy && s.debt.is_zero());
+    e.parameters.is_frozen = true;
+    let most = maximum_withdrawal(&e, held(7, 0), NOW).unwrap();
+    assert_eq!((most.amount, most.limit), (7, Limit::None));
+    assert_eq!(
+        time_to_minimum(&e, held(7, 0), NOW, MAXIMUM_HORIZON_MILLISECONDS).unwrap(),
+        None
+    );
+}
+
+/// Odd sizes, fees and prices, so that every division leaves a remainder.
+fn cases() -> Vec<(Engine, Holdings, u64)> {
+    let mut all = Vec::new();
+    for ratio in [ONE * 11 / 10, ONE * 3 / 2, ONE / 7 * 13] {
+        for fee in [ONE, FEE, ONE + 21_965_000_000_000_000] {
+            for rate in [
+                ONE,
+                ONE + 9_999_999_999_999_999,
+                ONE - 9_999_999_999_999_999,
+            ] {
+                for price in [ONE, ONE / 3, ONE * 7 + 13, 1_000_000_007] {
+                    for elapsed in [0, 1, 12_345_678, WINDOW, WINDOW * 3] {
+                        for debt in [1, 99, 1_000_003, 10_u128.pow(21) + 7] {
+                            let mut e = protocol(ratio, fee, rate);
+                            e.fee.accumulated_rate_at_last_accrual = ONE * 5 / 4 + 1;
+                            e.fee.total_normalized_debt = debt;
+                            e.redemption.redemption_price_at_last_update = price;
+                            all.push((e, held(debt * 9 + 5, debt), NOW + elapsed));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+#[test]
+fn the_price_at_the_minimum_passes_and_the_next_one_does_not() {
+    for (e, h, at) in cases() {
+        let minimum = e.parameters.minimum_collateralization_ratio;
+        let mut p = prices(&e, at).unwrap();
+        p.redemption_price = standing(h, p, minimum).unwrap().price_at_minimum.unwrap();
+        assert!(standing(h, p, minimum).unwrap().is_healthy);
+        p.redemption_price += U512::ONE;
+        assert!(!standing(h, p, minimum).unwrap().is_healthy);
+    }
+}
+
+#[test]
+fn the_ratio_agrees_with_the_program_on_every_case() {
+    for (e, h, at) in cases() {
+        let minimum = e.parameters.minimum_collateralization_ratio;
+        let s = standing(h, prices(&e, at).unwrap(), minimum).unwrap();
+        assert_eq!(s.is_healthy, s.ratio.unwrap() >= U512::from(minimum));
+    }
+}
+
+#[test]
+fn the_maximum_withdrawal_is_accepted_and_one_more_is_rejected() {
+    for (e, h, at) in cases() {
+        let amount = maximum_withdrawal(&e, h, at).unwrap().amount;
+        if amount == 0 {
+            continue;
+        }
+        assert_eq!(violation(&e, h, Operation::Withdraw { amount }, at), None);
+        let past = Operation::Withdraw { amount: amount + 1 };
+        assert!(violation(&e, h, past, at).is_some());
+    }
+}
+
+#[test]
+fn the_maximum_mint_is_accepted_and_one_more_is_rejected() {
+    let mut accepted = 0;
+    for (mut e, h, at) in cases() {
+        for ceiling in [u128::MAX, 5_000_000] {
+            e.parameters.debt_ceiling = ceiling;
+            let most = maximum_mint(&e, h, at).unwrap();
+            let past = Operation::Mint {
+                amount: most.amount + 1,
+            };
+            let expected = match most.limit {
+                Limit::Ratio => "position_undercollateralized",
+                Limit::DebtCeiling => "debt_ceiling_exceeded",
+                other => panic!("unexpected {other:?}"),
+            };
+            // Past the ratio limit the ceiling may be broken as well, and it is
+            // checked first.
+            let found = violation(&e, h, past, at).unwrap();
+            assert!(found == expected || found == "debt_ceiling_exceeded");
+            if most.amount != 0 {
+                accepted += 1;
+                let exact = Operation::Mint {
+                    amount: most.amount,
+                };
+                assert_eq!(violation(&e, h, exact, at), None);
+            }
+        }
+    }
+    assert!(accepted > 100, "only {accepted} cases had room to mint");
+}
+
+#[test]
+fn minting_respects_the_minimum_debt_on_both_sides() {
+    let mut e = protocol(ONE * 3 / 2, ONE, ONE);
+    e.fee.accumulated_rate_at_last_accrual = ONE * 4 / 3;
+    e.parameters.minimum_debt_amount = 100;
+    let h = held(1_000, 0);
+    let least = minimum_mint(&e, h, NOW).unwrap().unwrap();
+    assert_eq!(
+        violation(&e, h, Operation::Mint { amount: least }, NOW),
+        None
+    );
+    let under = Operation::Mint { amount: least - 1 };
+    assert_eq!(violation(&e, h, under, NOW), Some("debt_below_minimum"));
+    // 149 of collateral supports 99 of debt, one less than allowed.
+    let small = maximum_mint(&e, held(149, 0), NOW).unwrap();
+    assert_eq!((small.amount, small.limit), (0, Limit::DebtFloor));
+    // Once above the floor any top-up will do.
+    assert_eq!(minimum_mint(&e, held(1_000, 80), NOW).unwrap(), Some(1));
+}
+
+#[test]
+fn frozen_blocks_the_three_operations_the_program_blocks() {
+    let mut e = protocol(ONE * 3 / 2, ONE, ONE);
+    e.parameters.is_frozen = true;
+    let h = held(1_000, 100);
+    let frozen = Some("protocol_frozen");
+    let open = Operation::Open {
+        collateral: 10,
+        mint: 0,
+    };
+    assert_eq!(violation(&e, held(0, 0), open, NOW), frozen);
+    assert_eq!(violation(&e, h, Operation::Mint { amount: 1 }, NOW), frozen);
+    assert_eq!(
+        violation(&e, h, Operation::Withdraw { amount: 1 }, NOW),
+        frozen
+    );
+    for allowed in [
+        Operation::Deposit { amount: 1 },
+        Operation::Repay { maximum: 100 },
+    ] {
+        assert_eq!(violation(&e, h, allowed, NOW), None);
+    }
+    let free = Operation::Withdraw { amount: 10 };
+    assert_eq!(violation(&e, held(10, 0), free, NOW), None);
+    assert_eq!(maximum_mint(&e, h, NOW).unwrap().limit, Limit::Frozen);
+    assert_eq!(maximum_withdrawal(&e, h, NOW).unwrap().limit, Limit::Frozen);
+}
+
+#[test]
+fn the_payoff_clears_the_debt_and_one_less_does_not() {
+    for (e, h, at) in cases() {
+        let cost = payoff(&e, h, at).unwrap().unwrap();
+        let full = outcome(&e, h, Operation::Repay { maximum: cost }, at).unwrap();
+        assert_eq!(full.after.unwrap().normalized_debt, 0);
+        assert_eq!((full.burned, full.violation), (cost, None));
+        let more = Operation::Repay { maximum: cost + 9 };
+        assert_eq!(outcome(&e, h, more, at).unwrap().burned, cost);
+        let less = Operation::Repay { maximum: cost - 1 };
+        assert_ne!(
+            outcome(&e, h, less, at)
+                .unwrap()
+                .after
+                .unwrap()
+                .normalized_debt,
+            0
+        );
+        let debt = standing(h, prices(&e, at).unwrap(), ONE * 2).unwrap().debt;
+        assert_eq!(debt, U512::from(cost), "shown debt is the cost to clear it");
+    }
+}
+
+#[test]
+fn the_largest_partial_repayment_keeps_the_minimum_debt() {
+    for (mut e, h, at) in cases() {
+        e.parameters.minimum_debt_amount = 90;
+        let Some(maximum) = maximum_partial_repayment(&e, h, at).unwrap() else {
+            assert!(h.normalized_debt <= 99);
+            continue;
+        };
+        assert_eq!(violation(&e, h, Operation::Repay { maximum }, at), None);
+        let past = Operation::Repay {
+            maximum: maximum + 1,
+        };
+        assert_eq!(violation(&e, h, past, at), Some("debt_below_minimum"));
+    }
+}
+
+#[test]
+fn impossible_amounts_have_no_after_state() {
+    let e = protocol(ONE * 3 / 2, ONE, ONE);
+    let too_much = outcome(&e, held(5, 1), Operation::Withdraw { amount: 6 }, NOW).unwrap();
+    assert_eq!(too_much.after, None);
+    assert_eq!(
+        too_much.violation,
+        Some("withdraw_amount_exceeds_collateral")
+    );
+    let full = held(u128::MAX, 0);
+    let over = outcome(&e, full, Operation::Deposit { amount: 1 }, NOW).unwrap();
+    assert_eq!(over.violation, Some("collateral_amount_overflow"));
+}
+
+#[test]
+fn the_time_to_the_minimum_is_exact_to_the_millisecond() {
+    for (fee, rate, collateral) in [
+        (FEE, ONE, 1_501),
+        (FEE, ONE, 1_600),
+        (ONE, ONE + 3_000_000_000_000_000, 1_550),
+        (FEE, ONE - 500_000_000_000_000, 1_520),
+        // Well past the first seven days.
+        (FEE, ONE + 1_000_000_000_000_000, 2_000),
+    ] {
+        let e = protocol(ONE * 3 / 2, fee, rate);
+        let h = held(collateral * 1_000_000, 1_000_000_000);
+        let minimum = ONE * 3 / 2;
+        let time = time_to_minimum(&e, h, NOW, MAXIMUM_HORIZON_MILLISECONDS)
+            .unwrap()
+            .unwrap();
+        let healthy = |elapsed| {
+            let p = Future::new(&e, NOW).advance_to(NOW + elapsed).unwrap();
+            standing(h, p, minimum).unwrap().is_healthy
+        };
+        assert!(healthy(time - 1) && !healthy(time), "{collateral}: {time}");
+        // The search limit is inclusive.
+        assert_eq!(time_to_minimum(&e, h, NOW, time).unwrap(), Some(time));
+        assert_eq!(time_to_minimum(&e, h, NOW, time - 1).unwrap(), None);
+        if time <= WINDOW {
+            // Inside the window the program itself agrees, with no assumption.
+            assert!(
+                !standing(h, prices(&e, NOW + time).unwrap(), minimum)
+                    .unwrap()
+                    .is_healthy
+            );
+        }
+    }
+}
+
+#[test]
+fn a_position_below_the_minimum_reaches_it_now_and_an_improving_one_never() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let year = 365 * DAY;
+    assert_eq!(
+        time_to_minimum(&e, held(149, 100), NOW, year).unwrap(),
+        Some(0)
+    );
+    let falling = protocol(ONE * 3 / 2, FEE, ONE - 3_000_000_000_000_000);
+    assert_eq!(
+        time_to_minimum(&falling, held(150, 100), NOW, year).unwrap(),
+        None
+    );
+    let still = protocol(ONE * 3 / 2, ONE, ONE);
+    assert_eq!(
+        time_to_minimum(&still, held(150, 100), NOW, year).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn the_future_is_the_programs_projection_until_the_window_ends_and_keeps_moving() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE + 1_000_000_000_000_000);
+    for elapsed in [0, 1, DAY, WINDOW] {
+        assert_eq!(
+            Future::new(&e, NOW).advance_to(NOW + elapsed).unwrap(),
+            prices(&e, NOW + elapsed).unwrap()
+        );
+    }
+    let later = Future::new(&e, NOW).advance_to(NOW + 30 * DAY).unwrap();
+    let flat = prices(&e, NOW + 30 * DAY).unwrap();
+    assert!(later.accumulator > flat.accumulator);
+    assert!(later.redemption_price > flat.redemption_price);
+
+    // With the window long gone, drift restarts now from the paused value.
+    let now = NOW + WINDOW * 4;
+    let mut paused = Future::new(&e, now);
+    assert_eq!(paused.advance_to(now).unwrap(), prices(&e, now).unwrap());
+    assert!(paused.advance_to(now + DAY).unwrap().accumulator > flat.accumulator);
+}
+
+#[test]
+fn yearly_rates_compound() {
+    assert_eq!(annualized(ONE), Some(ONE));
+    let fee = annualized(FEE).unwrap();
+    // e^(1.5e-12 * 31_536_000_000) = e^0.047304 = 1.04844...
+    assert!(fee > ONE / 100_000 * 104_843 && fee < ONE / 100_000 * 104_845);
+    assert!(annualized(ONE - 1_500_000_000_000_000).unwrap() < ONE);
+    assert_eq!(annualized(u128::MAX), None);
+}
+
+// ---- the JSON surface ----
+
+fn position(h: Holdings) -> AccountRead {
+    read(
+        Actor::new(id(7), PROGRAM),
+        StablecoinState::Position(Position {
+            token_program_id: TOKEN,
+            collateral_definition_id: id(4),
+            collateral_amount: h.collateral,
+            normalized_debt_amount: h.normalized_debt,
+            pending_burn: None,
+        })
+        .encode(),
+    )
+}
+
+fn preview(e: Engine, h: Holdings, operation: &str, amounts: (u128, u128)) -> Value {
+    operation_preview(OperationPreviewRequest {
+        stablecoin_program_id: account_id_hex(PROGRAM),
+        owner_id: account_id_hex(id(7)),
+        operation: operation.into(),
+        collateral_amount: Some(json!(amounts.0.to_string())),
+        stablecoin_amount: Some(json!(amounts.1.to_string())),
+        user_collateral_holding_id: None,
+        user_collateral_holding: None,
+        user_stablecoin_holding_id: None,
+        user_stablecoin_holding: None,
+        position: if operation == "open" {
+            read(Actor::new(id(7), PROGRAM), vec![])
+        } else {
+            position(h)
+        },
+        engine: engine_read(e),
+        clock: clock(NOW),
+        warning_margin: None,
+        allowance_milliseconds: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_preview_states_before_after_and_the_broken_rule() {
+    let e = protocol(ONE * 3 / 2, ONE, ONE);
+    let ok = preview(e.clone(), held(400, 100), "mint", (0, 100));
+    assert_eq!(ok["before"]["ratioPercent"], "400.00");
+    assert_eq!(ok["after"]["ratioPercent"], "200.00");
+    assert_eq!(ok["after"]["marginPercent"], "50.00");
+    assert_eq!(ok["after"]["redemptionPriceAtMinimumText"], "1.333333");
+    assert_eq!(ok["after"]["redemptionPriceRisePercent"], "33.33");
+    assert_eq!(
+        (&ok["allowed"], &ok["needsWarning"]),
+        (&json!(true), &json!(false))
+    );
+    let over = preview(e.clone(), held(400, 100), "withdraw", (251, 0));
+    assert_eq!(over["violation"], "position_undercollateralized");
+    assert_eq!(over["after"]["status"], "below_minimum");
+    let open = preview(e, held(0, 0), "open", (300, 100));
+    assert_eq!(open["before"], Value::Null);
+    assert_eq!(open["after"]["ratioPercent"], "300.00");
+}
+
+#[test]
+fn the_warning_margin_includes_its_own_edge() {
+    let e = protocol(ONE * 3 / 2, ONE, ONE);
+    let at = preview(e.clone(), held(300, 100), "withdraw", (130, 0));
+    assert_eq!(at["after"]["ratioPercent"], "170.00");
+    assert_eq!(
+        (&at["after"]["status"], &at["needsWarning"]),
+        (&json!("warning"), &json!(true))
+    );
+    let above = preview(e.clone(), held(300, 100), "withdraw", (129, 0));
+    assert_eq!(above["needsWarning"], false);
+    // Adding collateral to a thin position is not something to warn about.
+    let deposit = preview(e, held(160, 100), "deposit", (1, 0));
+    assert_eq!(
+        (&deposit["after"]["status"], &deposit["needsWarning"]),
+        (&json!("warning"), &json!(false))
+    );
+}
+
+#[test]
+fn an_exact_maximum_is_flagged_when_the_fee_will_break_it() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let h = held(1_500 * 10_u128.pow(18), 1);
+    let most = maximum_mint(&e, h, NOW).unwrap().amount;
+    let exact = preview(e.clone(), h, "mint", (0, most));
+    assert_eq!(exact["allowed"], true);
+    assert_eq!(exact["violationLater"], "position_undercollateralized");
+    let overview = overview(e.clone(), h);
+    let suggested = overview["mint"]["suggested"].as_str().unwrap();
+    assert_eq!(overview["mint"]["exact"], most.to_string());
+    let safe = preview(e, h, "mint", (0, suggested.parse().unwrap()));
+    assert_eq!(
+        (&safe["allowed"], &safe["violationLater"]),
+        (&json!(true), &Value::Null)
+    );
+}
+
+fn overview(e: Engine, h: Holdings) -> Value {
+    position_overview(PositionOverviewRequest {
+        stablecoin_program_id: account_id_hex(PROGRAM),
+        owner_id: account_id_hex(id(7)),
+        position: position(h),
+        engine: engine_read(e),
+        clock: clock(NOW),
+        warning_margin: None,
+        allowance_milliseconds: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn an_overview_names_the_reason_for_each_blocked_action() {
+    let mut e = protocol(ONE * 3 / 2, ONE, ONE);
+    let thin = overview(e.clone(), held(150, 100));
+    assert_eq!(
+        thin["actions"]["withdraw"]["reason"],
+        "position_undercollateralized"
+    );
+    assert_eq!(
+        thin["actions"]["mint"]["reason"],
+        "position_undercollateralized"
+    );
+    assert_eq!(thin["actions"]["repay"]["allowed"], true);
+    e.parameters.is_frozen = true;
+    let frozen = overview(e.clone(), held(1_000, 100));
+    assert_eq!(frozen["actions"]["mint"]["reason"], "protocol_frozen");
+    assert_eq!(frozen["actions"]["withdraw"]["reason"], "protocol_frozen");
+    assert_eq!(frozen["actions"]["deposit"]["allowed"], true);
+    let clear = overview(e, held(1_000, 0));
+    assert_eq!(clear["actions"]["withdraw"]["allowed"], true);
+    assert_eq!(clear["actions"]["repay"]["reason"], "no_debt");
+}
+
+#[test]
+fn a_projection_ends_at_its_horizon_and_validates_it() {
+    let request = |horizon: u64| PositionProjectionRequest {
+        stablecoin_program_id: account_id_hex(PROGRAM),
+        owner_id: account_id_hex(id(7)),
+        position: position(held(1_600_000_000, 1_000_000_000)),
+        engine: engine_read(protocol(ONE * 3 / 2, FEE, ONE)),
+        clock: clock(NOW),
+        horizon_milliseconds: json!(horizon.to_string()),
+        samples: Some(json!("4")),
+        warning_margin: None,
+    };
+    let value = position_projection(request(30 * DAY)).unwrap();
+    let points = value["points"].as_array().unwrap();
+    assert_eq!(points.len(), 4);
+    assert_eq!(points[0]["ratioPercent"], "160.00");
+    assert_eq!(points[3]["elapsedMilliseconds"], (30 * DAY).to_string());
+    assert_eq!(points[3]["ratioPercent"], value["end"]["ratioPercent"]);
+    assert_eq!(value["reachesMinimumWithinHorizon"], false);
+    // ln(1.6 / 1.5) / 0.047304 is about 1.36 years.
+    assert_eq!(value["timeToMinimumText"], "497 days");
+    for bad in [0, MAXIMUM_HORIZON_MILLISECONDS + 1] {
+        let error = position_projection(request(bad)).unwrap_err();
+        assert_eq!(error.code(), "invalid_horizon");
+    }
+}
+
+#[test]
+fn protocol_state_reports_the_age_of_the_feed_whether_or_not_it_is_stale() {
+    let state = |age: u64| {
+        let e = protocol(ONE * 3 / 2, FEE, ONE);
+        let now = 10_000;
+        protocol_state(ProtocolStateRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            twap_oracle_program_id: Some(account_id_hex(ORACLE)),
+            market_price_oracle: read(
+                Actor::new(id(5), ORACLE),
+                OracleState::Price(OraclePrice {
+                    base_asset: e.parameters.stablecoin_definition_id,
+                    quote_asset: id(4),
+                    price: 1 << 64,
+                    timestamp: now - age,
+                    source_id: id(10),
+                    confidence_interval: 0,
+                })
+                .encode(),
+            ),
+            engine: engine_read(e),
+            clock: clock(now),
+        })
+        .unwrap()
+    };
+    let fresh = state(50);
+    assert_eq!(fresh["priceFeed"]["status"], "fresh");
+    assert_eq!(fresh["priceFeed"]["ageMilliseconds"], "50");
+    assert_eq!(fresh["priceFeed"]["marketPriceText"], "1");
+    assert_eq!(fresh["stabilityFeePerYearPercent"], "4.84");
+    assert_eq!(state(51)["priceFeed"]["status"], "stale");
+    // A stale feed stops rate updates, not borrowers.
+    assert_eq!(state(51)["actions"]["open"]["allowed"], true);
+}

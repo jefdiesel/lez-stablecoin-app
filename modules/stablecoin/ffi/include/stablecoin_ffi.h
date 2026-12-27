@@ -10,6 +10,27 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/**
+ * Suggested maximums still hold two minutes after the snapshot.
+ */
+#define DEFAULT_ALLOWANCE_MILLISECONDS 120000
+
+/**
+ * Longest horizon a projection accepts, and how far the search for the minimum
+ * looks: ten years of 365 days.
+ */
+#define MAXIMUM_HORIZON_MILLISECONDS (((((10 * 365) * 24) * 60) * 60) * 1000)
+
+/**
+ * Longest allowance for the time between a snapshot and inclusion: one day.
+ */
+#define MAXIMUM_ALLOWANCE_MILLISECONDS (((24 * 60) * 60) * 1000)
+
+/**
+ * Warn when the ratio is within 20 percentage points of the minimum.
+ */
+#define DEFAULT_WARNING_MARGIN (FIXED_POINT_ONE / 5)
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -21,6 +42,46 @@ extern "C" {
  * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *stablecoin_read_public_account(const char *request_json);
+
+/**
+ * Describes the protocol for display: yearly rates, price feed age, blocked actions.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_protocol_state(const char *request_json);
+
+/**
+ * Describes one position: ratio, margin, maximum withdraw and mint, payoff.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_position_overview(const char *request_json);
+
+/**
+ * Previews one operation at the clock's time without building a transaction.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_operation_preview(const char *request_json);
+
+/**
+ * Projects a position's ratio over a horizon at the current rates.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_position_projection(const char *request_json);
+
+/**
+ * Tells whether an account holds a position of this program.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_holds_position(const char *request_json);
 
 /**
  * Resolves the stablecoin program ID and derives all singleton account IDs.
