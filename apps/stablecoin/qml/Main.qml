@@ -29,6 +29,10 @@ Item {
     }
 
     function show(name, owner) {
+        // A finished action's result stays until the user moves on. A failed one stays
+        // until it is dismissed.
+        if (root.backend && root.backend.flow.state === "done")
+            root.runtime.watch(root.backend.dismissFlow(), function() {}, function() {})
         root.ownerId = owner || ""
         root.view = name
         page.contentY = 0

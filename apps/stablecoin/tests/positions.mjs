@@ -188,11 +188,14 @@ async function openPosition(app, collateral, mint) {
   await shot(app, mint ? "open-with-mint-preview" : "open-preview");
   await click(app, "stableOpenSubmit", 60000);
   await finish(app, "open");
+  // The outcome and the new position come together, never "done" beside an empty page.
+  if ((await shown(app, "stablePositionCard")) === null) throw new Error("app: done, but no position on the page");
   let owner = "";
   await app.waitFor(async () => {
     const added = (await backend(app, "backend.positions")).filter((position) => !known.includes(position.ownerId));
     if (added.length !== 1) throw new Error(`${added.length} new positions`);
     owner = added[0].ownerId;
+    equal(await backend(app, "ownerId"), owner, "app: the account the page shows");
   }, { timeout: 30000, interval: 1000, description: "the new position in the list" });
   return owner;
 }
@@ -283,6 +286,7 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   await shot(app, "closing");
   const flow = await finish(app, "close");
   equal(flow.steps.map((step) => step.name).join(), "repay,withdraw,close", "app: steps");
+  equal(await shown(app, "stablePositionCard"), null, "app: the closed position's card");
   await shot(app, "closed");
 
   equal(chainPosition(first), null, "chain: the position");

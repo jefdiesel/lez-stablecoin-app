@@ -136,6 +136,7 @@ ColumnLayout {
                 preview: previewer.preview
                 fee: previewer.fee
                 feeNote: previewer.feeNote
+                estimating: previewer.estimating
             }
 
             LogosNotice {
@@ -145,7 +146,7 @@ ColumnLayout {
                 severity: LogosNotice.Error
                 message: {
                     if (root.startError !== "") return root.startError
-                    if (previewer.error !== "") return T.explain(previewer.error)
+                    if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
                     const p = previewer.preview
                     if (!p || p.allowed) return ""
                     return T.explain(p.violation || p.violationLater)

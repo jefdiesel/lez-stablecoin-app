@@ -13,6 +13,7 @@ ColumnLayout {
     property var preview: null
     property string fee: ""
     property string feeNote: ""
+    property bool estimating: false
 
     readonly property var before: preview && preview.before ? preview.before : ({})
     readonly property var after: preview && preview.after ? preview.after : ({})
@@ -60,7 +61,7 @@ ColumnLayout {
     StableChange {
         objectName: "stablePreviewFee"
         label: qsTr("Network fee, estimated")
-        after: root.fee === "" ? qsTr("not available") : T.amount(root.fee)
+        after: root.estimating ? qsTr("estimating") : root.fee === "" ? qsTr("not available") : T.amount(root.fee)
     }
 
     LogosText {

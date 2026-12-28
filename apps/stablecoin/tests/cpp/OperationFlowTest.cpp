@@ -52,6 +52,23 @@ private slots:
         QCOMPARE(stepStatus(flow, 1), QStringLiteral("done"));
     }
 
+    // The view must not say "done" beside positions read before the transaction.
+    void theChainIsReadAgainBeforeTheOutcomeShows()
+    {
+        for (const QString& outcome : { QStringLiteral("applied"), QStringLiteral("reverted") }) {
+            OperationFlow flow({ [](const QString& step) { return ok(step); },
+                                 [&](const QString&) { return receipt(outcome); } });
+            flow.pollMilliseconds = 5;
+            QStringList order;
+            connect(&flow, &OperationFlow::settled, this, [&] { order << QStringLiteral("read"); });
+            connect(&flow, &OperationFlow::changed, this, [&] { order << state(flow); });
+            flow.start(QStringLiteral("open"), QStringLiteral("owner"), { QStringLiteral("open") });
+            QTRY_VERIFY(!order.isEmpty() && order.last() != QStringLiteral("running"));
+            QCOMPARE(order.count(QStringLiteral("read")), 1);
+            QCOMPARE(order.at(order.size() - 2), QStringLiteral("read"));
+        }
+    }
+
     void aRevertedTransactionStopsTheRest()
     {
         QStringList sent;

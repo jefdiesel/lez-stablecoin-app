@@ -38,7 +38,8 @@ public:
 
 signals:
     void changed();
-    // A step was applied, or the flow ended: chain state may have changed.
+    // A step was applied, or the flow is ending: chain state may have changed. Comes
+    // before the changed() that shows it.
     void settled();
 
 private:

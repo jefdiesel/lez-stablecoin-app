@@ -26,6 +26,8 @@ ColumnLayout {
     property string marginError: ""
 
     LogosStateView {
+        // The default icon is black and stays nearly invisible on the dark theme.
+        iconSource: ""
         Layout.fillWidth: true
         Layout.preferredHeight: 260
         visible: !root.loaded

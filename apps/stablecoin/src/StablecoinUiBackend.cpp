@@ -291,8 +291,13 @@ QString StablecoinUiBackend::prepareOwner()
         return {};
     // Always public: nobody else could reach a position on a private account, so the
     // protocol could never clear its debt.
-    if (m_unusedOwner.isEmpty())
-        m_unusedOwner = m_walletController->createAccount(true);
+    // The wallet names a new account in hex. Positions are listed in base58, and the view
+    // matches the two.
+    if (m_unusedOwner.isEmpty()) {
+        const QString created = m_walletController->createAccount(true);
+        if (!created.isEmpty())
+            m_unusedOwner = m_logos->lez_core.account_id_to_base58(created);
+    }
     return m_unusedOwner;
 }
 

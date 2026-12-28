@@ -1,5 +1,7 @@
 import QtQuick
 
+import "StableText.js" as T
+
 // Asks the module what an operation would do, shortly after the inputs stop changing,
 // then asks the wallet what it would cost. Answers to old questions are dropped.
 QtObject {
@@ -15,6 +17,7 @@ QtObject {
     property string reason: ""
     property string fee: ""
     property string feeNote: ""
+    property bool estimating: false
     // The request that `preview` answers. Only that one may be submitted.
     property var answered: null
     readonly property bool loading: request !== null && answered === null && error === ""
@@ -31,6 +34,7 @@ QtObject {
         root.reason = ""
         root.fee = ""
         root.feeNote = ""
+        root.estimating = false
         if (root.request && root.backend && root.runtime)
             delay.restart()
         else
@@ -63,14 +67,30 @@ QtObject {
     }
 
     function askFee(asked, serial) {
+        root.estimating = true
         root.runtime.watch(root.backend.estimateFee(asked), function(result) {
             if (serial !== root.serial)
                 return
-            if (result.status === "ok" && result.estimatedFee) {
-                root.fee = String(result.estimatedFee)
-                if (result.transactions !== "1")
-                    root.feeNote = qsTr("The fee is for the first of %1 transactions; the others cost about the same each.").arg(result.transactions)
+            root.estimating = false
+            if (result.status !== "ok") {
+                root.feeNote = result.error === "estimate_unavailable"
+                    ? qsTr("The first transaction gives your account a stablecoin balance. Its fee can't be estimated.")
+                    : T.explain(result.error, result.reason)
+                return
             }
-        }, function() {})
+            // The wallet tried it out. Sending it would cost the fee and change nothing.
+            if (result.wouldRevert === true) {
+                root.error = "trial_failed"
+                root.reason = String(result.revertReason || "")
+                root.answered = null
+                return
+            }
+            root.fee = String(result.estimatedFee || "")
+            if (root.fee !== "" && result.transactions !== "1")
+                root.feeNote = qsTr("The fee is for the first of %1 transactions; the others have fees of their own.").arg(result.transactions)
+        }, function() {
+            if (serial === root.serial)
+                root.estimating = false
+        })
     }
 }

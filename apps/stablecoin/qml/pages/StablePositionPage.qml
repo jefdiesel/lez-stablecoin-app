@@ -31,6 +31,8 @@ ColumnLayout {
     readonly property var standing: position ? position.standing : ({})
     readonly property var actions: position ? position.actions : ({})
     readonly property bool busy: backend && backend.flow.state === "running"
+    // Missing from the list is not proof of a close; a finished close is.
+    readonly property bool closed: backend && backend.flow.kind === "close" && backend.flow.state === "done"
     readonly property var refused: {
         const lines = []
         for (const name of ["deposit", "withdraw", "mint", "repay", "close"]) {
@@ -56,12 +58,17 @@ ColumnLayout {
     }
 
     LogosStateView {
+        // The default icon is black and stays nearly invisible on the dark theme.
+        iconSource: ""
         Layout.fillWidth: true
         Layout.preferredHeight: 260
         visible: root.position === null
         kind: root.busy ? LogosStateView.Loading : LogosStateView.Empty
-        title: root.busy ? qsTr("Opening the position") : qsTr("This position is closed")
-        message: root.busy ? qsTr("It appears here once the network confirms it.") : qsTr("Nothing is locked or owed any more.")
+        title: root.busy ? qsTr("Waiting for the network")
+             : root.closed ? qsTr("This position is closed") : qsTr("No position to show")
+        message: root.busy ? qsTr("The position appears here once its transaction is confirmed.")
+               : root.closed ? qsTr("Nothing is locked or owed any more.")
+               : qsTr("It was not opened, it was closed, or it couldn't be read just now. The app looks again every 30 seconds.")
     }
 
     GridLayout {

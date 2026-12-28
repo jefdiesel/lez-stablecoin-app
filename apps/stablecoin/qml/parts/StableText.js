@@ -96,6 +96,9 @@ function explain(code, reason) {
         return clean(reason) !== ""
             ? qsTr("The wallet tested the transaction and did not send it: %1").arg(reason)
             : qsTr("The wallet did not send the transaction, and gave no reason.")
+    case "trial_failed":
+        return qsTr("The wallet tried this out and the program refused it, so it wasn't sent and cost nothing.")
+            + (clean(reason) !== "" ? " " + qsTr("The program said: %1").arg(clean(reason)) : "")
     case "transaction_reverted":
         return qsTr("The transaction was included but the program rejected it, so nothing changed. The network fee was still charged.")
     case "inclusion_timeout":

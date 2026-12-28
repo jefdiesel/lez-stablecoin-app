@@ -65,7 +65,8 @@ Item {
 
         function prepareOwner() { return "newOwner" }
         function previewOperation(request) { asked.push(request); return answer }
-        function estimateFee(request) { return { status: "ok", estimatedFee: "1234", transactions: "1" } }
+        property var estimate: null
+        function estimateFee(request) { return estimate }
         function projectPosition(owner, horizon) {
             return { status: "ok", projection: { points: [{ ratioPercent: "200.00" }, { ratioPercent: "190.00" }], end: standing("healthy", "190.00"),
                 horizonText: "30 days", searchedText: "10 years", timeToMinimumMilliseconds: null, reachesMinimumWithinHorizon: false } }
@@ -104,6 +105,7 @@ Item {
             fake.isWalletOpen = true
             fake.flow = {}
             fake.asked = []
+            fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "1", wouldRevert: false }
             fake.started = null
             fake.protocol = fake.state(false, "fresh")
             fake.positions = [fake.position("healthyOwner", "healthy", "290.00"), fake.position("riskyOwner", "warning", "160.00")]
@@ -184,6 +186,28 @@ Item {
             verify(!shown("stableOperationSubmit").enabled)
         }
 
+        // Sending it would cost the fee and change nothing.
+        function test_a_failed_trial_run_blocks_and_says_why() {
+            fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "1", wouldRevert: true, revertReason: "too much" }
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            shown("stableAmount").text = "100"
+            tryVerify(function() { return shown("stableOperationError") !== null })
+            verify(shown("stableOperationError").message.indexOf("too much") > 0)
+            verify(!shown("stableOperationSubmit").enabled)
+        }
+
+        function test_a_finished_result_goes_when_the_user_moves_on() {
+            open()
+            fake.flow = { state: "done", kind: "mint", ownerId: "healthyOwner", steps: [] }
+            app.show("open")
+            verify(fake.flow.state === undefined)
+            fake.flow = { state: "failed", kind: "mint", ownerId: "healthyOwner", steps: [], error: "x" }
+            app.show("list")
+            compare(fake.flow.state, "failed")
+        }
+
         function test_words_are_not_an_amount() {
             open()
             press("stableManage")
@@ -247,6 +271,22 @@ Item {
                 if (next === "stableProtocolTab") { shown(next).click(); wait(50) }
                 else if (next !== "") press(next)
                 check(app, app, data.width, next)
+            }
+        }
+        // Basecamp's own bar takes about 100 px, so a 390 px window leaves the app 290. A
+        // layout that never settles hangs here.
+        function test_resizing_settles() {
+            open(1280)
+            const steps = [["positions", ""], ["position", "stableManage"], ["mint", "stableAction_mint"], ["protocol", "stableProtocolTab"]]
+            for (const step of steps) {
+                if (step[1] === "stableProtocolTab") { shown(step[1]).click(); wait(50) }
+                else if (step[1] !== "") press(step[1])
+                for (const width of [1180, 980, 700, 600, 480, 390, 350, 340, 330, 320, 310, 300, 290, 280, 270, 260, 290, 1280]) {
+                    app.width = width
+                    // The line under the tabs slides to its new place.
+                    wait(300)
+                    check(app, app, width, step[0] + " at " + width)
+                }
             }
         }
         function check(item, app, width, where) {

@@ -20,7 +20,10 @@ Item {
     // Keeps values in line with others on the card that have a copy button.
     property bool copyColumn: true
 
-    readonly property bool stacked: labelText.implicitWidth + valueRow.implicitWidth + Theme.spacing.large > width
+    // From widths that stacking doesn't change. Asking the row itself would loop: stacking
+    // hides the empty copy column, and the narrower row would then fit again.
+    readonly property bool stacked: labelText.implicitWidth + valueText.implicitWidth
+        + (full !== "" || copyColumn ? copyButton.implicitWidth + valueRow.spacing : 0) + Theme.spacing.large > width
 
     Layout.fillWidth: true
     implicitWidth: 200
@@ -45,6 +48,7 @@ Item {
         spacing: Theme.spacing.tiny
 
         LogosText {
+            id: valueText
             Layout.fillWidth: true
             text: root.unit === "" ? root.value : root.value + " " + root.unit
             color: root.valueColor
@@ -55,6 +59,7 @@ Item {
         }
 
         LogosCopyButton {
+            id: copyButton
             visible: root.full !== "" || root.copyColumn && !root.stacked
             opacity: root.full === "" ? 0 : 1
             enabled: root.full !== ""

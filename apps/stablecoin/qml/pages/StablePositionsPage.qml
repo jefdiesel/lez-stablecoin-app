@@ -113,6 +113,8 @@ ColumnLayout {
     }
 
     LogosStateView {
+        // The default icon is black and stays nearly invisible on the dark theme.
+        iconSource: ""
         objectName: "stableEmpty"
         Layout.fillWidth: true
         Layout.preferredHeight: 280
