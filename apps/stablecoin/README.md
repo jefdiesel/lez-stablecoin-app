@@ -85,6 +85,8 @@ included and reverts, a sequencer that pauses, an app that restarts. The top of 
 says what it needs besides the variables above.
 
 `tests/newcomer.mjs` is the first mint of a wallet that never held the stablecoin.
+`tests/local-newcomer.sh` makes that wallet on the running local chain; start Basecamp with
+the `basecamp.env` it writes.
 
 `tests/local-admin.sh` freezes the protocol or changes its limits on that chain, to see
 the frozen, stale and below-minimum states.

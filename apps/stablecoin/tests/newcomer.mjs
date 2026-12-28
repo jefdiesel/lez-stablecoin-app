@@ -1,7 +1,8 @@
 // Someone who never held the stablecoin opens a position and mints: the app has to make a
 // token account first, so it takes three transactions. Needs what positions.mjs needs, with
 // a wallet that has the network fee and collateral, but no account for the stablecoin.
-// The wallet local-chain.sh makes doesn't qualify: it deployed the program, which left one.
+// local-newcomer.sh makes one.
+// The wallet of local-chain.sh doesn't qualify: it deployed the program, which left one.
 
 import { backend, chainBalance, chainPosition, equal, finish, openApp, openPosition, pageAgrees, run, shot, test } from "./support.mjs";
 
