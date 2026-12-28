@@ -1,3 +1,22 @@
+# Stablecoin app for Logos Basecamp (RFP-033)
+
+An app to manage positions of the LEZ stablecoin: lock collateral, borrow against it, see how close a position is to its minimum, repay, and close.
+
+This is independent work for [RFP-033](https://github.com/logos-co/rfp), built on Logos's [lez-programs](https://github.com/logos-blockchain/lez-programs) at commit `22305f1`. It is not a Logos release. Everything below the line, and most of this repository, is theirs.
+
+![A preview before borrowing more](apps/stablecoin/docs/mint-preview.png)
+
+**Status: a first version. Not audited. Not for real funds.**
+
+- **Works:** open, deposit, withdraw, mint and repay, and repay-and-close in one action (three transactions, can be resumed). A preview before each action, a warning margin you set, a projection, and the rule behind every refusal.
+- **Tested** in headless Basecamp 0.4.2 on local LEZ v0.4.1 chains, with development-mode proofs. Not on the public testnet.
+- **Not built:** private accounts, recovery from seed, history, liquidated positions. The packages are unsigned.
+- AI agents wrote most of the code, and a separate AI agent reviewed it.
+
+**What was added:** [`apps/stablecoin`](apps/stablecoin/README.md) (the app), and in [`modules/stablecoin`](modules/stablecoin/README.md) the calls for previews, limits and projections. The stablecoin program itself is unchanged. [`MAP.md`](apps/stablecoin/MAP.md) goes through the RFP item by item, and [`DECISIONS.md`](apps/stablecoin/DECISIONS.md) says why it works the way it does.
+
+---
+
 # lez-programs
 
 Essential programs for the **Logos Execution Zone (LEZ)** — a zkVM-based execution environment built on [RISC Zero](https://risczero.com/). Programs run inside the RISC Zero zkVM (`riscv32im-risc0-zkvm-elf` target) and interact with the LEZ runtime via the `lee_core` library.
