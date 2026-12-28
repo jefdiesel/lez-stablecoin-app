@@ -800,7 +800,7 @@ Item {
             press("stableAction_mint")
             verify(said("ratio").indexOf("below the minimum") > 0, said("ratio"))
             const ceiling = said("debt_ceiling")
-            verify(ceiling.indexOf("may not lend in total") > 0, ceiling)
+            verify(ceiling.indexOf("may still lend") > 0, ceiling)
             verify(ceiling.indexOf("below the minimum") < 0, ceiling)
             verify(said("none").indexOf("below the minimum") < 0, said("none"))
         }

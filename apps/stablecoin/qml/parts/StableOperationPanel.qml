@@ -61,7 +61,7 @@ StableCard {
                     ? qsTr("Any amount leaves less than your warning margin of %1 points.").arg(T.group(limits.marginPercent))
                     : qsTr("Suggest fills in %1, which keeps your warning margin of %2 points.").arg(T.amount(limits.withMargin)).arg(T.group(limits.marginPercent)))
                 + " " + (limits.limit === "debt_ceiling"
-                    ? qsTr("The limit is %1: more than that the protocol may not lend in total.").arg(T.amount(limits.suggested))
+                    ? qsTr("The limit is %1. That is all the protocol may still lend, to everybody together.").arg(T.amount(limits.suggested))
                     : limits.feeErodesLimit === true && limits.limit !== "none"
                     ? qsTr("The limit is %1 if you send it within the next %2. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested)).arg(limits.usableText)
                     : qsTr("The limit is %1.").arg(T.amount(limits.suggested)))

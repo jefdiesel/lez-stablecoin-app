@@ -132,7 +132,7 @@ ColumnLayout {
                     ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.owed(limit.value.minimum))
                     : limit.value && collateral.amount !== ""
                     ? (limit.value.limit === "debt_ceiling"
-                        ? qsTr("At least %1, at most %2: more than that the protocol may not lend in total.").arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested))
+                        ? qsTr("At least %1, at most %2. That is all the protocol may still lend, to everybody together.").arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested))
                         : limit.value.feeErodesLimit === true
                         ? qsTr("At least %1, at most %2 for this collateral if you send it within the next %3. At the most, the fee alone soon takes the position below the minimum.")
                             .arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested)).arg(limit.value.usableText)
