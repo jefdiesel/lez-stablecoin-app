@@ -1,0 +1,220 @@
+import QtQuick
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
+import "../parts"
+import "../parts/StableText.js" as T
+
+// Lock collateral in a new position and, if wanted, mint against it.
+ColumnLayout {
+    id: root
+
+    // "phone", "tablet" or "desktop", of the window.
+    property string windowClass: "desktop"
+    spacing: Theme.spacing.large
+
+    property var backend: null
+    property var runtime: null
+
+    signal canceled()
+    signal started(string ownerId)
+
+    readonly property var protocol: backend ? backend.protocol : ({})
+    readonly property var openAction: protocol.actions ? protocol.actions.open : ({})
+    readonly property var collateralHolding: backend && backend.collateralHoldings.length > 0 ? backend.collateralHoldings[0] : null
+    readonly property var stablecoinHolding: backend && backend.stablecoinHoldings.length > 0 ? backend.stablecoinHoldings[0] : null
+    property string ownerId: ""
+    property string startError: ""
+    property bool preparing: false
+
+    function reset() {
+        collateral.clear()
+        mint.clear()
+        startError = ""
+        ownerId = ""
+    }
+
+    // The account that will own the position is only created once there is an amount.
+    function prepare() {
+        if (root.ownerId !== "" || root.preparing || !root.backend || collateral.amount === "")
+            return
+        root.preparing = true
+        root.runtime.watch(root.backend.prepareOwner(), function(id) {
+            root.preparing = false
+            root.ownerId = String(id)
+            if (root.ownerId === "")
+                root.startError = qsTr("The wallet could not create an account for the position.")
+        }, function(error) {
+            root.preparing = false
+            root.startError = String(error)
+        })
+    }
+
+    readonly property string requestKey: {
+        if (ownerId === "" || !collateralHolding || collateral.amount === "" || T.isZero(collateral.amount) || mint.invalid)
+            return ""
+        const request = { operation: "open", ownerId: ownerId, collateralAmount: collateral.amount,
+            stablecoinAmount: mint.amount === "" ? "0" : mint.amount, userCollateralHoldingId: collateralHolding.id }
+        if (stablecoinHolding)
+            request.userStablecoinHoldingId = stablecoinHolding.id
+        return JSON.stringify(request)
+    }
+
+    StablePreviewer {
+        id: previewer
+        backend: root.backend
+        runtime: root.runtime
+        request: root.requestKey === "" ? null : JSON.parse(root.requestKey)
+        // Kept after the preview is cleared, so the hint doesn't flicker while typing.
+        onPreviewChanged: if (preview) limit.value = preview.mint
+    }
+    QtObject {
+        id: limit
+        property var value: null
+    }
+
+    LogosText {
+        Layout.fillWidth: true
+        text: qsTr("Open a position")
+        font.pixelSize: Theme.typography.panelTitleText
+        font.weight: Theme.typography.weightBold
+    }
+
+    LogosNotice {
+        objectName: "stableOpenBlocked"
+        Layout.fillWidth: true
+        shown: root.openAction !== undefined && root.openAction.allowed === false
+        severity: LogosNotice.Warning
+        message: T.explain(root.openAction ? root.openAction.reason : "")
+    }
+
+    GridLayout {
+        Layout.fillWidth: true
+        columns: root.windowClass === "desktop" ? 2 : 1
+        columnSpacing: Theme.spacing.large
+        rowSpacing: Theme.spacing.large
+
+        StableCard {
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: 600
+            title: qsTr("Your amounts")
+
+            StableAmountField {
+                id: collateral
+                fieldName: "stableOpenCollateral"
+                label: qsTr("Collateral to lock, in units")
+                hint: root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
+                                             : qsTr("This wallet holds none of the collateral token.")
+                maximum: root.collateralHolding ? root.collateralHolding.balance : ""
+                onAmountChanged: root.prepare()
+            }
+            StableAmountField {
+                id: mint
+                fieldName: "stableOpenMint"
+                label: qsTr("Stablecoins to mint, in units (optional)")
+                hint: limit.value && collateral.amount !== ""
+                    ? qsTr("At least %1, at most %2 for this collateral. The most leaves no margin at all, so choose less.")
+                        .arg(T.amount(limit.value.minimum)).arg(T.amount(limit.value.exact))
+                    : qsTr("Leave it empty to only lock collateral. You can mint later.")
+            }
+
+            LogosSpinner {
+                Layout.alignment: Qt.AlignHCenter
+                visible: previewer.loading || root.preparing
+                running: visible
+                Accessible.name: qsTr("Calculating")
+            }
+            StablePreview {
+                Layout.fillWidth: true
+                objectName: "stablePreview"
+                visible: previewer.preview !== null
+                preview: previewer.preview
+                fee: previewer.fee
+                feeNote: previewer.feeNote
+            }
+
+            LogosNotice {
+                objectName: "stableOpenError"
+                Layout.fillWidth: true
+                shown: message !== ""
+                severity: LogosNotice.Error
+                message: {
+                    if (root.startError !== "") return root.startError
+                    if (previewer.error !== "") return T.explain(previewer.error)
+                    const p = previewer.preview
+                    if (!p || p.allowed) return ""
+                    return T.explain(p.violation || p.violationLater)
+                        + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.amount(p.shortBy)) : "")
+                }
+            }
+            LogosNotice {
+                objectName: "stableOpenWarning"
+                Layout.fillWidth: true
+                shown: previewer.preview !== null && previewer.preview.allowed && previewer.preview.needsWarning === true
+                severity: LogosNotice.Warning
+                title: qsTr("This leaves little margin")
+                message: previewer.preview && previewer.preview.after.marginPercent
+                    ? qsTr("The ratio would be %1 points above the minimum, inside your warning margin of %2. The fee and the redemption price can use that up without you doing anything.")
+                        .arg(T.group(previewer.preview.after.marginPercent)).arg(T.group(previewer.preview.warningMarginPercent)) : ""
+            }
+
+            LogosButtonRow {
+                Layout.fillWidth: true
+                leftActions: [
+                    LogosButton {
+                        objectName: "stableOpenCancel"
+                        text: qsTr("Cancel")
+                        onClicked: root.canceled()
+                    }
+                ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "stableOpenSubmit"
+                        variant: LogosButton.Variant.Primary
+                        text: mint.amount === "" || T.isZero(mint.amount) ? qsTr("Lock collateral") : qsTr("Lock and mint")
+                        enabled: previewer.answered !== null && previewer.preview.allowed === true && root.backend.flow.state !== "running"
+                        onClicked: {
+                            const owner = root.ownerId
+                            root.startError = ""
+                            root.runtime.watch(root.backend.startOperation(previewer.answered), function(result) {
+                                if (result.status === "ok") root.started(owner)
+                                else root.startError = T.explain(result.error, result.reason)
+                            }, function(error) { root.startError = String(error) })
+                        }
+                    }
+                ]
+            }
+        }
+
+        ColumnLayout {
+            Layout.alignment: Qt.AlignTop
+            Layout.fillWidth: true
+            Layout.preferredWidth: 440
+            spacing: Theme.spacing.large
+
+            StableRisks {
+                objectName: "stableRisks"
+                protocol: root.protocol
+            }
+            StableCard {
+                title: qsTr("This position will be public")
+                LogosText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.primaryText
+                    text: qsTr("It gets its own new public account in your wallet, so anyone can see its size and ratio. A private account isn't offered: nobody else could reach a position there, so the protocol could never clear its debt.")
+                }
+                StableValue {
+                    visible: root.ownerId !== ""
+                    label: qsTr("Position account")
+                    value: T.shortId(root.ownerId)
+                    full: root.ownerId
+                }
+            }
+        }
+    }
+}

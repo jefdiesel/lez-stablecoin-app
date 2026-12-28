@@ -1,0 +1,139 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
+import "../parts"
+import "../parts/StableText.js" as T
+
+// The wallet's positions, the ones closest to trouble first.
+ColumnLayout {
+    id: root
+
+    // "phone", "tablet" or "desktop", of the window.
+    property string windowClass: "desktop"
+    spacing: Theme.spacing.large
+
+    property var backend: null
+
+    signal openRequested()
+    signal selected(string ownerId)
+
+    readonly property bool connected: backend !== null && backend.isWalletOpen
+    readonly property var openAction: backend && backend.protocol.actions ? backend.protocol.actions.open : null
+    readonly property var rows: {
+        const rank = ["below_minimum", "warning", "healthy", "no_debt"]
+        const list = root.backend ? Array.from(root.backend.positions) : []
+        return list.sort(function(a, b) { return rank.indexOf(a.standing.status) - rank.indexOf(b.standing.status) })
+    }
+
+    Flow {
+        Layout.fillWidth: true
+        visible: root.rows.length > 0
+        spacing: Theme.spacing.large
+
+        LogosText {
+            text: qsTr("Your positions")
+            font.pixelSize: Theme.typography.panelTitleText
+            font.weight: Theme.typography.weightBold
+        }
+        LogosButton {
+            objectName: "stableOpenPosition"
+            variant: LogosButton.Variant.Primary
+            text: qsTr("Open a position")
+            enabled: root.openAction !== null && root.openAction.allowed === true
+            onClicked: root.openRequested()
+        }
+    }
+
+    LogosNotice {
+        objectName: "stablePositionsError"
+        Layout.fillWidth: true
+        shown: root.backend !== null && root.backend.positionsError !== ""
+        severity: LogosNotice.Error
+        title: qsTr("Your positions could not be read")
+        message: root.backend ? T.explain(root.backend.positionsError) : ""
+    }
+    LogosNotice {
+        Layout.fillWidth: true
+        shown: root.backend !== null && root.backend.unreadAccounts.length > 0
+        severity: LogosNotice.Warning
+        title: qsTr("Some accounts could not be read")
+        message: root.backend ? qsTr("%1 of this wallet's accounts did not answer. A position on one of them would be missing from this list.").arg(root.backend.unreadAccounts.length) : ""
+    }
+
+    LogosCardGrid {
+        Layout.fillWidth: true
+        visible: root.rows.length > 0
+        minimumCellWidth: 320
+        maximumColumns: 3
+
+        Repeater {
+            model: root.rows
+            StableCard {
+                id: card
+                required property var modelData
+                objectName: "stablePositionRow"
+
+                StableRiskMeter {
+                    Layout.fillWidth: true
+                    compact: true
+                    standing: card.modelData.standing
+                }
+                StableValue {
+                    label: qsTr("Collateral")
+                    value: T.amount(card.modelData.standing.collateralAmount)
+                    full: T.clean(card.modelData.standing.collateralAmount)
+                }
+                StableValue {
+                    label: qsTr("Debt")
+                    value: T.amount(card.modelData.standing.debtAmount)
+                    full: T.clean(card.modelData.standing.debtAmount)
+                }
+                StableValue {
+                    label: qsTr("Account")
+                    value: T.shortId(card.modelData.ownerId)
+                    full: T.clean(card.modelData.ownerId)
+                }
+                LogosButton {
+                    objectName: "stableManage"
+                    Layout.fillWidth: true
+                    text: qsTr("Manage")
+                    Accessible.name: qsTr("Manage position %1").arg(T.shortId(card.modelData.ownerId))
+                    onClicked: root.selected(card.modelData.ownerId)
+                }
+            }
+        }
+    }
+
+    LogosStateView {
+        objectName: "stableEmpty"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 280
+        visible: root.rows.length === 0
+        kind: root.connected && !root.backend.positionsLoaded && root.backend.positionsError === "" ? LogosStateView.Loading : LogosStateView.Empty
+        title: !root.connected ? qsTr("Connect a wallet to see your positions")
+            : kind === LogosStateView.Loading ? qsTr("Reading your positions") : qsTr("No positions yet")
+        message: !root.connected ? qsTr("Use the wallet button at the top.")
+            : kind === LogosStateView.Loading ? "" : qsTr("Lock collateral, and mint stablecoins against it if you want to.")
+        rightActions: [
+            LogosButton {
+                objectName: "stableOpenFirst"
+                visible: root.connected && root.backend.positionsLoaded
+                variant: LogosButton.Variant.Primary
+                text: qsTr("Open a position")
+                enabled: root.openAction !== null && root.openAction.allowed === true
+                onClicked: root.openRequested()
+            }
+        ]
+    }
+
+    StableRisks {
+        visible: root.rows.length === 0 && root.backend !== null && root.backend.protocol.snapshot !== undefined
+        protocol: root.backend ? root.backend.protocol : ({})
+    }
+}

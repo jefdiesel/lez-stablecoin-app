@@ -257,6 +257,38 @@
         '';
       };
 
+      # The stablecoin position app, over the stablecoin and token core modules.
+      stablecoinAppOutputs = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./apps/stablecoin;
+        configFile = ./apps/stablecoin/metadata.json;
+        # As for amm_module above: outPath is the module's source, for the launcher.
+        flakeInputs = inputs // {
+          token_module = tokenModuleOutputs // { outPath = "${self}/modules/token"; };
+          stablecoin_module = stablecoinModuleOutputs // { outPath = "${self}/modules/stablecoin"; };
+        };
+        externalLibInputs = { };
+        preConfigure = ''
+          cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")
+          cmakeFlagsArray+=("-DLOGOS_WALLET_GENERATED_DIR=$PWD/generated_code/include")
+        '';
+        postInstall = ''
+          walletQmlDescriptor="$(find "$PWD" -type f -path '*/shared-wallet/qml/Logos/Wallet/qmldir' -print -quit)"
+          if [ -z "$walletQmlDescriptor" ]; then
+            echo "Built Logos.Wallet QML module not found"
+            exit 1
+          fi
+          walletQmlDir="$(dirname "$walletQmlDescriptor")"
+          # Pure QML at the plugin root, for the reasons given in tokenAppOutputs above.
+          walletQmlInstallDir="$out/lib/Logos/Wallet"
+          mkdir -p "$walletQmlInstallDir"
+          cp -r "$walletQmlDir/." "$walletQmlInstallDir/"
+          grep -vE '^(linktarget|optional plugin|plugin|classname|typeinfo|prefer)([[:space:]]|$)' \
+            "$walletQmlInstallDir/qmldir" > "$walletQmlInstallDir/qmldir.pureqml"
+          mv "$walletQmlInstallDir/qmldir.pureqml" "$walletQmlInstallDir/qmldir"
+          test -f "$walletQmlInstallDir/qmldir"
+        '';
+      };
+
       # Expose the AMM QML UI as a NAMED app/package (`amm-ui`) rather than
       # `<sys>.default` — the repo is expected to grow more UIs over time,
       # each runnable via `nix run .#<name>`. `appOutputs.apps.<sys>.default`
@@ -267,6 +299,8 @@
       appPkgs = appOutputs.packages or { };
       tokenAppApps = tokenAppOutputs.apps or { };
       tokenAppPkgs = tokenAppOutputs.packages or { };
+      stablecoinAppApps = stablecoinAppOutputs.apps or { };
+      stablecoinAppPkgs = stablecoinAppOutputs.packages or { };
 
       # Keep the token UI's Basecamp install artifacts addressable after the
       # core token module is merged into the same package set. Both builders
@@ -279,6 +313,16 @@
         // (if attrs ? install then { token-ui-install = attrs.install; } else { })
         // (if attrs ? install-portable then { token-ui-install-portable = attrs.install-portable; } else { })
       ) tokenAppPkgs;
+
+      # The stablecoin UI's packages under names of its own, for the same reason.
+      stablecoinUiPackages = builtins.mapAttrs (
+        system: attrs:
+        (if attrs ? default then { stablecoin-ui = attrs.default; } else { })
+        // (if attrs ? lgx then { stablecoin-ui-lgx = attrs.lgx; } else { })
+        // (if attrs ? lgx-portable then { stablecoin-ui-lgx-portable = attrs.lgx-portable; } else { })
+        // (if attrs ? install then { stablecoin-ui-install = attrs.install; } else { })
+        // (if attrs ? install-portable then { stablecoin-ui-install-portable = attrs.install-portable; } else { })
+      ) stablecoinAppPkgs;
 
       # Same aliasing for the AMM UI's Basecamp install artifacts, so its lgx
       # isn't shadowed by the amm core module's bare `lgx` in the merged set.
@@ -495,9 +539,15 @@
         // (if attrs ? ui-tests then { token-ui-tests = attrs.ui-tests; } else { })
       ) tokenAppApps;
 
+      stablecoinUiApps = builtins.mapAttrs (
+        system: attrs:
+        (if attrs ? default then { stablecoin-ui = attrs.default; } else { })
+        // (if attrs ? ui-tests then { stablecoin-ui-tests = attrs.ui-tests; } else { })
+      ) stablecoinAppApps;
+
       mergedApps = builtins.mapAttrs (
         system: attrs:
-        attrs // (renamedTokenApps.${system} or { })
+        attrs // (renamedTokenApps.${system} or { }) // (stablecoinUiApps.${system} or { })
       ) renamedApps;
 
       mergedPackages = builtins.mapAttrs (
@@ -525,6 +575,7 @@
         // (builtins.removeAttrs tokenAppSysPkgs [ "default" ])
         // (if tokenAppSysPkgs ? default then { token-ui = tokenAppSysPkgs.default; } else { })
         // tokenUiSysPkgs
+        // (stablecoinUiPackages.${system} or { })
         // (builtins.removeAttrs ammModSysPkgs [ "default" ])
         // (if ammModSysPkgs ? default then { amm-module = ammModSysPkgs.default; } else { })
         // ammModAliasPkgs

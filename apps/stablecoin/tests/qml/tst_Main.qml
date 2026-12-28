@@ -1,0 +1,263 @@
+import QtQuick
+import QtTest
+
+import "../../qml" as App
+
+// The whole view against a backend with fixed data, on each design system
+// scripts/test-apps.sh runs: a property the oldest one lacks fails every page.
+Item {
+    id: root
+
+    width: 1280
+    height: 900
+
+    QtObject {
+        id: fake
+
+        property bool isWalletOpen: true
+        property bool walletExists: true
+        property string walletHome: "/tmp/wallet"
+        property string sequencerAddr: "http://127.0.0.1:3040"
+        property bool sequencerReachable: true
+        property string syncStatus: "synced"
+        property string syncError: ""
+        property bool initialSync: false
+        property bool syncProgressKnown: false
+        property string syncCurrentBlock: ""
+        property string syncTargetBlock: ""
+        property string syncRemainingBlocks: ""
+        property string feePayerId: "payer"
+
+        property string protocolError: ""
+        property string positionsError: ""
+        property bool positionsLoaded: true
+        property var unreadAccounts: []
+        property string warningMarginPercent: "20"
+        property var flow: ({})
+        property var collateralHoldings: [{ id: "collateralHolding", balance: "5000000" }]
+        property var stablecoinHoldings: [{ id: "stablecoinHolding", balance: "1000" }]
+        property var protocol: ({})
+        property var positions: []
+
+        property var asked: []
+        property var started: null
+        property var answer: null
+
+        function standing(status, ratio) {
+            return { status: status, collateralAmount: "3000", normalizedDebtAmount: "1000", debtAmount: "1001", ratioPercent: ratio,
+                minimumRatioPercent: "150.00", marginPercent: "10.00", redemptionPriceText: "1", redemptionPriceAtMinimumText: "1.06",
+                redemptionPriceRisePercent: "6.66" }
+        }
+        function position(id, status, ratio) {
+            const yes = { allowed: true, reason: "" }
+            const limit = { exact: "900", suggested: "899", allowanceText: "2 minutes" }
+            return { ownerId: id, snapshot: { text: "2026-01-01 00:00 UTC" }, standing: standing(status, ratio),
+                actions: { deposit: yes, withdraw: yes, mint: yes, repay: yes, close: yes }, mint: limit, withdraw: limit,
+                repay: { full: "1001", fullWithAllowance: "1002", allowanceText: "2 minutes" } }
+        }
+        function state(frozen, feed) {
+            return { snapshot: { text: "2026-01-01 00:00 UTC" }, isFrozen: frozen, redemptionPriceText: "1", minimumRatioPercent: "150.00",
+                stabilityFeePerYearPercent: "4.84", redemptionRatePerYearPercent: "0.00", minimumDebtAmount: "1000",
+                remainingUnderCeiling: "1000000", collateralDefinitionId: "aaaaaaaaaaaaaaaaaaaa", stablecoinDefinitionId: "bbbbbbbbbbbbbbbbbbbb",
+                priceFeed: { status: feed, marketPriceText: "1", ageText: "2 days", maximumAgeText: "1 day" },
+                actions: { open: { allowed: !frozen, reason: frozen ? "protocol_frozen" : "" } } }
+        }
+
+        function prepareOwner() { return "newOwner" }
+        function previewOperation(request) { asked.push(request); return answer }
+        function estimateFee(request) { return { status: "ok", estimatedFee: "1234", transactions: "1" } }
+        function projectPosition(owner, horizon) {
+            return { status: "ok", projection: { points: [{ ratioPercent: "200.00" }, { ratioPercent: "190.00" }], end: standing("healthy", "190.00"),
+                horizonText: "30 days", searchedText: "10 years", timeToMinimumMilliseconds: null, reachesMinimumWithinHorizon: false } }
+        }
+        function startOperation(request) { started = request; return { status: "ok", error: "" } }
+        function setWarningMargin(points) { return false }
+        function refreshProtocol() {}
+        function dismissFlow() { flow = {} }
+    }
+
+    QtObject {
+        id: logos
+
+        property bool backendReady: true
+        signal viewModuleReadyChanged(string moduleName, bool isReady)
+
+        function module(name) { return backendReady ? fake : null }
+        function model(name, model) { return null }
+        function isViewModuleReady(name) { return backendReady }
+        function watch(result, success, failure) { success(result) }
+    }
+
+    Component {
+        id: appComponent
+        App.Main {}
+    }
+
+    TestCase {
+        name: "Main"
+        when: windowShown
+
+        property var app: null
+
+        function init() {
+            logos.backendReady = true
+            fake.isWalletOpen = true
+            fake.flow = {}
+            fake.asked = []
+            fake.started = null
+            fake.protocol = fake.state(false, "fresh")
+            fake.positions = [fake.position("healthyOwner", "healthy", "290.00"), fake.position("riskyOwner", "warning", "160.00")]
+            fake.answer = { status: "ok", preview: preview(true, "") }
+        }
+
+        function preview(allowed, violation) {
+            return { allowed: allowed, violation: violation, violationLater: "", changesNothing: false, needsWarning: false, shortBy: "0",
+                warningMarginPercent: "20.00", snapshot: { text: "now" }, before: fake.standing("healthy", "290.00"),
+                after: fake.standing("healthy", "250.00"), mint: { exact: "900", suggested: "899", minimum: "1000", allowanceText: "2 minutes" } }
+        }
+
+        function open(width) {
+            app = createTemporaryObject(appComponent, root, { "width": width || 1280, "height": 900 })
+            verify(app, "Main.qml failed to load")
+            tryCompare(app, "ready", logos.backendReady)
+            wait(50)
+        }
+
+        // Several copies can exist (a page that isn't shown keeps its own): the visible one.
+        function shown(name) {
+            const search = function(item) {
+                if (!item.visible) return null
+                if (item.objectName === name) return item
+                for (const child of item.children) {
+                    const found = search(child)
+                    if (found) return found
+                }
+                return null
+            }
+            return search(app)
+        }
+        function press(name) {
+            const item = shown(name)
+            verify(item, name + " is not shown")
+            verify(item.enabled, name + " is disabled")
+            item.clicked()
+            wait(30)
+        }
+
+        function test_loads_before_the_backend_data() { return [{ tag: "phone", width: 390 }, { tag: "tablet", width: 700 }, { tag: "desktop", width: 1280 }] }
+        function test_loads_before_the_backend(data) {
+            logos.backendReady = false
+            open(data.width)
+            compare(app.objectName, "stablecoinApp")
+            verify(shown("stableEmpty"))
+        }
+
+        function test_the_riskiest_position_comes_first() {
+            open()
+            compare(shown("stablePositionRow").modelData.ownerId, "riskyOwner")
+        }
+
+        function test_an_amount_must_be_previewed_before_it_can_be_submitted() {
+            open()
+            press("stableManage")
+            press("stableAction_withdraw")
+            verify(!shown("stableOperationSubmit").enabled)
+            shown("stableAmount").text = "1,000"
+            verify(!shown("stableOperationSubmit").enabled, "no preview yet")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            compare(fake.asked[0].collateralAmount, "1000")
+            press("stableOperationSubmit")
+            compare(fake.started.operation, "withdraw")
+            compare(fake.started.ownerId, "riskyOwner")
+            compare(fake.started.collateralAmount, "1000")
+            compare(typeof fake.started.collateralAmount, "string")
+        }
+
+        function test_a_broken_rule_is_named_and_blocks() {
+            open()
+            fake.answer = { status: "ok", preview: preview(false, "position_undercollateralized") }
+            press("stableManage")
+            press("stableAction_mint")
+            shown("stableAmount").text = "5000"
+            tryVerify(function() { return shown("stableOperationError") !== null })
+            verify(shown("stableOperationError").message.indexOf("minimum ratio") > 0)
+            verify(!shown("stableOperationSubmit").enabled)
+        }
+
+        function test_words_are_not_an_amount() {
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            shown("stableAmount").text = "1.5"
+            wait(400)
+            compare(fake.asked.length, 0)
+            verify(!shown("stableOperationSubmit").enabled)
+        }
+
+        function test_closing_previews_the_full_repayment() {
+            open()
+            press("stableManage")
+            press("stableAction_close")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            compare(fake.asked[0].operation, "repay")
+            compare(fake.asked[0].stablecoinAmount, "1002")
+            press("stableOperationSubmit")
+            compare(fake.started.operation, "close")
+        }
+
+        function test_opening_uses_a_new_account() {
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            shown("stableOpenMint").text = "1500"
+            tryVerify(function() { return shown("stableOpenSubmit").enabled })
+            press("stableOpenSubmit")
+            compare(fake.started.ownerId, "newOwner")
+            compare(fake.started.stablecoinAmount, "1500")
+        }
+
+        function test_frozen_stops_new_positions_and_says_so() {
+            fake.protocol = fake.state(true, "fresh")
+            open()
+            verify(shown("stableFrozenNotice"))
+            verify(!shown("stableOpenPosition").enabled)
+        }
+
+        function test_a_stale_feed_is_explained_and_stops_nothing() {
+            fake.protocol = fake.state(false, "stale")
+            open()
+            verify(shown("stableStaleNotice"))
+            verify(shown("stableOpenPosition").enabled)
+        }
+
+        function test_a_failed_close_can_be_continued() {
+            fake.flow = { kind: "close", ownerId: "riskyOwner", state: "failed", error: "inclusion_timeout", reason: "",
+                steps: [{ name: "repay", status: "done" }, { name: "withdraw", status: "failed" }, { name: "close", status: "waiting" }] }
+            open()
+            verify(shown("stableFlowError").message.indexOf("may still go through") > 0)
+            press("stableFlowResume")
+            compare(fake.started.operation, "close")
+            compare(fake.started.ownerId, "riskyOwner")
+        }
+
+        function test_fits_data() { return [{ tag: "phone", width: 390 }, { tag: "tablet", width: 700 }, { tag: "desktop", width: 1280 }] }
+        function test_fits(data) {
+            open(data.width)
+            for (const next of ["", "stableManage", "stableAction_mint", "stableProtocolTab"]) {
+                if (next === "stableProtocolTab") { shown(next).click(); wait(50) }
+                else if (next !== "") press(next)
+                check(app, app, data.width, next)
+            }
+        }
+        function check(item, app, width, where) {
+            for (const child of item.children) {
+                if (!child.visible || child.width <= 0 || child.height <= 0) continue
+                // Parked beside the window (a page of the wallet menu): not on screen.
+                if (child.mapToItem(app, 0, 0).x >= width) continue
+                const right = child.mapToItem(app, child.width, 0).x
+                verify(right <= width + 1, where + ": " + child + " " + child.objectName + " ends at " + right)
+                check(child, app, width, where)
+            }
+        }
+    }
+}

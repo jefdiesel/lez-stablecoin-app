@@ -76,6 +76,22 @@ char *stablecoin_operation_preview(const char *request_json);
 char *stablecoin_position_projection(const char *request_json);
 
 /**
+ * Names the next transaction of repaying in full and closing.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_next_closing_step(const char *request_json);
+
+/**
+ * Reads whether a transaction was included and applied, or included and reverted.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_read_receipt(const char *request_json);
+
+/**
  * Tells whether an account holds a position of this program.
  *
  * # Safety

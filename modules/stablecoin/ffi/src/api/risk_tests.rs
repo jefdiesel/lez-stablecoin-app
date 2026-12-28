@@ -348,6 +348,30 @@ fn yearly_rates_compound() {
     assert_eq!(annualized(u128::MAX), None);
 }
 
+#[test]
+fn closing_continues_from_whatever_is_left_and_leaves_no_debt() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let start = held(3_000_000_000_000, 1_000_000_000_001);
+    let ClosingStep::Repay { maximum } = closing_step(&e, start, NOW, 120_000).unwrap() else {
+        panic!("debt comes first");
+    };
+    // Included anywhere inside the allowance, it clears the debt.
+    for later in [0, 1, 60_000, 120_000] {
+        let paid = outcome(&e, start, Operation::Repay { maximum }, NOW + later).unwrap();
+        assert_eq!(paid.after.unwrap(), held(start.collateral, 0));
+        assert!(paid.burned <= maximum);
+    }
+    let amount = start.collateral;
+    assert_eq!(
+        closing_step(&e, held(amount, 0), NOW, 0).unwrap(),
+        ClosingStep::Withdraw { amount }
+    );
+    assert_eq!(
+        closing_step(&e, held(0, 0), NOW, 0).unwrap(),
+        ClosingStep::Close
+    );
+}
+
 // ---- the JSON surface ----
 
 fn position(h: Holdings) -> AccountRead {
@@ -407,6 +431,7 @@ fn a_preview_states_before_after_and_the_broken_rule() {
     let open = preview(e, held(0, 0), "open", (300, 100));
     assert_eq!(open["before"], Value::Null);
     assert_eq!(open["after"]["ratioPercent"], "300.00");
+    assert_eq!(open["mint"]["exact"], "200");
 }
 
 #[test]

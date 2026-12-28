@@ -1,0 +1,204 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
+import "../parts"
+import "../parts/StableText.js" as T
+
+// One position: how it stands, what can be done, and where it is heading.
+ColumnLayout {
+    id: root
+
+    // "phone", "tablet" or "desktop", of the window.
+    property string windowClass: "desktop"
+    spacing: Theme.spacing.large
+
+    property var backend: null
+    property var runtime: null
+    property var position: null
+    property string operation: ""
+
+    signal back()
+    // Ask the page around this one to scroll there.
+    signal reveal(Item item)
+    signal toTop()
+
+    readonly property var standing: position ? position.standing : ({})
+    readonly property var actions: position ? position.actions : ({})
+    readonly property bool busy: backend && backend.flow.state === "running"
+    readonly property var refused: {
+        const lines = []
+        for (const name of ["deposit", "withdraw", "mint", "repay", "close"]) {
+            const action = root.actions[name]
+            if (action && action.allowed === false && lines.indexOf(T.explain(action.reason)) < 0)
+                lines.push(T.explain(action.reason))
+        }
+        return lines
+    }
+
+    function choose(name) {
+        operation = name
+        if (name !== "")
+            Qt.callLater(function() { root.reveal(actionCard) })
+    }
+
+    onPositionChanged: if (!position) operation = ""
+
+    LogosButton {
+        objectName: "stableBack"
+        text: qsTr("All positions")
+        onClicked: root.back()
+    }
+
+    LogosStateView {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 260
+        visible: root.position === null
+        kind: root.busy ? LogosStateView.Loading : LogosStateView.Empty
+        title: root.busy ? qsTr("Opening the position") : qsTr("This position is closed")
+        message: root.busy ? qsTr("It appears here once the network confirms it.") : qsTr("Nothing is locked or owed any more.")
+    }
+
+    GridLayout {
+        Layout.fillWidth: true
+        visible: root.position !== null
+        columns: root.windowClass === "desktop" ? 2 : 1
+        columnSpacing: Theme.spacing.large
+        rowSpacing: Theme.spacing.large
+
+        ColumnLayout {
+            Layout.alignment: Qt.AlignTop
+            Layout.fillWidth: true
+            Layout.preferredWidth: 540
+            spacing: Theme.spacing.large
+
+            StableCard {
+                objectName: "stablePositionCard"
+
+                StableRiskMeter {
+                    Layout.fillWidth: true
+                    standing: root.standing
+                }
+                LogosNotice {
+                    objectName: "stablePositionWarning"
+                    Layout.fillWidth: true
+                    shown: root.standing.status === "warning" || root.standing.status === "below_minimum"
+                    severity: root.standing.status === "below_minimum" ? LogosNotice.Error : LogosNotice.Warning
+                    title: root.standing.status === "below_minimum" ? qsTr("Below the minimum") : qsTr("Close to the minimum")
+                    message: root.standing.status === "below_minimum"
+                        ? qsTr("You can't mint or withdraw. Add collateral or repay to bring it back. Once the protocol gets liquidation, a position like this can lose its collateral.")
+                        : qsTr("Add collateral or repay some debt to get more room. It keeps moving toward the minimum while the fee is charged or the redemption price rises.")
+                }
+                StableValue {
+                    label: qsTr("Collateral locked")
+                    value: T.amount(root.standing.collateralAmount)
+                    full: T.clean(root.standing.collateralAmount)
+                }
+                StableValue {
+                    objectName: "stableDebt"
+                    label: qsTr("Debt, fee included")
+                    value: T.amount(root.standing.debtAmount)
+                    full: T.clean(root.standing.debtAmount)
+                }
+                StableValue {
+                    visible: root.standing.status !== "no_debt"
+                    label: qsTr("Redemption price now")
+                    value: T.group(root.standing.redemptionPriceText)
+                    full: T.clean(root.standing.redemptionPriceText)
+                }
+                StableValue {
+                    visible: root.standing.status !== "no_debt"
+                    label: qsTr("Reaches the minimum at")
+                    value: T.group(root.standing.redemptionPriceAtMinimumText)
+                    full: T.clean(root.standing.redemptionPriceAtMinimumText)
+                }
+                StableValue {
+                    visible: root.standing.status !== "no_debt"
+                    label: qsTr("Rise that would take")
+                    value: T.percent(root.standing.redemptionPriceRisePercent)
+                }
+                StableValue {
+                    label: qsTr("Position account (public)")
+                    value: root.position ? T.shortId(root.position.ownerId) : ""
+                    full: root.position ? T.clean(root.position.ownerId) : ""
+                }
+                LogosText {
+                    Layout.fillWidth: true
+                    text: root.position ? qsTr("As of %1").arg(root.position.snapshot.text) : ""
+                    color: Theme.palette.textTertiary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+            }
+
+            Item {
+                id: actionCard
+                Layout.fillWidth: true
+                implicitHeight: root.operation === "" ? choices.implicitHeight : panel.implicitHeight
+
+                StableCard {
+                    id: choices
+                    width: parent.width
+                    visible: root.operation === ""
+                    title: qsTr("Change this position")
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacing.small
+
+                        Repeater {
+                            model: ["deposit", "repay", "mint", "withdraw", "close"]
+                            LogosButton {
+                                required property string modelData
+                                objectName: "stableAction_" + modelData
+                                text: T.operationTitle(modelData)
+                                enabled: !root.busy && root.actions[modelData] !== undefined && root.actions[modelData].allowed === true
+                                onClicked: root.choose(modelData)
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: root.refused
+                        LogosText {
+                            required property string modelData
+                            objectName: "stableRefusal"
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: modelData
+                            color: Theme.palette.textSecondary
+                            font.pixelSize: Theme.typography.secondaryText
+                        }
+                    }
+                }
+                StableOperationPanel {
+                    id: panel
+                    width: parent.width
+                    visible: root.operation !== ""
+                    operation: root.operation
+                    position: root.position || ({})
+                    backend: root.backend
+                    runtime: root.runtime
+                    onCanceled: root.operation = ""
+                    onStarted: {
+                        root.operation = ""
+                        root.toTop()
+                    }
+                }
+            }
+        }
+
+        StableProjection {
+            objectName: "stableProjection"
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: 540
+            backend: root.backend
+            runtime: root.runtime
+            ownerId: root.position ? T.clean(root.position.ownerId) : ""
+            revision: T.clean(root.standing.collateralAmount) + "/" + T.clean(root.standing.normalizedDebtAmount)
+        }
+    }
+}

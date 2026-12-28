@@ -39,9 +39,28 @@ When `lez_core` runs a local sequencer, set `STABLECOIN_SEQUENCER_RPC_URL` on th
 
 The module uses the system trust store for HTTPS. For Basic Auth, it reads `wallet_config.json` from `LEE_WALLET_HOME_DIR` or the default `~/.lee/wallet`. For a custom config file, set `STABLECOIN_WALLET_CONFIG` on the module host to that file. The module sends the configured credentials only to the sequencer URL in that file.
 
+### Reads for borrower applications
+
+These methods answer what an application would otherwise calculate itself. They use the program's own arithmetic from `stablecoin_core`. Every amount, ratio and time is a decimal string, and names ending in `Text` or `Percent` are ready to show. Ratios round down and debt rounds up, so a position never looks safer than it is.
+
+| Method | Result |
+| --- | --- |
+| `protocolState()` | `protocol`: redemption price, its rate and the stability fee as yearly percentages, minimum ratio, debt limits, freeze status, the price feed's age and state (`fresh`, `stale`, `future`, `zero`, `unavailable`, `unknown`), and whether opening is allowed. |
+| `positions({warningMargin?})` | `positions`: one overview for each public wallet account that owns a position. `unreadAccounts` lists accounts that could not be read. |
+| `positionOverview({ownerId, warningMargin?, allowanceMilliseconds?})` | `position`: ratio, minimum, margin, the redemption price at which it reaches the minimum, the largest withdrawal and mint, the cost of a full repayment, and which actions the program rejects, each with a reason. |
+| `previewOperation({operation, ownerId, collateralAmount?, stablecoinAmount?, userCollateralHoldingId?, userStablecoinHoldingId?, warningMargin?})` | `preview`: the position before and after, whether it is allowed, the violated rule, and the shortfall. `operation` is `open`, `deposit`, `withdraw`, `mint` or `repay`. |
+| `projectPosition({ownerId, horizonMilliseconds, samples?})` | `projection`: the ratio over the horizon at the current rates, and the time until the minimum. It assumes a protocol update at least every seven days, and searches ten years. |
+| `transactionStatus({transactionId})` | `transactionStatus` is `pending`, `applied` or `reverted`, with `feePaid`. It needs a sequencer endpoint. Without one it returns `receipt_unavailable`. |
+
+`warningMargin` is fixed point: 10²⁵ is one percentage point above the minimum, and the default is 20 points. Maximums come as `exact`, true at the snapshot, and `suggested`, still true after `allowanceMilliseconds` (two minutes by default).
+
+`positions()` skips private accounts. The program accepts a position on one, but nobody else can reach it, so it could not be liquidated.
+
 ## Submit transactions
 
 Every request below requires `feePayerId`, a funded public wallet account. Provide account addresses as base58 or hex. Use decimal strings for amounts and parameters to preserve precision across language boundaries. Successful submission returns `transactionId`. Actor grants and fee payment are independent. The wallet must hold the fee payer and every account whose actor grants authorization.
+
+Add `"dryRun": true` to any request to have the wallet simulate the transaction without sending it. The result has `estimatedFee`, `wouldRevert` and `revertReason`. A transaction the wallet refuses to send returns `wallet_submission_failed` with the wallet's own `reason`.
 
 ### Initialization
 
@@ -69,6 +88,7 @@ Each request includes `ownerId` and `feePayerId`. The owner authorizes its stabl
 | `repayDebt` | `amount`, `userStablecoinHoldingId` | Source holding authorizes the burn. The amount is a maximum and repayment is capped at outstanding debt. |
 | `withdrawCollateral` | `amount`, `userCollateralHoldingId` | The position authorizes its vault to transfer to the destination. |
 | `closePosition` | None | Clears the position after recorded collateral and debt reach zero. |
+| `repayAndCloseStep` | `userStablecoinHoldingId`, `userCollateralHoldingId` | Reads the position and submits the next of repay, withdraw and close. Returns `step`, and `done` when there is no position left. Call it again after each transaction is applied. |
 
 A withdrawal request can use these fields.
 

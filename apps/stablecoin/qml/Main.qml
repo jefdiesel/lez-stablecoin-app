@@ -1,0 +1,140 @@
+import QtQuick
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+
+import "chrome"
+import "pages"
+import "parts"
+
+Item {
+    id: root
+
+    objectName: "stablecoinApp"
+
+    readonly property var runtime: logos
+    readonly property var replica: logos.module("stablecoin_ui")
+    readonly property var accountModel: logos.model("stablecoin_ui", "accountModel")
+    property bool ready: false
+    readonly property var backend: ready ? replica : null
+
+    // "list", "open" or "position"
+    property string view: "list"
+    property string ownerId: ""
+    readonly property var position: {
+        for (const candidate of root.backend ? root.backend.positions : [])
+            if (candidate.ownerId === root.ownerId) return candidate
+        return null
+    }
+
+    function show(name, owner) {
+        root.ownerId = owner || ""
+        root.view = name
+        page.contentY = 0
+    }
+
+    function closeAgain() {
+        const flow = root.backend.flow
+        const collateral = root.backend.collateralHoldings
+        const stablecoin = root.backend.stablecoinHoldings
+        root.runtime.watch(root.backend.startOperation({
+            operation: "close", ownerId: flow.ownerId,
+            userCollateralHoldingId: collateral.length > 0 ? collateral[0].id : "",
+            userStablecoinHoldingId: stablecoin.length > 0 ? stablecoin[0].id : ""
+        }), function() {}, function() {})
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.palette.background
+    }
+
+    Connections {
+        target: logos
+        function onViewModuleReadyChanged(moduleName, isReady) {
+            if (moduleName === "stablecoin_ui")
+                root.ready = isReady && root.replica !== null
+        }
+    }
+    Component.onCompleted: root.ready = root.replica !== null && logos.isViewModuleReady("stablecoin_ui")
+
+    // A locked or different wallet has other positions.
+    Connections {
+        target: root.backend
+        ignoreUnknownSignals: true
+        function onIsWalletOpenChanged() { if (!root.backend.isWalletOpen) root.show("list") }
+    }
+
+    StableBar {
+        id: bar
+        anchors { top: parent.top; left: parent.left; right: parent.right }
+        backend: root.backend
+        accountModel: root.accountModel
+        runtime: root.runtime
+        onCurrentIndexChanged: page.contentY = 0
+    }
+
+    StableScroll {
+        id: page
+        anchors { top: bar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+
+        LogosNotice {
+            Layout.fillWidth: true
+            objectName: "stableOffline"
+            shown: root.backend !== null && root.backend.isWalletOpen && root.backend.sequencerAddr !== "" && !root.backend.sequencerReachable
+            severity: LogosNotice.Error
+            message: qsTr("Can't reach the network.")
+        }
+        StableNotices {
+            Layout.fillWidth: true
+            protocol: root.backend ? root.backend.protocol : ({})
+            error: root.backend ? root.backend.protocolError : ""
+        }
+        StableFlow {
+            flow: root.backend ? root.backend.flow : ({})
+            onDismissed: root.runtime.watch(root.backend.dismissFlow(), function() {}, function() {})
+            onResumeRequested: root.closeAgain()
+        }
+
+        StablePositionsPage {
+            Layout.fillWidth: true
+            visible: bar.currentIndex === 0 && root.view === "list"
+            windowClass: page.windowClass
+            backend: root.backend
+            onOpenRequested: {
+                openPage.reset()
+                root.show("open")
+            }
+            onSelected: function(ownerId) { root.show("position", ownerId) }
+        }
+        StableOpenPage {
+            id: openPage
+            Layout.fillWidth: true
+            visible: bar.currentIndex === 0 && root.view === "open"
+            windowClass: page.windowClass
+            backend: root.backend
+            runtime: root.runtime
+            onCanceled: root.show("list")
+            onStarted: function(ownerId) { root.show("position", ownerId) }
+        }
+        StablePositionPage {
+            Layout.fillWidth: true
+            visible: bar.currentIndex === 0 && root.view === "position"
+            windowClass: page.windowClass
+            backend: root.backend
+            runtime: root.runtime
+            position: root.position
+            onBack: root.show("list")
+            onReveal: function(item) { page.reveal(item) }
+            onToTop: page.contentY = 0
+        }
+        StableProtocolPage {
+            Layout.fillWidth: true
+            visible: bar.currentIndex === 1
+            windowClass: page.windowClass
+            backend: root.backend
+            runtime: root.runtime
+        }
+    }
+}

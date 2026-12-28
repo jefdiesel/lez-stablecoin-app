@@ -1,0 +1,67 @@
+# Stablecoin UI
+
+A Basecamp app for stablecoin positions: lock collateral, mint against it, see how
+close a position is to its minimum, repay, and close. It is a view over
+[`stablecoin_module`](../../modules/stablecoin/README.md), which does all the
+arithmetic, and `token_module`, which finds and creates token accounts.
+
+- [`MAP.md`](MAP.md): RFP-033 item by item, what exists, and what this demo leaves out.
+- [`DECISIONS.md`](DECISIONS.md): why it works the way it does.
+
+It manages positions on **public** owner accounts only. A position on a private
+account can't be reached by anyone else, so its debt could never be cleared.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/StablecoinUiBackend.*` | The view contract: wallet session, chain state, one user action at a time |
+| `src/OperationFlow.*` | An action as a sequence of transactions, each confirmed by its receipt |
+| `qml/pages` | Positions, one position, open, protocol |
+| `qml/parts` | Shared pieces. `StableText.js` holds the wording of every error |
+
+## Build
+
+From the repository root:
+
+```bash
+nix build .#stablecoin-ui-install-portable   # for Basecamp's bundles
+nix run .#stablecoin-ui                      # the app in Basecamp's development launcher
+```
+
+Only the root flake builds this app. It needs `lez_core` 0.8.1 at commit
+`c4a403de`: an earlier build with the same version drops actor authorization.
+
+## Try it on a local chain
+
+`tests/local-chain.sh` starts a standalone sequencer on `127.0.0.1`, makes a throwaway
+wallet that holds the collateral token, and deploys the programs:
+
+```bash
+LEZ_DIR=<logos-execution-zone at v0.4.1> WORK_DIR=<empty folder> \
+  apps/stablecoin/tests/local-chain.sh
+```
+
+Start Basecamp with the variables it writes to `$WORK_DIR/basecamp.env`. The module
+hosts read `STABLECOIN_PROGRAM_ID`, `TWAP_ORACLE_PROGRAM_ID`, `TOKEN_PROGRAM_ID` and
+`STABLECOIN_SEQUENCER_RPC_URL`.
+
+## Tests
+
+```bash
+scripts/test-apps.sh stablecoin    # C++ sequence tests and QML tests
+```
+
+`tests/positions.mjs` drives the running app through the QML inspector against that local
+chain: open, mint, open with a mint, a refused mint, a full repayment that is short, and
+repay in full and close. After each step it reads the chain with the `wallet` command,
+not through the app. Start a Basecamp with the inspector, with `basecamp.env`, then:
+
+```bash
+nix build .#test-framework -o result-mcp
+set -a; . "$WORK_DIR/basecamp.env"; set +a
+LOGOS_QT_MCP=$PWD/result-mcp node apps/stablecoin/tests/positions.mjs
+```
+
+`tests/local-admin.sh` freezes the protocol or changes its limits on that chain, to see
+the frozen, stale and below-minimum states.

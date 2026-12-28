@@ -1,0 +1,76 @@
+import QtQuick
+
+// Asks the module what an operation would do, shortly after the inputs stop changing,
+// then asks the wallet what it would cost. Answers to old questions are dropped.
+QtObject {
+    id: root
+
+    property var backend: null
+    property var runtime: null
+    // The question, or null when there is nothing to ask yet.
+    property var request: null
+
+    property var preview: null
+    property string error: ""
+    property string reason: ""
+    property string fee: ""
+    property string feeNote: ""
+    // The request that `preview` answers. Only that one may be submitted.
+    property var answered: null
+    readonly property bool loading: request !== null && answered === null && error === ""
+
+    property int serial: 0
+
+    onRequestChanged: ask()
+
+    function ask() {
+        ++root.serial
+        root.answered = null
+        root.preview = null
+        root.error = ""
+        root.reason = ""
+        root.fee = ""
+        root.feeNote = ""
+        if (root.request && root.backend && root.runtime)
+            delay.restart()
+        else
+            delay.stop()
+    }
+
+    property Timer delay: Timer {
+        interval: 300
+        onTriggered: {
+            const asked = root.request
+            const serial = root.serial
+            if (!asked || !root.backend)
+                return
+            root.runtime.watch(root.backend.previewOperation(asked.preview || asked), function(result) {
+                if (serial !== root.serial)
+                    return
+                if (result.status !== "ok") {
+                    root.error = result.error || "backend_error"
+                    return
+                }
+                root.preview = result.preview
+                root.answered = asked
+                if (result.preview.allowed)
+                    root.askFee(asked, serial)
+            }, function(failure) {
+                if (serial === root.serial)
+                    root.error = "backend_error"
+            })
+        }
+    }
+
+    function askFee(asked, serial) {
+        root.runtime.watch(root.backend.estimateFee(asked), function(result) {
+            if (serial !== root.serial)
+                return
+            if (result.status === "ok" && result.estimatedFee) {
+                root.fee = String(result.estimatedFee)
+                if (result.transactions !== "1")
+                    root.feeNote = qsTr("The fee is for the first of %1 transactions; the others cost about the same each.").arg(result.transactions)
+            }
+        }, function() {})
+    }
+}

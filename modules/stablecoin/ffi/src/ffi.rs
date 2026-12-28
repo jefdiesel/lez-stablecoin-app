@@ -146,6 +146,26 @@ pub unsafe extern "C" fn stablecoin_position_projection(
 }
 
 #[unsafe(no_mangle)]
+/// Names the next transaction of repaying in full and closing.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_next_closing_step(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<PositionOverviewRequest>(request_json, api::next_closing_step) }
+}
+
+#[unsafe(no_mangle)]
+/// Reads whether a transaction was included and applied, or included and reverted.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_read_receipt(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call(request_json, crate::public_account::read_receipt) }
+}
+
+#[unsafe(no_mangle)]
 /// Tells whether an account holds a position of this program.
 ///
 /// # Safety

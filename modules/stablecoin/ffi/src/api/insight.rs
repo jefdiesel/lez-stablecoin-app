@@ -20,9 +20,10 @@ use super::{
     projection::clock_timestamp,
     quote::MarketPriceOracle,
     risk::{
-        annualized, maximum_mint, maximum_partial_repayment, maximum_withdrawal, minimum_mint,
-        outcome, payoff, prices, standing, time_to_minimum, Future, Holdings, Maximum, Operation,
-        Prices, MAXIMUM_ALLOWANCE_MILLISECONDS, MAXIMUM_HORIZON_MILLISECONDS,
+        annualized, closing_step, maximum_mint, maximum_partial_repayment, maximum_withdrawal,
+        minimum_mint, outcome, payoff, prices, standing, time_to_minimum, ClosingStep, Future,
+        Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
+        MAXIMUM_HORIZON_MILLISECONDS,
     },
     OperationPreviewRequest, PositionOverviewRequest, PositionProjectionRequest,
     ProtocolStateRequest, StablecoinApiError, StablecoinResult,
@@ -394,7 +395,20 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
     let close_to_minimum = after
         .as_ref()
         .is_some_and(|after| after["status"] == "warning" || after["status"] == "below_minimum");
+    // Opening asks two questions at once: how much may be minted against this much?
+    let mint = if opening {
+        let opened = Holdings {
+            collateral,
+            normalized_debt: 0,
+        };
+        let mut mint = maximum(now, allowance, |at| maximum_mint(&engine, opened, at))?;
+        mint["minimum"] = text(minimum_mint(&engine, opened, now)?);
+        mint
+    } else {
+        Value::Null
+    };
     Ok(json!({
+        "mint": mint,
         "operation": request.operation,
         "snapshot": snapshot(now),
         "before": if opening { Value::Null } else { view(before, prices, minimum, margin)? },
@@ -513,6 +527,26 @@ pub fn position_projection(request: PositionProjectionRequest) -> StablecoinResu
         "searchedText": duration(MAXIMUM_HORIZON_MILLISECONDS),
         "assumption": "rates_constant_updated_every_seven_days",
     }))
+}
+
+/// The next transaction of "repay in full and close": `repay`, `withdraw` or `close`,
+/// with its amount.
+///
+/// # Errors
+/// If there is no position, an account cannot be read, or the cost overflows.
+pub fn next_closing_step(request: PositionOverviewRequest) -> StablecoinResult {
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let owner = parse_account_id(&request.owner_id)?;
+    let held = holdings(&validated_position(program, owner, &request.position)?);
+    let engine = engine(program, &request.engine)?;
+    let now = clock_timestamp(&request.clock)?;
+    let allowance = allowance(request.allowance_milliseconds.as_ref())?;
+    let (step, amount) = match closing_step(&engine, held, now, allowance)? {
+        ClosingStep::Repay { maximum } => ("repay", maximum),
+        ClosingStep::Withdraw { amount } => ("withdraw", amount),
+        ClosingStep::Close => ("close", 0),
+    };
+    Ok(json!({"step": step, "amount": amount.to_string()}))
 }
 
 /// Whether an account's state at the stablecoin program is a position, for finding

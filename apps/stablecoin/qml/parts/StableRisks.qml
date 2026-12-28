@@ -1,0 +1,42 @@
+import QtQuick
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+
+import "StableText.js" as T
+
+// What can cost a borrower their collateral, said before they lock any.
+StableCard {
+    id: root
+
+    property var protocol: ({})
+
+    title: qsTr("How you could lose collateral")
+
+    component Point: LogosText {
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        color: Theme.palette.textSecondary
+        font.pixelSize: Theme.typography.primaryText
+    }
+
+    Point {
+        color: Theme.palette.text
+        text: qsTr("You lock collateral and mint stablecoins against it. The collateral must stay worth at least %1 of what you owe. Three things push you toward that minimum even if you do nothing:")
+            .arg(T.percent(root.protocol.minimumRatioPercent))
+    }
+    Point {
+        text: "1.  " + qsTr("Your debt grows. The stability fee adds about %1 a year.").arg(T.percent(root.protocol.stabilityFeePerYearPercent))
+    }
+    Point {
+        text: "2.  " + qsTr("The redemption price can rise. It is the price your debt is measured with, and it is now changing by %1 a year.").arg(T.percent(root.protocol.redemptionRatePerYearPercent))
+    }
+    Point {
+        text: "3.  " + qsTr("The protocol's administrator can raise the minimum.")
+    }
+    Point {
+        color: Theme.palette.text
+        text: qsTr("Below the minimum you can't mint or withdraw until you repay or add collateral. This version of the program can't take collateral yet. Once liquidation is added, collateral of a position below the minimum can be sold to clear its debt.")
+    }
+}

@@ -16,6 +16,7 @@ struct TestLezCore {
         std::vector<std::uint8_t> message;
         std::string payer;
         std::vector<std::string> programs;
+        bool dry_run;
     };
     std::map<std::string, std::string> accounts;
     std::map<std::string, std::string> base58_ids;
@@ -54,8 +55,8 @@ struct TestLezCore {
                                                 const std::vector<std::uint8_t>& message,
                                                 const std::string& payer,
                                                 const std::vector<std::string>& programs,
-                                                const std::string&, bool, logos::CallError*) {
-        submissions.push_back({ids, root, grants, message, payer, programs});
+                                                const std::string&, bool dry_run, logos::CallError*) {
+        submissions.push_back({ids, root, grants, message, payer, programs, dry_run});
         return reply;
     }
 };

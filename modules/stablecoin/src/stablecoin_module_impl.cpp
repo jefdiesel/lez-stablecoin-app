@@ -268,6 +268,19 @@ bool StablecoinModuleImpl::requireWalletSigners(
     return false;
 }
 
+// The sequencer the wallet talks to, or empty when it can't be named safely.
+std::string StablecoinModuleImpl::sequencerEndpoint() {
+    if (const auto* endpoint = std::getenv("STABLECOIN_SEQUENCER_RPC_URL")) return trim(endpoint);
+    logos::CallError call_error;
+    // In lez_core 0.8 a zero limit returns "[]" for a local handle without
+    // querying the executor. Only a wallet without a local handle can rely
+    // on get_sequencer_addr, which always reports the configured RPC URL.
+    const auto local = modules().lez_core.getBlocks("", "0", &call_error);
+    if (!call_error.ok() || !local.empty()) return {};
+    const auto address = modules().lez_core.get_sequencer_addr(&call_error);
+    return call_error.ok() ? address : std::string();
+}
+
 nlohmann::json StablecoinModuleImpl::readPublicAccount(const std::string& account_id) {
     logos::CallError call_error;
     const std::string raw =
@@ -286,18 +299,8 @@ nlohmann::json StablecoinModuleImpl::readPublicAccount(const std::string& accoun
     const auto balance = modules().lez_core.get_balance(account_id, true, &call_error);
     if (!call_error.ok() || balance != "0") return failed;
 
-    std::string sequencer;
-    if (const auto* endpoint = std::getenv("STABLECOIN_SEQUENCER_RPC_URL")) {
-        sequencer = trim(endpoint);
-    } else {
-        // In lez_core 0.8 a zero limit returns "[]" for a local handle without
-        // querying the executor. Only a wallet without a local handle can rely
-        // on get_sequencer_addr, which always reports the configured RPC URL.
-        const auto local = modules().lez_core.getBlocks("", "0", &call_error);
-        if (!call_error.ok() || !local.empty()) return failed;
-        sequencer = modules().lez_core.get_sequencer_addr(&call_error);
-    }
-    if (!call_error.ok() || sequencer.empty()) return failed;
+    const std::string sequencer = sequencerEndpoint();
+    if (sequencer.empty()) return failed;
     const auto reply = callStablecoin(stablecoin_read_public_account,
                                        {{"id", account_id}, {"sequencer", sequencer}});
     if (!reply.ok) return failed;
@@ -402,6 +405,17 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
             case Read::Clock:
                 read("clock", info.at("clockIdHex"));
                 break;
+            case Read::OptionalHoldings:
+                // A preview checks a balance only when the caller names the holding.
+                request.erase("userCollateralHolding");
+                request.erase("userStablecoinHolding");
+                if (!jsonString(input, "userCollateralHoldingId").empty()
+                    && !readInput("userCollateralHolding", "userCollateralHoldingId"))
+                    return publicError("invalid_account_id");
+                if (!jsonString(input, "userStablecoinHoldingId").empty()
+                    && !readInput("userStablecoinHolding", "userStablecoinHoldingId"))
+                    return publicError("invalid_account_id");
+                break;
             case Read::StablecoinDefinition:
                 read("stablecoinDefinition", info.at("stablecoinDefinitionIdHex"));
                 break;
@@ -440,7 +454,11 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                 failure.update(position_ids);
             return failure;
         }
-        if (submit) return submitPlan(result.value, program, payer);
+        if (submit) {
+            const auto dry = input.find("dryRun");
+            const bool dry_run = dry != input.end() && dry->is_boolean() && dry->get<bool>();
+            return submitPlan(result.value, program, payer, dry_run);
+        }
         auto response = publicOk();
         if (result_key) response[result_key] = result.value;
         else response.update(result.value);
@@ -449,7 +467,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
 }
 
 LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& program,
-                                          const std::string& payer) {
+                                          const std::string& payer, bool dry_run) {
     const auto accounts = plan.at("accountIds").get<std::vector<std::string>>();
     const auto programs = plan.at("actorProgramIds").get<std::vector<std::string>>();
     const auto grants = plan.at("signingRequirements").get<std::vector<bool>>();
@@ -467,9 +485,25 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
     if (!requireWalletSigners(signers, error)) return publicError(error);
     logos::CallError call_error;
     const auto reply = modules().lez_core.send_generic_public_transaction(
-        accounts, root, grants, bytes, payer, programs, "", false, &call_error);
+        accounts, root, grants, bytes, payer, programs, "", dry_run, &call_error);
+    if (!call_error.ok()) return publicError("wallet_submission_failed");
+    const json outcome = json::parse(reply, nullptr, false);
+    auto failure = publicError("wallet_submission_failed");
+    // The wallet simulates before it sends. Its reason is the only place the program's
+    // own message can surface, so pass it on.
+    if (outcome.is_object()) failure["reason"] = jsonString(outcome, "error");
+    if (dry_run) {
+        const auto success = outcome.is_object() ? outcome.find("success") : outcome.end();
+        if (success == outcome.end() || *success != true || !outcome.contains("dry_run")
+            || !outcome.at("dry_run").is_object()) return failure;
+        const auto& report = outcome.at("dry_run");
+        const auto reverted = jsonString(report, "revert_reason");
+        return {{"status", "ok"}, {"error", ""}, {"dryRun", true},
+                {"estimatedFee", jsonString(report, "fee_at_head")},
+                {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};
+    }
     const auto hash = stablecoin_module::detail::transactionId(reply);
-    if (!call_error.ok() || hash.empty()) return publicError("wallet_submission_failed");
+    if (hash.empty()) return failure;
     return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
 }
 
@@ -606,4 +640,98 @@ LogosMap StablecoinModuleImpl::freeze(const LogosMap& request) {
 LogosMap StablecoinModuleImpl::unfreeze(const LogosMap& request) {
     return invoke(stablecoin_unfreeze_plan, request,
                   {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::protocolState() {
+    return invoke(stablecoin_protocol_state, json::object(),
+                  {Read::Engine, Read::ConfiguredOracle, Read::Clock}, "protocol", false);
+}
+
+LogosMap StablecoinModuleImpl::positionOverview(const LogosMap& request) {
+    return invoke(stablecoin_position_overview, request,
+                  {Read::Position, Read::Engine, Read::Clock}, "position", false);
+}
+
+LogosMap StablecoinModuleImpl::previewOperation(const LogosMap& request) {
+    return invoke(stablecoin_operation_preview, request,
+                  {Read::Position, Read::Engine, Read::Clock, Read::OptionalHoldings}, "preview", false);
+}
+
+LogosMap StablecoinModuleImpl::projectPosition(const LogosMap& request) {
+    return invoke(stablecoin_position_projection, request,
+                  {Read::Position, Read::Engine, Read::Clock}, "projection", false);
+}
+
+LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
+    return guarded([&]() -> LogosMap {
+        if (!request.is_object()) return publicError("bad_request");
+        std::string error;
+        const json info = stablecoinProgramInfo(error);
+        if (!info.is_object()) return publicError(error);
+        logos::CallError call_error;
+        const json accounts = modules().lez_core.list_accounts(&call_error);
+        if (!call_error.ok() || !accounts.is_array()) return publicError("backend_error");
+
+        json query = request;
+        query["stablecoinProgramId"] = info.at("programIdHex");
+        // One engine and one clock for the whole list, so the rows are comparable.
+        query["engine"] = readPublicAccount(info.at("engineIdHex"));
+        query["clock"] = readPublicAccount(info.at("clockIdHex"));
+        json found = json::array();
+        json unread = json::array();
+        for (const auto& account : accounts) {
+            if (!account.is_object() || account.value("is_public", false) != true) continue;
+            const auto owner = normalizeAccountId(jsonString(account, "account_id"));
+            if (owner.empty()) continue;
+            query["ownerId"] = owner;
+            query["position"] = readPublicAccount(owner);
+            const auto holds = callStablecoin(stablecoin_holds_position, query);
+            if (!holds.ok) {
+                // An account that could not be read may hold a position. Say so.
+                unread.push_back(owner);
+                continue;
+            }
+            if (!holds.value.at("holdsPosition").get<bool>()) continue;
+            const auto overview = callStablecoin(stablecoin_position_overview, query);
+            if (!overview.ok)
+                return publicError(stablecoin_module::detail::stableFfiError(overview.error));
+            found.push_back(overview.value);
+        }
+        auto result = publicOk();
+        result["positions"] = std::move(found);
+        result["unreadAccounts"] = std::move(unread);
+        return result;
+    });
+}
+
+LogosMap StablecoinModuleImpl::repayAndCloseStep(const LogosMap& request) {
+    auto next = invoke(stablecoin_next_closing_step, request,
+                       {Read::Position, Read::Engine, Read::Clock}, nullptr, false);
+    if (next.value("error", "") == "position_not_found")
+        return {{"status", "ok"}, {"error", ""}, {"step", "done"}};
+    if (next.value("status", "") != "ok") return next;
+    const std::string step = next.at("step");
+    json submission = request;
+    submission["amount"] = next.at("amount");
+    auto result = step == "repay"      ? repayDebt(submission)
+                  : step == "withdraw" ? withdrawCollateral(submission)
+                                       : closePosition(submission);
+    result["step"] = step;
+    result["amount"] = next.at("amount");
+    return result;
+}
+
+LogosMap StablecoinModuleImpl::transactionStatus(const LogosMap& request) {
+    return guarded([&]() -> LogosMap {
+        if (!request.is_object()) return publicError("bad_request");
+        const auto id = jsonString(request, "transactionId");
+        const auto sequencer = sequencerEndpoint();
+        // With an embedded sequencer there is no endpoint to ask for a receipt.
+        if (sequencer.empty()) return publicError("receipt_unavailable");
+        const auto receipt = callStablecoin(stablecoin_read_receipt, {{"id", id}, {"sequencer", sequencer}});
+        if (!receipt.ok) return publicError(stablecoin_module::detail::stableFfiError(receipt.error));
+        auto result = publicOk();
+        result.update(receipt.value);
+        return result;
+    });
 }

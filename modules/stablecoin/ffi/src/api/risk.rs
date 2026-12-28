@@ -440,6 +440,44 @@ pub fn maximum_partial_repayment(
     Ok(Some(narrow(div_ceil(amount, one) - U512::ONE)))
 }
 
+/// The next of the three transactions that turn a position into nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClosingStep {
+    /// Authorize this much; the program burns only what the debt costs by then.
+    Repay {
+        maximum: u128,
+    },
+    Withdraw {
+        amount: u128,
+    },
+    Close,
+}
+
+/// What is left to do to repay in full, take the collateral out and close, read from
+/// the position itself. Asking again after an interruption continues where it stopped.
+///
+/// `allowance` is how much later than `at` the repayment may be included and still
+/// clear the debt.
+///
+/// # Errors
+/// `repayment_arithmetic_error` if the cost does not fit a token amount.
+pub fn closing_step(
+    engine: &Engine,
+    holdings: Holdings,
+    at: u64,
+    allowance: u64,
+) -> Result<ClosingStep, StablecoinApiError> {
+    if holdings.normalized_debt != 0 {
+        let maximum = payoff(engine, holdings, at.saturating_add(allowance))?
+            .ok_or_else(|| StablecoinApiError::new("repayment_arithmetic_error"))?;
+        return Ok(ClosingStep::Repay { maximum });
+    }
+    Ok(match holdings.collateral {
+        0 => ClosingStep::Close,
+        amount => ClosingStep::Withdraw { amount },
+    })
+}
+
 /// What `operation` does to `holdings` at `at`, and the rule it would break.
 ///
 /// Follows the order of the program's checks, so the first violation is the one the

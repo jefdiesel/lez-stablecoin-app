@@ -8,7 +8,7 @@ use reqwest::{
     Url,
 };
 use serde::Deserialize;
-use serde_json::{json, value::RawValue};
+use serde_json::{json, value::RawValue, Value};
 
 use crate::{
     account::{account_id_from_hex, account_id_hex},
@@ -126,13 +126,27 @@ pub(crate) fn read_public_account(request: PublicAccountRequest) -> StablecoinRe
 fn read_account(request: PublicAccountRequest, config: Option<WalletConfig>) -> StablecoinResult {
     let account = account_id_from_hex(&request.id, "account id")
         .map_err(|_| StablecoinApiError::new("invalid_account_id"))?;
-    let endpoint = Url::parse(&request.sequencer).map_err(|_| READ_FAILED)?;
+    snapshot(rpc(
+        &request.sequencer,
+        config,
+        "getAccount",
+        &json!([account]),
+    )?)
+}
+
+fn rpc(
+    sequencer: &str,
+    config: Option<WalletConfig>,
+    method: &str,
+    params: &Value,
+) -> Result<AccountResponse, StablecoinApiError> {
+    let endpoint = Url::parse(sequencer).map_err(|_| READ_FAILED)?;
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(Policy::none())
         .build()
         .map_err(|_| READ_FAILED)?;
-    let payload = json!({"jsonrpc": "2.0", "id": 1, "method": "getAccount", "params": [account]});
+    let payload = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     let response = account_query(&client, endpoint, config)?
         .json(&payload)
         .send()
@@ -140,10 +154,58 @@ fn read_account(request: PublicAccountRequest, config: Option<WalletConfig>) -> 
     if !response.status().is_success() {
         return Err(READ_FAILED);
     }
-    let result = response
-        .json::<AccountResponse>()
-        .map_err(|_| READ_FAILED)?;
-    snapshot(result)
+    response.json().map_err(|_| READ_FAILED)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReceiptRequest {
+    id: String,
+    sequencer: String,
+}
+
+/// The part of the sequencer's receipt a client needs. A reverted transaction is
+/// included and its fee is charged.
+#[derive(Deserialize)]
+struct Receipt {
+    success: bool,
+    fee: ReceiptFee,
+}
+
+#[derive(Deserialize)]
+struct ReceiptFee {
+    fee_base: u128,
+    tip: u128,
+}
+
+pub(crate) fn read_receipt(request: ReceiptRequest) -> StablecoinResult {
+    let hash = &request.id;
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(StablecoinApiError::new("invalid_transaction_id"));
+    }
+    receipt(&rpc(
+        &request.sequencer,
+        wallet_config(),
+        "getTransactionReceipt",
+        &json!([hash]),
+    )?)
+}
+
+fn receipt(response: &AccountResponse) -> StablecoinResult {
+    if response.jsonrpc != "2.0" || response.id != 1 {
+        return Err(READ_FAILED);
+    }
+    let receipt =
+        serde_json::from_str::<Option<Receipt>>(response.result.get()).map_err(|_| READ_FAILED)?;
+    Ok(receipt.map_or_else(
+        || json!({"transactionStatus": "pending", "feePaid": null}),
+        |receipt| {
+            json!({
+                "transactionStatus": if receipt.success { "applied" } else { "reverted" },
+                "feePaid": receipt.fee.fee_base.saturating_add(receipt.fee.tip).to_string(),
+            })
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -153,8 +215,6 @@ mod tests {
         net::TcpListener,
         thread,
     };
-
-    use serde_json::Value;
 
     use super::*;
 
@@ -307,6 +367,26 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<AccountResponse>(failure).is_err());
         }
+    }
+
+    #[test]
+    fn a_receipt_tells_pending_applied_and_reverted_apart() {
+        let status = |result: &str| {
+            let raw = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{result}}}"#);
+            receipt(&serde_json::from_str(&raw).unwrap())
+        };
+        let with = |success: bool| {
+            status(&format!(
+                r#"{{"success":{success},"fee":{{"gas_exec":1,"gas_stor":2,"fee_base":40,"tip":2,"refund":9}}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(status("null").unwrap()["transactionStatus"], "pending");
+        assert_eq!(with(true)["transactionStatus"], "applied");
+        assert_eq!(with(false)["transactionStatus"], "reverted");
+        assert_eq!(with(false)["feePaid"], "42");
+        // An unknown shape is a failed read, never a success.
+        assert_eq!(status("{}"), Err(READ_FAILED));
     }
 
     #[test]

@@ -1,0 +1,79 @@
+// QtRO view contract for the Stablecoin UI backend. PROPs sync to every QML replica;
+// SLOTs are the async surface QML calls through logos.watch(...).
+// Amounts, ratios and times are decimal strings on this contract, both ways: QML has
+// no integer type that holds them, and Basecamp refuses int arguments.
+class StablecoinUiBackend
+{
+    PROP(bool isWalletOpen READONLY)
+    PROP(bool walletExists READONLY)
+    PROP(QString configPath READONLY)
+    PROP(QString storagePath READONLY)
+    PROP(QString walletHome READONLY)
+    PROP(int lastSyncedBlock READONLY)
+    PROP(int currentBlockHeight READONLY)
+    PROP(QString sequencerAddr READONLY)
+    // Whether the configured sequencer answered the last reachability probe.
+    // Defaults true so the UI doesn't flash a warning before the first check.
+    PROP(bool sequencerReachable READONLY)
+    // Funded public wallet account that pays every submit's fee (LEZ charges
+    // public transactions). Empty when none is funded; submits then fail with
+    // fee_payer_required. Defaults to the best-funded account.
+    PROP(QString feePayerId READONLY)
+    // Wallet startup and refresh state. `initialSync` blocks use of a newly
+    // opened or created wallet until its first snapshot completes; background
+    // refreshes retain the last usable wallet state.
+    PROP(QString syncStatus READONLY)
+    PROP(QString syncError READONLY)
+    PROP(bool initialSync READONLY)
+    PROP(bool syncProgressKnown READONLY)
+    PROP(int syncCurrentBlock READONLY)
+    PROP(int syncTargetBlock READONLY)
+    PROP(int syncRemainingBlocks READONLY)
+
+
+    // Wallet lifecycle, as WalletControl expects it.
+    SLOT(QString createAccountPublic())
+    SLOT(QString createAccountPrivate())
+    SLOT(void refreshAccounts())
+    SLOT(void refreshBalances())
+    SLOT(QString getBalance(QString accountIdHex, bool isPublic))
+    SLOT(QString createNewDefault(QString password))
+    SLOT(QString createNew(QString configPath, QString storagePath, QString password))
+    SLOT(bool openExisting())
+    SLOT(bool openExistingWithPassword(QString password))
+    SLOT(void cancelSync())
+    SLOT(void disconnectWallet())
+    SLOT(bool setFeePayer(QString accountId))
+
+    // stablecoin_module.protocolState(), empty until the first read.
+    PROP(QVariantMap protocol READONLY)
+    PROP(QString protocolError READONLY)
+    // stablecoin_module.positions() rows, and accounts that could not be read.
+    PROP(QVariantList positions READONLY)
+    PROP(QVariantList unreadAccounts READONLY)
+    PROP(QString positionsError READONLY)
+    PROP(bool positionsLoaded READONLY)
+    // The wallet's public token holdings, largest first: { id, balance }.
+    PROP(QVariantList collateralHoldings READONLY)
+    PROP(QVariantList stablecoinHoldings READONLY)
+    // The running or last user action: { kind, ownerId, state, steps, error, reason }.
+    // state is running, done or failed; each step is { name, status, transactionId, feePaid }.
+    PROP(QVariantMap flow READONLY)
+    // Warn when the ratio is within this many percentage points of the minimum.
+    PROP(QString warningMarginPercent READONLY)
+
+    SLOT(void refreshProtocol())
+    SLOT(bool setWarningMargin(QString percentagePoints))
+    // A public wallet account for a new position, the same one until it is used.
+    SLOT(QString prepareOwner())
+    // request: { operation, ownerId, collateralAmount, stablecoinAmount,
+    //            userCollateralHoldingId, userStablecoinHoldingId }
+    SLOT(QVariantMap previewOperation(QVariantMap request))
+    // The network fee of the action's first transaction, by the wallet's dry run.
+    SLOT(QVariantMap estimateFee(QVariantMap request))
+    SLOT(QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds))
+    // Starts the action; progress is in `flow`. operation may also be "close": repay
+    // in full, withdraw everything and close, continuing from whatever is left.
+    SLOT(QVariantMap startOperation(QVariantMap request))
+    SLOT(void dismissFlow())
+}
