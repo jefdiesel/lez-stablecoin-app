@@ -85,15 +85,29 @@ std::unique_ptr<QLockFile> notesLock()
     return std::make_unique<QLockFile>(notesFile() + QStringLiteral(".lock"));
 }
 
-bool isUsable(const QVariantMap& records)
+// Takes out what isn't a record. False if there was any: the rest is still good.
+bool keepRecords(QVariantMap& records)
 {
-    if (records.contains(QStringLiteral("open"))
-        && !OperationFlow::isRecord(records.value(QStringLiteral("open")).toMap()))
-        return false;
-    for (const QVariant& entry : records.value(QStringLiteral("givenUp")).toList())
-        if (!OperationFlow::isRecord(entry.toMap()))
-            return false;
-    return true;
+    const QString open = QStringLiteral("open");
+    const QString givenUp = QStringLiteral("givenUp");
+    bool complete = true;
+    if (records.contains(open) && !OperationFlow::isRecord(records.value(open).toMap())) {
+        records.remove(open);
+        complete = false;
+    }
+    if (records.contains(givenUp)) {
+        const QVariant listed = records.value(givenUp);
+        QVariantList kept;
+        for (const QVariant& entry : listed.toList())
+            if (OperationFlow::isRecord(entry.toMap()))
+                kept << entry;
+        complete = complete && listed.typeId() == QMetaType::QVariantList && kept.size() == listed.toList().size();
+        if (kept.isEmpty())
+            records.remove(givenUp);
+        else
+            records[givenUp] = kept;
+    }
+    return complete;
 }
 
 // Fills in all that can be read. If that isn't everything, says why.
@@ -118,12 +132,20 @@ QString readNotes(Notes& notes)
             continue;
         QVariantMap records = QJsonDocument::fromJson(line).object().toVariantMap();
         const QString key = records.take(NOTES_KEY).toString();
-        if (key.isEmpty() || !isUsable(records))
+        if (key.isEmpty() || !keepRecords(records))
             complete = false;
-        else
+        if (!key.isEmpty() && !records.isEmpty())
             notes[key] = records;
     }
     return complete && count.toInt() == notes.size() ? QString() : QStringLiteral("records_damaged");
+}
+
+// Written beside the old file and then put in its place: never half a file. If it fails,
+// the old one is as it was.
+bool replaceFile(const QString& path, const QByteArray& text)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit();
 }
 
 bool writeNotes(const Notes& notes)
@@ -137,9 +159,7 @@ bool writeNotes(const Notes& notes)
         records[NOTES_KEY] = entry.key();
         text += line(records);
     }
-    // Written beside the old one and then put in its place: never half a file.
-    QSaveFile file(notesFile());
-    return file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit();
+    return replaceFile(notesFile(), text);
 }
 
 QString savedWarningMargin()
@@ -518,17 +538,37 @@ void StablecoinUiBackend::setRecordsAside()
 {
     if (recordsError() != QStringLiteral("records_damaged"))
         return;
-    {
-        const auto lock = notesLock();
-        // Again now: another copy of the app may have done this, and sent something since.
-        Notes readable;
-        const QString file = notesFile();
-        if (lock->tryLock(LOCK_MILLISECONDS) && readNotes(readable) == QStringLiteral("records_damaged")
-            // What can still be read is taken over: a transaction that is known stays known.
-            && QFile::rename(file, QStringLiteral("%1.damaged-%2").arg(file).arg(QDateTime::currentMSecsSinceEpoch())))
-            writeNotes(readable);
-    }
+    setAsideError(asideFailure());
     readRecords();
+}
+
+QString StablecoinUiBackend::asideFailure()
+{
+    const auto lock = notesLock();
+    if (!lock->tryLock(LOCK_MILLISECONDS))
+        return lock->error() == QLockFile::LockFailedError ? QStringLiteral("records_busy")
+                                                           : QStringLiteral("aside_failed");
+    // Again now: another copy of the app may have done this, and sent something since.
+    Notes readable;
+    if (readNotes(readable) != QStringLiteral("records_damaged"))
+        return {};
+    // The damaged file stays in place, and keeps blocking, until there is a copy of it and
+    // a new one with all that can still be read: a transaction that is known stays known.
+    QFile damaged(notesFile());
+    if (!damaged.open(QIODevice::ReadOnly))
+        return QStringLiteral("aside_failed");
+    const QByteArray text = damaged.readAll();
+    if (damaged.error() != QFileDevice::NoError)
+        return QStringLiteral("aside_failed");
+    damaged.close();
+    const QString copy = QStringLiteral("%1.damaged-%2").arg(notesFile()).arg(QDateTime::currentMSecsSinceEpoch());
+    if (!replaceFile(copy, text))
+        return QStringLiteral("aside_failed");
+    if (!writeNotes(readable)) {
+        QFile::remove(copy);
+        return QStringLiteral("aside_failed");
+    }
+    return {};
 }
 
 QVariantMap StablecoinUiBackend::signerNonces(const QVariantMap& context)

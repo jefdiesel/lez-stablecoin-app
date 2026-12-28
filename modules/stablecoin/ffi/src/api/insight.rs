@@ -22,10 +22,10 @@ use super::{
     projection::clock_timestamp,
     quote::MarketPriceOracle,
     risk::{
-        annualized, closing_step, div_ceil, lasting_maximum_mint, lasting_minimum_mint, maximum_mint, maximum_partial_repayment,
-        maximum_withdrawal, outcome, payoff, prices, standing, time_to_minimum,
-        ClosingStep, Future, Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
-        MAXIMUM_HORIZON_MILLISECONDS,
+        annualized, closing_step, deciding_moments, div_ceil, lasting_maximum_mint,
+        lasting_maximum_withdrawal, lasting_minimum_mint, maximum_mint, maximum_partial_repayment,
+        outcome, payoff, prices, standing, time_to_minimum, ClosingStep, Future, Holdings, Maximum,
+        Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS, MAXIMUM_HORIZON_MILLISECONDS,
     },
     ClosingStepRequest, OperationPreviewRequest, PositionOverviewRequest,
     PositionProjectionRequest, ProtocolStateRequest, StablecoinApiError, StablecoinResult,
@@ -316,15 +316,8 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         margin,
     )?;
     let mint = mint_limits(&engine, held, now, lasting, margin)?;
-    // What must stay only rises or only falls, so the ends decide.
     let withdraw = maximum(&engine, now, lasting, margin, |engine, at, until| {
-        let now = maximum_withdrawal(engine, held, at)?;
-        let later = maximum_withdrawal(engine, held, until)?;
-        Ok(if later.amount < now.amount {
-            later
-        } else {
-            now
-        })
+        lasting_maximum_withdrawal(engine, held, at, until)
     })?;
     let has_debt = held.normalized_debt != 0;
     let frozen = parameters.is_frozen.then_some("protocol_frozen");
@@ -446,19 +439,21 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
         .violation
         .or_else(|| too_small(&result))
         .or_else(|| short.and(balance.as_ref().map(|balance| balance.error)));
-    let violation_later = match violation {
-        Some(_) => None,
-        None => {
-            let later = outcome(&engine, before, operation, now.saturating_add(allowance))?;
-            // The fee can make a repayment cost more than the holding has by then.
-            let unpaid = balance_needed(&request, &engine, operation, later.burned)?
-                .filter(|balance| balance.needed > balance.amount);
-            later
-                .violation
-                .or_else(|| too_small(&later))
-                .or(unpaid.map(|balance| balance.error))
+    // At the end, and where the fee or the redemption price stops before that.
+    let mut violation_later = None;
+    for moment in deciding_moments(&engine, now, now.saturating_add(allowance)) {
+        if violation.is_some() || violation_later.is_some() {
+            break;
         }
-    };
+        let later = outcome(&engine, before, operation, moment)?;
+        // The fee can make a repayment cost more than the holding has by then.
+        let unpaid = balance_needed(&request, &engine, operation, later.burned)?
+            .filter(|balance| balance.needed > balance.amount);
+        violation_later = later
+            .violation
+            .or_else(|| too_small(&later))
+            .or(unpaid.map(|balance| balance.error));
+    }
     let minimum = engine.parameters.minimum_collateralization_ratio;
     let prices = prices(&engine, now)?;
     let after = result

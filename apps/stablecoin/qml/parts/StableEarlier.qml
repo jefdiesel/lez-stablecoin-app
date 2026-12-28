@@ -54,6 +54,13 @@ ColumnLayout {
         title: qsTr("Nothing can be sent right now")
         message: T.explain(root.problem, root.backend ? T.clean(root.backend.recordsFile) : "")
     }
+    LogosNotice {
+        objectName: "stableAsideError"
+        Layout.fillWidth: true
+        shown: root.problem === "records_damaged" && T.clean(root.backend.asideError) !== ""
+        severity: LogosNotice.Error
+        message: root.backend ? T.explain(root.backend.asideError, T.clean(root.backend.recordsFile)) : ""
+    }
     LogosButton {
         objectName: "stableRecordsAside"
         visible: root.problem === "records_damaged"

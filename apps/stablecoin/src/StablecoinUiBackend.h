@@ -66,6 +66,8 @@ public slots:
     void setRecordsAside() override;
 
 private:
+    // Does it, or says why it can't: records_busy or aside_failed.
+    QString asideFailure();
     void syncWalletState();
     void readHoldings();
     // Whether the positions were read after the last settled transaction; if not, reads

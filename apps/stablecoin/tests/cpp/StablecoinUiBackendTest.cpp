@@ -10,6 +10,9 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSettings>
+
+#include <csignal>
+#include <sys/resource.h>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -486,6 +489,85 @@ private slots:
         QCOMPARE(app.start(app.agreed("mint", 0, 50)), QString());
     }
 
+    // Fourth review, 1: without a copy and a new file, the damaged one stays and blocks.
+    void damagedNotesStayWhenTheyCannotBeSetAside_data()
+    {
+        QTest::addColumn<QString>("fails");
+        QTest::newRow("the copy") << QStringLiteral("copy");
+        QTest::newRow("the new file") << QStringLiteral("write");
+    }
+    void damagedNotesStayWhenTheyCannotBeSetAside()
+    {
+        QFETCH(QString, fails);
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            app.start(app.agreed("mint", 0, 50));
+            QTRY_COMPARE(chain().accepted.size(), 1);
+            QTest::qWait(50);
+        }
+        const QByteArray damaged = contents(notesFile()) + "{\"key\":\n";
+        QVERIFY(damaged.size() > 400);
+        overwrite(damaged);
+        App again(*logos);
+        rlimit before {};
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &before), 0);
+        if (fails == QStringLiteral("copy")) {
+            // Room for the lock and not for the copy, as on a full disk.
+            signal(SIGXFSZ, SIG_IGN);
+            rlimit small = before;
+            small.rlim_cur = 300;
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &small), 0);
+        } else {
+            QVERIFY(QFile::setPermissions(notesFile(), QFile::ReadOwner));
+        }
+        QMetaObject::invokeMethod(again.backend.get(), "setRecordsAside");
+        setrlimit(RLIMIT_FSIZE, &before);
+        QFile::setPermissions(notesFile(), QFile::ReadOwner | QFile::WriteOwner);
+        QCOMPARE(contents(notesFile()), damaged);
+        QCOMPARE(damagedFiles(), QStringList());
+        QCOMPARE(again.recordsError(), QStringLiteral("records_damaged"));
+        QCOMPARE(again.backend->property("asideError").toString(), QStringLiteral("aside_failed"));
+        QCOMPARE(again.start(again.agreed("mint", 0, 50)), QStringLiteral("records_damaged"));
+        // Nor after a restart, and then it works.
+        App later(*logos);
+        QCOMPARE(later.recordsError(), QStringLiteral("records_damaged"));
+        QMetaObject::invokeMethod(later.backend.get(), "setRecordsAside");
+        QCOMPARE(later.backend->property("asideError").toString(), QString());
+        QCOMPARE(later.recordsError(), QString());
+        QCOMPARE(later.state(), QStringLiteral("unknown"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
+    // Fourth review, 2: one bad entry doesn't take the good ones on its line with it.
+    void aBadEntryLeavesTheOthersOfItsLine_data()
+    {
+        QTest::addColumn<QByteArray>("bad");
+        QTest::newRow("among those given up") << QByteArray("\"givenUp\":[{\"kind\":\"mint\"}],");
+        QTest::newRow("instead of a list") << QByteArray("\"givenUp\":7,");
+    }
+    void aBadEntryLeavesTheOthersOfItsLine()
+    {
+        QFETCH(QByteArray, bad);
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            app.start(app.agreed("mint", 0, 50));
+            QTRY_COMPARE(chain().accepted.size(), 1);
+            QTest::qWait(50);
+        }
+        QByteArray text = contents(notesFile());
+        QVERIFY(text.contains("\"open\":"));
+        overwrite(text.replace("\"open\":", bad + "\"open\":"));
+        App again(*logos);
+        QCOMPARE(again.recordsError(), QStringLiteral("records_damaged"));
+        QMetaObject::invokeMethod(again.backend.get(), "setRecordsAside");
+        QCOMPARE(again.recordsError(), QString());
+        QCOMPARE(again.state(), QStringLiteral("unknown"));
+        QCOMPARE(again.start(again.agreed("mint", 0, 50)), QStringLiteral("operation_unresolved"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
     // Third review, 5.
     void settingNotesAsideWaitsForOtherCopiesAndLooksAgain()
     {
@@ -505,6 +587,7 @@ private slots:
             QVERIFY(other.lock());
             QVERIFY(QMetaObject::invokeMethod(second.backend.get(), "setRecordsAside"));
             QCOMPARE(contents(notesFile()), QByteArray("{"));
+            QCOMPARE(second.backend->property("asideError").toString(), QStringLiteral("records_busy"));
         }
         // It put the notes right.
         overwrite(good);

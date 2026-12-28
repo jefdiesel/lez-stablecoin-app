@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 
 import "../../qml" as App
+import "../../qml/parts/StableText.js" as T
 
 // The whole view against a backend with fixed data, on each design system
 // scripts/test-apps.sh runs: a property the oldest one lacks fails every page.
@@ -39,6 +40,7 @@ Item {
         property int refreshed: 0
         property var earlierTransactions: []
         property int setAside: 0
+        property string asideError: ""
         function setRecordsAside() { ++setAside }
         property var unreadAccounts: []
         property string warningMarginPercent: "20"
@@ -144,6 +146,7 @@ Item {
             fake.behindExpired = false
             fake.holdingsError = ""
             fake.recordsError = ""
+            fake.asideError = ""
             fake.earlierTransactions = []
             fake.refusal = null
             fake.respond = null
@@ -416,6 +419,8 @@ Item {
             seconds = data.at
             press("stableOperationSubmit")
             const says = shown("stableOperationError").message
+            wait(700)
+            verify(data.operation === "repay" || shown("stableOperationError") !== null, "gone before there is a new amount")
             verify(says.indexOf(data.says) > 0, says)
             compare(says.indexOf("little less"), -1)
             verify(says.indexOf("Nothing was sent") === 0, says)
@@ -425,8 +430,24 @@ Item {
             if (data.operation === "repay")
                 press("stableAmountMax")
             tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            // The refusal was about the amount before.
+            compare(shown("stableOperationError"), null)
             press("stableOperationSubmit")
             compare(shown("stableOperationError"), null)
+        }
+        function test_going_on_without_success_says_so() {
+            fake.recordsError = "records_damaged"
+            open()
+            compare(shown("stableAsideError"), null)
+            fake.asideError = "aside_failed"
+            verify(shown("stableAsideError").message.indexOf("/config/StablecoinUI.transactions") > 0)
+            verify(shown("stableRecordsAside") !== null)
+            fake.asideError = "records_busy"
+            compare(shown("stableAsideError").message.indexOf("Another running copy"), 0)
+        }
+        function test_an_unreadable_outcome_is_not_called_final() {
+            const says = T.explain("outcome_unreadable", "")
+            verify(says.indexOf("probably") > 0 && says.indexOf("may still go through") > 0, says)
         }
         function test_the_advice_goes_the_right_way_data() {
             return [{ tag: "a repayment that will be too small", operation: "repay", code: "repayment_too_small", says: "little more" },

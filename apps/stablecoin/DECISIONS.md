@@ -32,7 +32,9 @@ Newest last. Each entry is what was decided and why.
    explanation: the program might take it now, but might refuse it on arrival and still
    charge the network fee. The limit is good at every moment of the ten minutes, not only at
    both ends: debt is stored in whole normalized units, so the largest possible mint goes
-   up and down by a unit as the fee grows. On small positions all these are equal, because the fee of ten
+   up and down by a unit as the fee grows. And the fee and the redemption price each stop
+   seven days after their last update: if one does so within the ten minutes, that moment
+   counts as well, also for the check two minutes ahead. On small positions all these are equal, because the fee of ten
    minutes is far below one unit.
 6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the
    minimum round down. Debt, the redemption price, the minimum ratio, the fee and the
@@ -124,8 +126,8 @@ Newest last. Each entry is what was decided and why.
     of the same account lands. (b) The app stops while the wallet module still sends: the
     module may pick later nonces than the ones the app wrote down. (c) Several sequencer nodes
     answer and one lags: its nonces, or its missing receipt, are older than the chain. In all
-    three the app can take the transaction for replaced although it can still land. So
-    it says "probably", tells the user to check the position, and only then is a new action
+    three the app can take the transaction for replaced, or for settled with an outcome it
+    can't read, although it can still land. So it says "probably" in both, tells the user to check the position, and only then is a new action
     possible. The wallet returning the nonce it signed with would close (a) and (b). Once a nonce is past them, the app waits for three
     more blocks before it believes that no receipt will come, because state and receipts
     needn't appear together. With an id the transaction was then replaced. Without one, the
@@ -160,9 +162,11 @@ Newest last. Each entry is what was decided and why.
     what it can't read, never writes a damaged file again, and tells only the first object
     that read it, so the app would have seen "no notes". The file starts with the number of
     notes, so one that was cut off is noticed, and it is replaced as a whole when it changes.
-    Damage blocks until the user says that they checked their positions. The app then keeps
-    the damaged file under another name and takes over every note it can still read, so a
-    transaction it knows of goes on blocking. A file it isn't allowed to read is named, with
+    Damage blocks until the user says that they checked their positions. The app then writes
+    a copy of the damaged file under another name, and after that puts a new one in its place
+    with every note it can still read, down to the single entry, so a transaction it knows of
+    goes on blocking. If either step fails, the damaged file is still there and still blocks,
+    and the app says so. A file it isn't allowed to read is named, with
     what to do; there is no button, because permissions can be repaired without losing a note.
     A note that isn't settled is never overwritten. A lock keeps running copies of the app
     apart, also while damaged notes are set aside, and the copy that comes second is told that
@@ -172,7 +176,8 @@ Newest last. Each entry is what was decided and why.
     new amount needs a new trial by the wallet. It is renewed when the debt changed otherwise,
     after a refusal at the click or in the preview, and at most every 90 seconds once the
     trial has answered. The amount lasts eight minutes (10), so holding it for 90 seconds
-    can't make it too small.
+    can't make it too small. A refusal that was about the amount disappears when the new
+    amount is ready.
 31. **No mint while the token accounts are unknown.** A mint without a stablecoin account
     makes one first. If the list of accounts couldn't be read, "none" would be a guess, and the
     user would get a second account. So the mint, and an opening that mints, wait, with a

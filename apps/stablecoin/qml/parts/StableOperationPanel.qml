@@ -30,6 +30,8 @@ StableCard {
     // A transaction on its way, or one nobody knows the outcome of.
     readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
     property string startError: ""
+    // The refusal was about the amount to close with, and the app takes a new one itself.
+    property bool renewing: false
     readonly property string unreadHoldings: backend && T.clean(backend.holdingsError) !== ""
         ? qsTr("Your token accounts couldn't be read, so the app doesn't know what you can use. It keeps trying.") : ""
     // Without this it would make a second account for a stablecoin the user already holds.
@@ -116,6 +118,7 @@ StableCard {
         if (root.starting)
             return
         root.startError = ""
+        root.renewing = false
         root.starting = true
         root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
             root.starting = false
@@ -129,13 +132,15 @@ StableCard {
             // And once more with the next read: this one can be from before the click.
             root.closingSince = 0
             root.startError = T.refusal(root.operation, result)
+            root.renewing = root.closing && result.preview !== undefined
+                && (result.preview.allowed !== true || T.clean(result.preview.violationLater) !== "")
         }, function(error) {
             root.starting = false
             root.startError = String(error)
         })
     }
 
-    onOperationChanged: { field.clear(); startError = ""; renewClosing(true) }
+    onOperationChanged: { field.clear(); startError = ""; renewing = false; renewClosing(true) }
 
     objectName: "stableOperation"
     title: T.operationTitle(operation)
@@ -145,6 +150,12 @@ StableCard {
         backend: root.backend
         runtime: root.runtime
         request: root.requestKey === "" ? null : JSON.parse(root.requestKey)
+        onReadyChanged: {
+            if (!ready || !root.renewing)
+                return
+            root.renewing = false
+            root.startError = ""
+        }
     }
 
     LogosText {

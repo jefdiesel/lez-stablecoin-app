@@ -57,6 +57,8 @@ class StablecoinUiBackend
     PROP(QString recordsError READONLY)
     // The file they are in, to name it when the user has to do something about it.
     PROP(QString recordsFile READONLY)
+    // Why setRecordsAside changed nothing: records_busy or aside_failed. Empty: it worked.
+    PROP(QString asideError READONLY)
     // Transactions the user stopped waiting for that can still go through:
     // { kind, ownerId, transactionId, mayBeIncluded }. startOperation's `earlier` is how many were shown.
     PROP(QVariantList earlierTransactions READONLY)

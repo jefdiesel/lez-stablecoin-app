@@ -1041,3 +1041,82 @@ fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
     // The case this is about does occur here.
     assert!(refused_between_the_ends > 0);
 }
+
+// The fee and the redemption price each stop seven days after their last update. When one
+// stops inside the ten minutes and the other goes the other way, the worst moment is
+// neither the first nor the last.
+#[test]
+fn an_offer_holds_when_the_fee_or_the_price_stops_meanwhile() {
+    const AT: u64 = NOW + WINDOW * 2;
+    const UNTIL: u64 = AT + 5 * DEFAULT_ALLOWANCE_MILLISECONDS;
+    const FALLING: u128 = ONE - 21_000_000_000_000_000;
+    const RISING: u128 = ONE + 21_000_000_000_000_000;
+    let mut inside = 0;
+    for rate in [FALLING, RISING, ONE] {
+        for fee in [FEE, ONE + 21_965_000_000_000_000] {
+            for (fee_left, price_left) in [
+                (250_001, 9_000_000),
+                (9_000_000, 250_001),
+                (90_000, 400_000),
+            ] {
+                for debt in [
+                    20_000,
+                    1_000_000_007,
+                    10_u128.pow(18) + 9,
+                    10_u128.pow(27) + 1,
+                ] {
+                    let (mut e, _) = sized(debt, rate);
+                    e.parameters.stability_fee_per_millisecond = fee;
+                    e.parameters.minimum_debt_amount = 1;
+                    e.fee.accumulated_rate_at_last_accrual = ONE * 5 / 4 + 1;
+                    e.fee.last_accrued_at = AT - WINDOW + fee_left;
+                    e.redemption.last_updated_at = AT - WINDOW + price_left;
+                    let h = held(debt * 9, debt);
+                    let mint = lasting_maximum_mint(&e, h, AT, UNTIL).unwrap().amount;
+                    let withdraw = lasting_maximum_withdrawal(&e, h, AT, UNTIL).unwrap().amount;
+                    assert!(mint > 0 && withdraw > 0);
+                    let most = |at| maximum_withdrawal(&e, h, at).unwrap().amount;
+                    inside += u32::from(withdraw < most(AT).min(most(UNTIL)));
+                    let mut tight = false;
+                    let moments = (AT..=UNTIL)
+                        .step_by(10_000)
+                        .chain([AT + fee_left, AT + price_left]);
+                    for at in moments.filter(|at| *at <= UNTIL) {
+                        for operation in [
+                            Operation::Mint { amount: mint },
+                            Operation::Withdraw { amount: withdraw },
+                        ] {
+                            assert_eq!(
+                                violation(&e, h, operation, at),
+                                None,
+                                "{operation:?} at {}",
+                                at - AT
+                            );
+                        }
+                        tight |= most(at) == withdraw;
+                    }
+                    assert!(tight, "{withdraw} is lower than it must be");
+                }
+            }
+        }
+    }
+    assert!(inside > 0);
+}
+
+#[test]
+fn a_preview_sees_a_stop_inside_its_two_minutes() {
+    const AT: u64 = NOW + WINDOW * 2;
+    let (mut e, _) = sized(1_000_000_007, ONE - 21_000_000_000_000_000);
+    e.parameters.stability_fee_per_millisecond = ONE + 21_965_000_000_000_000;
+    e.fee.last_accrued_at = AT - WINDOW + 60_000;
+    e.redemption.last_updated_at = AT;
+    let h = held(9_000_000_000, 1_000_000_007);
+    let most = |at| maximum_withdrawal(&e, h, at).unwrap().amount;
+    let amount = most(AT).min(most(AT + DEFAULT_ALLOWANCE_MILLISECONDS));
+    assert!(most(AT + 60_000) < amount);
+    let mut request = preview_request(e.clone(), h, "withdraw", (amount, 0));
+    request.clock = clock(AT);
+    let p = operation_preview(request).unwrap();
+    assert_eq!(p["allowed"], true);
+    assert_eq!(p["violationLater"], "position_undercollateralized");
+}

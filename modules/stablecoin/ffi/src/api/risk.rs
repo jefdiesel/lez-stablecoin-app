@@ -378,11 +378,47 @@ pub fn maximum_mint(
     }
 }
 
+/// The moments that decide what holds from `at` to `until`: both ends, and where the fee or
+/// the redemption price stops seven days after its last update. Between two of them both
+/// compound at a constant rate, so what a debt requires only rises or only falls.
+#[must_use]
+pub fn deciding_moments(engine: &Engine, at: u64, until: u64) -> Vec<u64> {
+    let stops = [
+        engine.fee.last_accrued_at,
+        engine.redemption.last_updated_at,
+    ]
+    .map(|last| last.saturating_add(MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS));
+    let mut moments = vec![at, until];
+    moments.extend(stops.into_iter().filter(|stop| at < *stop && *stop < until));
+    moments.sort_unstable();
+    moments
+}
+
+/// The largest withdrawal the program accepts whenever it runs from `at` to `until`.
+///
+/// # Errors
+/// As [`maximum_withdrawal`].
+pub fn lasting_maximum_withdrawal(
+    engine: &Engine,
+    holdings: Holdings,
+    at: u64,
+    until: u64,
+) -> Result<Maximum, StablecoinApiError> {
+    let mut least = maximum_withdrawal(engine, holdings, at)?;
+    for moment in deciding_moments(engine, at, until) {
+        let then = maximum_withdrawal(engine, holdings, moment)?;
+        if then.amount < least.amount {
+            least = then;
+        }
+    }
+    Ok(least)
+}
+
 /// The largest mint the program accepts whenever it runs from `at` to `until`.
 ///
-/// Not the smaller of the two maximums at the ends: a mint is rounded to whole units of
-/// normalized debt, so as the fee grows its maximum goes up and down by a unit. But the
-/// units a mint adds are most at `at`, and the room for them is least at one of the ends.
+/// Not the smallest of the maximums at the [`deciding_moments`]: a mint is rounded to whole
+/// units of normalized debt, so between them its maximum goes up and down by a unit. But
+/// the units a mint adds are most at `at`, and the room for them is least at one of them.
 ///
 /// # Errors
 /// If the multipliers overflow.
@@ -392,26 +428,21 @@ pub fn lasting_maximum_mint(
     at: u64,
     until: u64,
 ) -> Result<Maximum, StablecoinApiError> {
-    let now = maximum_mint(engine, holdings, at)?;
-    let later = maximum_mint(engine, holdings, until)?;
-    if now.amount == 0 {
-        return Ok(now);
+    let mut least: Option<(u128, Limit)> = None;
+    for moment in deciding_moments(engine, at, until) {
+        let most = maximum_mint(engine, holdings, moment)?;
+        if most.amount == 0 {
+            return Ok(most);
+        }
+        let accumulator = accumulator(engine, moment)?;
+        let units = program("debt_pricing_arithmetic_error", || {
+            mul_div_ceil(most.amount, FIXED_POINT_ONE, accumulator)
+        })?;
+        if least.is_none_or(|(room, _)| units < room) {
+            least = Some((units, most.limit));
+        }
     }
-    if later.amount == 0 {
-        return Ok(later);
-    }
-    let units = |mint: Maximum, at| {
-        let accumulator = accumulator(engine, at)?;
-        program("debt_pricing_arithmetic_error", || {
-            mul_div_ceil(mint.amount, FIXED_POINT_ONE, accumulator)
-        })
-    };
-    let (now_units, later_units) = (units(now, at)?, units(later, until)?);
-    let (room, limit) = if later_units < now_units {
-        (later_units, later.limit)
-    } else {
-        (now_units, now.limit)
-    };
+    let (room, limit) = least.unwrap_or((0, Limit::Ratio));
     let amount = narrow(
         U512::from(room) * U512::from(accumulator(engine, at)?) / U512::from(FIXED_POINT_ONE),
     );

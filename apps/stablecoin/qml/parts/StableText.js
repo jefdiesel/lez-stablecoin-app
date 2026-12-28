@@ -144,6 +144,8 @@ function explain(code, reason) {
         return qsTr("The app's notes about sent transactions on this device are damaged: %1. One may still be on its way. Compare your positions with what you last did, and wait a few minutes if you sent something recently. When you go on, the app keeps the damaged file under another name and takes over what it can still read.").arg(clean(reason))
     case "records_denied":
         return qsTr("The app isn't allowed to read its notes about sent transactions: %1. Until it can, it can't tell whether one is still on its way, so it sends nothing. Give your user permission to read and write that file and its folder. The app tries again by itself.").arg(clean(reason))
+    case "aside_failed":
+        return qsTr("That didn't work, and nothing was changed: the app couldn't keep a copy of the damaged file and write a new one. Check that the disk isn't full and that the app may write to this file and its folder: %1. Then try again.").arg(clean(reason))
     case "records_busy":
         return qsTr("Another running copy of this app is using the notes about sent transactions. Nothing was sent from here. Try again in a moment.")
     case "records_taken":
@@ -167,7 +169,7 @@ function explain(code, reason) {
     case "receipt_unavailable":
         return qsTr("This wallet runs its own sequencer, which can't be asked whether a transaction succeeded. The app can only see when it is no longer waiting.")
     case "outcome_unreadable":
-        return qsTr("The transaction is no longer waiting: it went through, failed, or was replaced by another one from the same account. The app can't tell which. Check the position's numbers before you try again.")
+        return qsTr("The transaction is probably no longer waiting: it went through, failed, or was replaced by another one from the same account. The app can't tell which, and it may still go through. Check the position's numbers before you try again, so that you don't do it twice.")
     case "transaction_replaced":
         return qsTr("Another transaction from the same account probably went first, so this one can no longer go through. Check the position before you try again.")
     case "other_chain":
