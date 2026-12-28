@@ -115,7 +115,9 @@ ColumnLayout {
                 id: mint
                 fieldName: "stableOpenMint"
                 label: qsTr("Stablecoins to mint, in units (optional)")
-                hint: limit.value && collateral.amount !== ""
+                hint: limit.value && collateral.amount !== "" && T.isZero(limit.value.exact)
+                    ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.amount(limit.value.minimum))
+                    : limit.value && collateral.amount !== ""
                     ? qsTr("At least %1, at most %2 for this collateral. The most leaves no margin at all, so choose less.")
                         .arg(T.amount(limit.value.minimum)).arg(T.amount(limit.value.exact))
                     : qsTr("Leave it empty to only lock collateral. You can mint later.")
@@ -163,6 +165,7 @@ ColumnLayout {
 
             LogosButtonRow {
                 Layout.fillWidth: true
+                stackOnPhone: false
                 leftActions: [
                     LogosButton {
                         objectName: "stableOpenCancel"

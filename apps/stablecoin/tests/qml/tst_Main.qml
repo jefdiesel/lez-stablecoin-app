@@ -113,7 +113,7 @@ Item {
         function preview(allowed, violation) {
             return { allowed: allowed, violation: violation, violationLater: "", changesNothing: false, needsWarning: false, shortBy: "0",
                 warningMarginPercent: "20.00", snapshot: { text: "now" }, before: fake.standing("healthy", "290.00"),
-                after: fake.standing("healthy", "250.00"), mint: { exact: "900", suggested: "899", minimum: "1000", allowanceText: "2 minutes" } }
+                after: fake.standing("healthy", "250.00"), mint: { exact: "1900", suggested: "1899", minimum: "1000", allowanceText: "2 minutes" } }
         }
 
         function open(width) {

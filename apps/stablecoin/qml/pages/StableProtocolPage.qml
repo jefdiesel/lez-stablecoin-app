@@ -62,7 +62,7 @@ ColumnLayout {
         LogosStatCard {
             label: qsTr("Redemption rate")
             value: T.percent(root.protocol.redemptionRatePerYearPercent)
-            caption: qsTr("a year, change in price")
+            caption: qsTr("a year")
         }
         LogosStatCard {
             label: qsTr("Status")

@@ -200,6 +200,7 @@ StableCard {
 
     LogosButtonRow {
         Layout.fillWidth: true
+        stackOnPhone: false
         leftActions: [
             LogosButton {
                 objectName: "stableOperationCancel"

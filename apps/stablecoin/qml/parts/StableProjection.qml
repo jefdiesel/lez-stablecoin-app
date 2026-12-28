@@ -124,17 +124,20 @@ StableCard {
 
     StableValue {
         visible: chart.visible
+        copyColumn: false
         label: qsTr("Ratio now")
         value: root.projection && chart.visible ? T.percent(root.projection.points[0].ratioPercent) : ""
     }
     StableValue {
         visible: chart.visible
+        copyColumn: false
         label: root.projection ? qsTr("Ratio in %1").arg(root.projection.horizonText) : ""
         value: root.projection ? T.percent(root.projection.end.ratioPercent) : ""
         strong: true
     }
     StableValue {
         visible: chart.visible
+        copyColumn: false
         label: qsTr("Minimum (dashed line)")
         value: root.projection ? T.percent(root.projection.end.minimumRatioPercent) : ""
     }

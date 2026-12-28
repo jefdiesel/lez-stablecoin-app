@@ -23,14 +23,14 @@ StableCard {
 
     Point {
         color: Theme.palette.text
-        text: qsTr("You lock collateral and mint stablecoins against it. The collateral must stay worth at least %1 of what you owe. Three things push you toward that minimum even if you do nothing:")
+        text: qsTr("You lock collateral and mint stablecoins against it. The collateral must stay at least %1 of your debt, counted at the redemption price. The collateral's own market price plays no part in it. Three things push you toward that minimum even if you do nothing:")
             .arg(T.percent(root.protocol.minimumRatioPercent))
     }
     Point {
         text: "1.  " + qsTr("Your debt grows. The stability fee adds about %1 a year.").arg(T.percent(root.protocol.stabilityFeePerYearPercent))
     }
     Point {
-        text: "2.  " + qsTr("The redemption price can rise. It is the price your debt is measured with, and it is now changing by %1 a year.").arg(T.percent(root.protocol.redemptionRatePerYearPercent))
+        text: "2.  " + qsTr("The redemption price can rise. It is what the protocol counts each stablecoin of debt at, and it is now changing by %1 a year.").arg(T.percent(root.protocol.redemptionRatePerYearPercent))
     }
     Point {
         text: "3.  " + qsTr("The protocol's administrator can raise the minimum.")

@@ -17,6 +17,8 @@ Item {
     property string unit: ""
     property color valueColor: Theme.palette.text
     property bool strong: false
+    // Keeps values in line with others on the card that have a copy button.
+    property bool copyColumn: true
 
     readonly property bool stacked: labelText.implicitWidth + valueRow.implicitWidth + Theme.spacing.large > width
 
@@ -53,7 +55,9 @@ Item {
         }
 
         LogosCopyButton {
-            visible: root.full !== ""
+            visible: root.full !== "" || root.copyColumn && !root.stacked
+            opacity: root.full === "" ? 0 : 1
+            enabled: root.full !== ""
             value: root.full
             Accessible.name: qsTr("Copy %1").arg(root.label)
         }

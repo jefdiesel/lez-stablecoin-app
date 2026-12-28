@@ -77,6 +77,7 @@ Item {
 
     StableScroll {
         id: page
+        objectName: "stablePage"
         anchors { top: bar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
 
         LogosNotice {
