@@ -22,6 +22,13 @@ const rpc = process.env.STABLECOIN_SEQUENCER_RPC_URL;
 const U = 10n ** 18n;
 const u128 = (bytes, at) => (bytes.readBigUInt64LE(at + 8) << 64n) | bytes.readBigUInt64LE(at);
 
+// The wallet names an account in hex, the chain in base58.
+function base58(hex) {
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let text = "";
+  for (let n = BigInt("0x" + hex); n > 0n; n /= 58n) text = alphabet[n % 58n] + text;
+  return "1".repeat(hex.match(/^(00)*/)[0].length / 2) + text;
+}
 async function ask(method, ...params) {
   const answer = await fetch(rpc, {
     method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(20000),
@@ -78,7 +85,7 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       return total;
     };
     const state = owner ? await stateOf(owner, process.env.STABLECOIN_PROGRAM_ID) : null;
-    return { p: state && { collateral: u128(state, 65), debt: u128(state, 81) }, c: await sum(collateral), s: await sum(stablecoins), n: Number((await ask("getAccount", payer))?.nonce ?? 0), h: await ask("getLastBlockId") };
+    return { p: state && { collateral: u128(state, 65), debt: u128(state, 81) }, c: await sum(collateral), s: await sum(stablecoins), n: Number((await ask("getAccount", /^[0-9a-f]{64}$/.test(payer) ? base58(payer) : payer)).nonce), h: await ask("getLastBlockId") };
   };
   return {
     press: async (sel) => {
