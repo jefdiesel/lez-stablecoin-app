@@ -655,8 +655,8 @@ pub fn annualized(rate_per_millisecond: u128) -> Option<u128> {
     .ok()
 }
 
-/// One stored value drifting at a constant rate, re-anchored whenever the program's
-/// seven-day window runs out.
+/// One stored value drifting at a constant rate. A rising value is re-anchored whenever
+/// the program's seven-day window runs out. A falling one is left to stop there.
 struct Track {
     anchor: u128,
     rate: u128,
@@ -684,6 +684,11 @@ impl Track {
     }
 
     fn update(&mut self) -> Result<(), StablecoinApiError> {
+        if self.rate < FIXED_POINT_ONE {
+            // From here on the program's own projection stands still.
+            self.next_update = u64::MAX;
+            return Ok(());
+        }
         let value = self.at(self.next_update)?;
         self.anchor = if self.is_price {
             bound_redemption_price(value)
@@ -698,12 +703,15 @@ impl Track {
     }
 }
 
-/// The future of the fee and the redemption price, if neither rate changes.
+/// The future of the fee and the redemption price a position has to survive, if neither
+/// rate changes.
 ///
-/// The program stops both seven days after their last update until somebody sends a
-/// new one. Up to that moment this is the program's exact projection. After it, this
-/// assumes an update every seven days, starting now if the window has already run out.
-/// Without that assumption a long projection would go flat and look safer than it is.
+/// The program stops both seven days after their last update. Up to that moment this is
+/// the program's exact projection. What happens after it is up to others: anybody can
+/// have the fee accrued, but the redemption price also needs a usable price feed. So
+/// this takes whichever is worse for the borrower at every moment. A value that rises
+/// keeps rising, with an update every seven days (starting now if the window has already
+/// run out). A value that falls stops falling when its window ends.
 pub struct Future {
     accumulator: Track,
     redemption_price: Track,
@@ -769,7 +777,8 @@ impl Future {
 /// position below the minimum: healthy one millisecond earlier, unhealthy at it.
 ///
 /// Zero if it is below already. `None` without debt, or if it stays healthy for
-/// `within` milliseconds. Assumes both rates stay as they are, see [`Future`].
+/// `within` milliseconds. Assumes both rates stay as they are, and the worse of moving
+/// on and standing still after seven days, see [`Future`].
 ///
 /// # Errors
 /// `health_projection_overflow` if a value on the way does not fit.
@@ -790,7 +799,7 @@ pub fn time_to_minimum(
     }
     let mut healthy_at = now;
     loop {
-        // Between two updates both values compound at a constant rate, so their
+        // Between two updates (a falling value stopping counts as one) both values compound at a constant rate, so their
         // product moves one way only and the crossing can be found by halving.
         let segment_end = future.next_update().min(end);
         if !is_healthy(holdings, future.at(segment_end)?, minimum) {

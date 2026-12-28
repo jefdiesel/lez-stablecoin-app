@@ -338,8 +338,11 @@ fn token_balance(
 
 /// Before and after one operation, at a stated moment, with the rule it would break.
 ///
-/// `violation` is what the program would reject it for at the snapshot;
-/// `violationLater` what it would be rejected for after the allowance although it
+/// `violation` is what the program would reject it for at the snapshot, or
+/// `repayment_too_small`: the program accepts a repayment that burns stablecoins and
+/// removes no debt, this does not.
+///
+/// `violationLater` is what it would be rejected for after the allowance although it
 /// passes now. Both null means it can be submitted. Balances are checked when the
 /// request names the holding.
 ///
@@ -384,6 +387,9 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
     };
 
     let result = outcome(&engine, before, operation, now)?;
+    let too_small = |result: &super::risk::Outcome| {
+        (result.burned != 0 && result.after == Some(before)).then_some("repayment_too_small")
+    };
     let balance = balance_needed(&request, &engine, operation, result.burned)?;
     let short = balance
         .as_ref()
@@ -391,10 +397,14 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
         .filter(|short| *short != 0);
     let violation = result
         .violation
+        .or_else(|| too_small(&result))
         .or_else(|| short.and(balance.as_ref().map(|balance| balance.error)));
     let violation_later = match violation {
         Some(_) => None,
-        None => outcome(&engine, before, operation, now.saturating_add(allowance))?.violation,
+        None => {
+            let later = outcome(&engine, before, operation, now.saturating_add(allowance))?;
+            later.violation.or_else(|| too_small(&later))
+        }
     };
     let minimum = engine.parameters.minimum_collateralization_ratio;
     let prices = prices(&engine, now)?;
@@ -546,7 +556,7 @@ pub fn position_projection(request: PositionProjectionRequest) -> StablecoinResu
         "reachesMinimumWithinHorizon": reached.is_some_and(|elapsed| elapsed <= horizon),
         "searchedMilliseconds": MAXIMUM_HORIZON_MILLISECONDS.to_string(),
         "searchedText": duration(MAXIMUM_HORIZON_MILLISECONDS),
-        "assumption": "rates_constant_updated_every_seven_days",
+        "assumption": "rates_constant_worse_of_updated_or_stopped",
     }))
 }
 

@@ -298,17 +298,12 @@ fn the_time_to_the_minimum_is_exact_to_the_millisecond() {
 }
 
 #[test]
-fn a_position_below_the_minimum_reaches_it_now_and_an_improving_one_never() {
+fn a_position_below_the_minimum_reaches_it_now_and_a_still_one_never() {
     let e = protocol(ONE * 3 / 2, FEE, ONE);
     let year = 365 * DAY;
     assert_eq!(
         time_to_minimum(&e, held(149, 100), NOW, year).unwrap(),
         Some(0)
-    );
-    let falling = protocol(ONE * 3 / 2, FEE, ONE - 3_000_000_000_000_000);
-    assert_eq!(
-        time_to_minimum(&falling, held(150, 100), NOW, year).unwrap(),
-        None
     );
     let still = protocol(ONE * 3 / 2, ONE, ONE);
     assert_eq!(
@@ -336,6 +331,71 @@ fn the_future_is_the_programs_projection_until_the_window_ends_and_keeps_moving(
     let mut paused = Future::new(&e, now);
     assert_eq!(paused.advance_to(now).unwrap(), prices(&e, now).unwrap());
     assert!(paused.advance_to(now + DAY).unwrap().accumulator > flat.accumulator);
+}
+
+// The redemption price needs a usable feed to move past seven days; the fee needs only
+// anybody's transaction. So a fall that would save the position can't be counted on.
+#[test]
+fn a_falling_price_is_not_trusted_past_its_window() {
+    let minimum = ONE * 3 / 2;
+    // About -5.1% a year against a fee of about 4.8%.
+    let e = protocol(minimum, FEE, ONE - 1_660_000_000_000_000);
+    let h = held(1_550_000_000_000, 1_000_000_000_000);
+    let time = time_to_minimum(&e, h, NOW, MAXIMUM_HORIZON_MILLISECONDS)
+        .unwrap()
+        .expect("the fee alone gets there");
+
+    // The program with a dead feed: the fee accrued weekly, the price never updated.
+    let on_chain = |until: u64| {
+        let mut chain = e.clone();
+        while chain.fee.last_accrued_at + WINDOW < until {
+            let at = chain.fee.last_accrued_at + WINDOW;
+            chain.fee.accumulated_rate_at_last_accrual =
+                u128::try_from(prices(&chain, at).unwrap().accumulator).unwrap();
+            chain.fee.last_accrued_at = at;
+        }
+        standing(h, prices(&chain, until).unwrap(), minimum).unwrap()
+    };
+    assert!(on_chain(NOW + time - 1).is_healthy && !on_chain(NOW + time).is_healthy);
+    assert!((260 * DAY..272 * DAY).contains(&time), "{} days", time / DAY);
+    for days in [1, 6, 8, 100, 300] {
+        let p = Future::new(&e, NOW).advance_to(NOW + days * DAY).unwrap();
+        assert_eq!(standing(h, p, minimum).unwrap(), on_chain(NOW + days * DAY));
+    }
+}
+
+#[test]
+fn a_falling_price_stops_seven_days_after_its_last_update_not_after_now() {
+    let minimum = ONE * 3 / 2;
+    let h = held(1_550_000_000_000, 1_000_000_000_000);
+    for old in [3 * DAY, WINDOW, WINDOW + 5 * DAY] {
+        let mut e = protocol(minimum, FEE, ONE - 1_660_000_000_000_000);
+        e.fee.last_accrued_at = NOW + old;
+        let now = NOW + old;
+        let stopped = prices(&e, NOW + WINDOW).unwrap().redemption_price;
+        let mut future = Future::new(&e, now);
+        let at_stop = future.advance_to(now.max(NOW + WINDOW)).unwrap();
+        let later = future.advance_to(now + 60 * DAY).unwrap();
+        assert_eq!(at_stop.redemption_price, stopped);
+        assert_eq!(later.redemption_price, stopped);
+        assert!(later.accumulator > at_stop.accumulator);
+        let time = time_to_minimum(&e, h, now, MAXIMUM_HORIZON_MILLISECONDS)
+            .unwrap()
+            .unwrap();
+        let healthy = |elapsed| {
+            let p = Future::new(&e, now).advance_to(now + elapsed).unwrap();
+            standing(h, p, minimum).unwrap().is_healthy
+        };
+        assert!(healthy(time - 1) && !healthy(time), "{old}: {time}");
+    }
+}
+
+#[test]
+fn a_position_the_falling_price_lifts_can_still_end_below_the_minimum() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE - 3_000_000_000_000_000);
+    // At the minimum now. The first week improves it, then only the fee moves.
+    let time = time_to_minimum(&e, held(150, 100), NOW, 365 * DAY).unwrap();
+    assert!(time.is_some_and(|time| time > WINDOW));
 }
 
 #[test]
@@ -529,6 +589,21 @@ fn the_maximum_with_margin_keeps_the_margin() {
         assert!(ratio(amount) >= U512::from(ONE * 17 / 10));
         assert!(ratio(amount + 1) < U512::from(ONE * 17 / 10));
     }
+}
+
+// The burn rounds up and the debt it removes rounds down, so a small amount can be
+// burned for nothing.
+#[test]
+fn a_repayment_that_removes_no_debt_is_refused() {
+    let mut e = protocol(ONE * 3 / 2, ONE, ONE);
+    e.fee.accumulated_rate_at_last_accrual = ONE + 1;
+    let p = preview(e.clone(), held(30_000, 10_000), "repay", (0, 1));
+    assert_eq!(p["burnedAmount"], "1");
+    assert_eq!(
+        (&p["allowed"], &p["violation"]),
+        (&json!(false), &json!("repayment_too_small"))
+    );
+    assert_eq!(preview(e, held(30_000, 10_000), "repay", (0, 2))["allowed"], true);
 }
 
 // A mint that keeps the margin but falls short of the minimum debt is not suggested.

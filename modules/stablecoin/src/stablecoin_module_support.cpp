@@ -181,6 +181,7 @@ std::string stableFfiError(const std::string& error) {
         "redemption_price_out_of_band",
         "redemption_price_zero",
         "repayment_arithmetic_error",
+        "repayment_too_small",
         "stability_fee_arithmetic_error",
         "stability_fee_out_of_band",
         "stablecoin_balance_overflow",

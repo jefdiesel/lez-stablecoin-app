@@ -246,6 +246,10 @@ pub fn repay_debt_plan(request: RepayDebtPlanRequest) -> StablecoinResult {
         .total_normalized_debt
         .checked_sub(repayment.normalized_debt_decrement)
         .ok_or_else(|| StablecoinApiError::new("total_debt_arithmetic_error"))?;
+    // The program would take the stablecoins and leave the debt as it is.
+    if repayment.amount_to_burn != 0 && repayment.normalized_debt_decrement == 0 {
+        return Err(StablecoinApiError::new("repayment_too_small"));
+    }
     if repayment.normalized_debt_decrement != 0
         && !meets_debt_floor(
             position.normalized_debt_amount - repayment.normalized_debt_decrement,
