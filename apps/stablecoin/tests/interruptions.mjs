@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import {
-  ACTION_TIMEOUT, backend, password, chainPosition, click, equal, evaluate, finish, openApp, openPosition, pageAgrees, run, shot,
+  ACTION_TIMEOUT, backend, blocksPass, password, chainPosition, click, equal, evaluate, finish, openApp, openPosition, pageAgrees, reveal, run, shot,
   showPosition, shown, test, TILE, type, waitShown, walletBin, walletHome,
 } from "./support.mjs";
 
@@ -231,14 +231,39 @@ test("interruptions: the sequencer pauses while the wallet is sending", async (a
   } finally {
     signal("CONT", "sequencer");
   }
-  const flow = await flowUntil(app, (now) => now.state === "done" || now.state === "failed", "the mint to settle", 420000)
-    .catch(async () => backend(app, "backend.flow"));
+  // Either the chain settles it, or it was never sent. The app can't know that, so it offers
+  // to stop waiting.
+  const flow = await flowUntil(app, (now) => now.state === "done" || now.state === "failed" || now.canStopWaiting === true,
+    "the mint to settle, or the offer to stop waiting", 420000);
   await shot(app, "sequencer-paused-sending");
-  const debt = minted(before, chainPosition(owner));
-  console.log(`    ended ${flow.state} ${flow.error}; the debt grew by ${debt}`);
-  if (flow.state === "done" || debt !== 0n) once(before, chainPosition(owner), 1000);
-  if (debt !== 0n && ["wallet_submission_failed", "would_revert", "account_read_failed"].includes(flow.error))
-    throw new Error(`the debt was taken on, and the app said ${flow.error}`);
+  let debt = minted(before, chainPosition(owner));
+  console.log(`    ${flow.state} ${flow.error}; the debt grew by ${debt}`);
+  if (flow.state !== "unknown") {
+    if (flow.state === "done" || debt !== 0n) once(before, chainPosition(owner), 1000);
+    if (debt !== 0n && ["wallet_submission_failed", "would_revert", "account_read_failed"].includes(flow.error))
+      throw new Error(`the debt was taken on, and the app said ${flow.error}`);
+    return;
+  }
+  // Not settled is not an end. The next mint takes the place the first one would need, so
+  // after it the first can't arrive any more, and the debt must have grown by one of the two
+  // or by both, as the chain now says for good.
+  equal(debt, 0n, "chain: the debt of a mint the app knows nothing of");
+  await blocksPass(4);
+  equal(minted(before, chainPosition(owner)), 0n, "chain: the debt four blocks later");
+  await click(app, "stableFlowStop");
+  await readyToMint(app, owner, 2000);
+  await waitShown(app, "stableEarlierNotice");
+  await click(app, "stableOperationSubmit");
+  await finish(app, "mint");
+  await app.waitFor(async () => {
+    const left = await backend(app, "backend.earlierTransactions");
+    if (left.length !== 0) throw new Error(JSON.stringify(left));
+  }, { timeout: 120000, interval: 1000, description: "the first mint to be settled" });
+  await blocksPass(4);
+  debt = minted(before, chainPosition(owner));
+  console.log(`    settled: never sent; with the next mint of 2,000 the debt grew by ${debt}`);
+  once(before, chainPosition(owner), 2000);
+  equal((await backend(app, "backend.flow")).state, "done", "app: state at the end");
 });
 
 test("interruptions: the sequencer loses its queue", async (app) => {
@@ -267,7 +292,7 @@ test("interruptions: the sequencer loses its queue", async (app) => {
   equal(flow.error, "inclusion_timeout", "app: why");
   await click(app, "stableFlowStop");
   await readyToMint(app, owner, 2000);
-  const notice = await waitShown(app, "stableEarlierNotice");
+  const notice = await reveal(app, "stableEarlierNotice");
   if (!/this position can still go through/.test(await evaluate(app, notice, "title"))) throw new Error("app: the warning");
   await shot(app, "given-up");
   await click(app, "stableOperationSubmit");
@@ -324,6 +349,7 @@ test("interruptions: after a silent restart, nothing is sent before the mint is 
       if (says !== "records_unread") throw new Error(says);
     }, { timeout: 90000, interval: 200, description: "the app to say that it can't tell" });
     equal((await backend(app, "backend.flow")).state, undefined, "app: a transaction nobody could have read");
+    equal(await evaluate(app, await reveal(app, "stableRecordsNotice"), "title"), "Nothing can be sent right now", "app: the notice");
     await shot(app, "silent-restart");
   } finally {
     signal("CONT", "module");

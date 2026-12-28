@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 
 #include <QMap>
 #include <QStringList>
@@ -64,6 +65,13 @@ struct FakeChain {
     // The wallet refuses the next transaction with this, having sent nothing.
     QString refuseNext;
     int programInfoFailures = 0;
+    // Runs once, when the app reads the nonces for the note it is about to write.
+    std::function<void()> beforeNote;
+    // Seconds since the start, and how many of them add a unit to a debt. 0: no fee.
+    int now = 0;
+    int secondsPerUnit = 0;
+    int minimumDebt = 0;
+    int cost(int debt, int at) const { return debt == 0 || secondsPerUnit == 0 ? debt : debt + at / secondsPerUnit; }
     // Reads show the chain as it was when this was set.
     bool readsAreOld = false;
     QMap<QString, Position> oldPositions;
@@ -215,6 +223,10 @@ struct FakeStablecoinModule {
     QVariantMap accountNonces(const QVariantMap& request)
     {
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
+        if (chain->beforeNote && request.value(QStringLiteral("accountIds")).toList().size() > 1) {
+            const auto once = std::exchange(chain->beforeNote, nullptr);
+            once();
+        }
         QVariantMap nonces;
         for (const QVariant& id : request.value(QStringLiteral("accountIds")).toList())
             nonces[id.toString()] = QString::number(chain->nonces.value(id.toString()));
@@ -229,9 +241,20 @@ struct FakeStablecoinModule {
         after.collateral += number(request, "collateralAmount") * (operation == QStringLiteral("withdraw") ? -1 : 1);
         after.debt += operation == QStringLiteral("repay") ? -qMin(after.debt, number(request, "stablecoinAmount"))
                                                            : number(request, "stablecoinAmount");
-        const QVariantMap preview {
+        QVariantMap preview {
             { QStringLiteral("before"), standing(before) }, { QStringLiteral("after"), standing(after) },
             { QStringLiteral("allowed"), after.debt == 0 || after.collateral * 100 >= after.debt * chain->minimumRatio } };
+        if (operation == QStringLiteral("repay") && chain->secondsPerUnit != 0) {
+            // As the module: what is left must be nothing or the minimum debt, now and
+            // still two minutes from now.
+            const auto accepted = [&](int at) {
+                const int left = chain->cost(before.debt, at) - number(request, "stablecoinAmount");
+                return left <= 0 || left >= chain->minimumDebt;
+            };
+            preview[QStringLiteral("allowed")] = accepted(chain->now);
+            if (accepted(chain->now) && !accepted(chain->now + 120))
+                preview[QStringLiteral("violationLater")] = QStringLiteral("debt_below_minimum");
+        }
         QVariantMap answer = preview;
         const QVariantMap shown = request.value(QStringLiteral("shown")).toMap();
         // As the module: only what the user was told counts.
@@ -282,6 +305,8 @@ struct FakeStablecoinModule {
 struct FakeTokenModule {
     FakeChain* chain;
     bool readable = true;
+    // Whether the wallet has an account for the stablecoin.
+    bool hasStablecoin = true;
 
     QVariantMap walletTokenAccounts()
     {
@@ -291,8 +316,10 @@ struct FakeTokenModule {
                                  { QStringLiteral("definitionId"), QLatin1String(definition) },
                                  { QStringLiteral("balanceRaw"), QStringLiteral("1000") } };
         };
-        return FakeStablecoinModule::ok(QStringLiteral("accounts"),
-            QVariantList { holding("collateralHolding", "collateral"), holding("stableHolding", "stable") });
+        QVariantList accounts { holding("collateralHolding", "collateral") };
+        if (hasStablecoin)
+            accounts << holding("stableHolding", "stable");
+        return FakeStablecoinModule::ok(QStringLiteral("accounts"), accounts);
     }
     QVariantMap initializeHolding(const QString&, const QString& owner, const QString&,
                                   logos::CallError* error = nullptr, Timeout timeout = Timeout())

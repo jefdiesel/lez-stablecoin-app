@@ -32,12 +32,16 @@ StableCard {
     property string startError: ""
     readonly property string unreadHoldings: backend && T.clean(backend.holdingsError) !== ""
         ? qsTr("Your token accounts couldn't be read, so the app doesn't know what you can use. It keeps trying.") : ""
+    // Without this it would make a second account for a stablecoin the user already holds.
+    readonly property bool mayHaveHolding: operation === "mint" && !stablecoinHolding && unreadHoldings !== ""
 
     readonly property string blocker: {
         if ((operation === "deposit" || operation === "withdraw" || (closing && !T.isZero(standing.collateralAmount))) && !collateralHolding)
             return unreadHoldings !== "" ? unreadHoldings : qsTr("This wallet has no account that holds the collateral token, so there is nowhere to move it from or to.")
         if ((operation === "repay" || (closing && owes)) && !stablecoinHolding)
             return unreadHoldings !== "" ? unreadHoldings : qsTr("This wallet has no account that holds this stablecoin, so there is nothing to repay with.")
+        if (mayHaveHolding)
+            return T.explain("holdings_unread")
         return ""
     }
 
@@ -54,15 +58,17 @@ StableCard {
             return (T.isZero(limits.withMargin)
                     ? qsTr("Any amount leaves less than your warning margin of %1 points.").arg(T.group(limits.marginPercent))
                     : qsTr("Suggest fills in %1, which keeps your warning margin of %2 points.").arg(T.amount(limits.withMargin)).arg(T.group(limits.marginPercent)))
-                + " " + qsTr("The limit is %1.").arg(T.amount(limits.suggested))
-                + (limits.feeErodesLimit === true ? " " + qsTr("At the limit the fee alone soon takes the position below the minimum.") : "")
+                + " " + (limits.feeErodesLimit === true
+                    ? qsTr("The limit is %1, with room for the fee of the next %2. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested)).arg(limits.allowanceText)
+                    : qsTr("The limit is %1.").arg(T.amount(limits.suggested)))
         case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee of the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.allowanceText) : ""
         }
         return ""
     }
 
     // What closing may burn. It grows with the fee at every read, and a new amount means a
-    // new trial by the wallet: so it is kept while that runs, and for a while after.
+    // new trial by the wallet: so it is kept while that runs, and for a while after. The
+    // module offers an amount that covers the debt for much longer than that.
     property string closingAmount: ""
     property string closingDebt: ""
     property double closingSince: 0
@@ -71,7 +77,7 @@ StableCard {
         if (root.operation !== "close" || !root.position.repay)
             return
         const debt = T.clean(root.standing.normalizedDebtAmount)
-        const old = Date.now() - root.closingSince > 90000 && previewer.tested
+        const old = Date.now() - root.closingSince > 90000 && previewer.settled
         if (!force && !old && debt === root.closingDebt)
             return
         root.closingDebt = debt
@@ -120,7 +126,9 @@ StableCard {
             if (result.preview)
                 previewer.replace(result.preview)
             root.renewClosing(true)
-            root.startError = T.explain(result.error, result.reason)
+            // And once more with the next read: this one can be from before the click.
+            root.closingSince = 0
+            root.startError = T.refusal(root.operation, result)
         }, function(error) {
             root.starting = false
             root.startError = String(error)
@@ -163,6 +171,7 @@ StableCard {
         fieldName: "stableAmount"
         label: root.usesCollateral ? qsTr("Collateral, in units") : qsTr("Stablecoins, in units")
         hint: root.hint
+        onAmountChanged: root.startError = ""
         maximumText: root.operation === "repay" ? qsTr("All") : root.operation === "deposit" ? qsTr("Max") : qsTr("Suggest")
         maximum: {
             switch (root.operation) {
@@ -217,15 +226,14 @@ StableCard {
             if (root.blocker !== "") return root.blocker
             if (root.startError !== "") return root.startError
             if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
-            const p = previewer.preview
-            if (p && p.allowed && p.violationLater === "insufficient_stablecoin_balance")
-                return qsTr("You have just enough now, but the fee would outgrow it within %1, before the transaction is sure to land. Repay part of the debt, or get a few more stablecoins.").arg(p.allowanceText)
-            if (p && p.allowed && p.violationLater)
-                return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(p.allowanceText)
-            if (!p || p.allowed) return ""
-            return T.explain(p.violation || p.violationLater)
-                + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.owed(p.shortBy)) : "")
+            return T.objection(root.operation, previewer.preview)
         }
+    }
+    LogosButton {
+        objectName: "stableHoldingsRetry"
+        visible: root.blocker !== "" && root.unreadHoldings !== ""
+        text: qsTr("Try again now")
+        onClicked: root.backend.refreshProtocol()
     }
     LogosNotice {
         objectName: "stableOperationWarning"

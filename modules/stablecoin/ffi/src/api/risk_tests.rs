@@ -10,6 +10,7 @@ use stablecoin_core::{
 use twap_oracle_core::{OraclePrice, OracleState};
 
 use super::{
+    insight::DEFAULT_ALLOWANCE_MILLISECONDS,
     risk::*,
     test_support::{clock, engine, engine_read, id, read, ORACLE, PROGRAM, TOKEN},
     *,
@@ -567,8 +568,8 @@ fn an_exact_maximum_is_flagged_when_the_fee_will_break_it() {
     );
 }
 
-// Two minutes later the position is still at or above minimum plus margin, and one unit
-// more would not be.
+// At the end of the ten minutes an offer lasts the position is still at or above minimum
+// plus margin, and one unit more would not be.
 #[test]
 fn the_maximum_with_margin_keeps_the_margin() {
     let e = protocol(ONE * 3 / 2, FEE, ONE);
@@ -589,7 +590,7 @@ fn the_maximum_with_margin_keeps_the_margin() {
         let suggested: u128 = limits[kind]["suggested"].as_str().unwrap().parse().unwrap();
         assert!(0 < amount && amount < suggested);
         let ratio = |amount| {
-            let later = NOW + DEFAULT_ALLOWANCE_MILLISECONDS;
+            let later = NOW + 5 * DEFAULT_ALLOWANCE_MILLISECONDS;
             let after = outcome(&e, h, operation(amount), later)
                 .unwrap()
                 .after
@@ -847,4 +848,157 @@ fn a_deposit_inside_the_margin_says_it_stays_there() {
     );
     let far = preview(e, held(1_550_000, 1_000_000), "deposit", (1_000_000, 0));
     assert_eq!(far["staysClose"], false);
+}
+
+// ---- what is offered at one read is used at a later one ----
+
+/// Sizes at which a block of fee is worth nothing, some units, and very many.
+const SIZES: [u128; 5] = [
+    20_000,
+    1_000_000_000,
+    1_000_000_000_000,
+    1_000_000_000_000_000_007,
+    10_u128.pow(30) + 3,
+];
+/// Ten minutes offered less the two a preview looks ahead.
+const USABLE: u64 = 480_000;
+
+fn sized(debt: u128, rate: u128) -> (Engine, Holdings) {
+    let mut e = protocol(ONE * 3 / 2, FEE, rate);
+    e.parameters.minimum_debt_amount = 1_000.max(debt / 100);
+    e.parameters.debt_ceiling = u128::MAX;
+    e.fee.total_normalized_debt = debt;
+    (e, held(debt * 3, debt))
+}
+
+fn offered(value: &Value) -> u128 {
+    value.as_str().unwrap().parse().unwrap()
+}
+
+/// Every two seconds at first, then every seventeen, up to the last usable moment.
+fn moments() -> impl Iterator<Item = u64> {
+    (0..=60_000)
+        .step_by(2_000)
+        .chain((60_000..USABLE).step_by(17_000))
+        .chain([USABLE])
+}
+
+fn preview_at(
+    (e, h): &(Engine, Holdings),
+    operation: &str,
+    amounts: (u128, u128),
+    later: u64,
+) -> Value {
+    let mut request = preview_request(e.clone(), *h, operation, amounts);
+    request.clock = clock(NOW + later);
+    operation_preview(request).unwrap()
+}
+
+#[test]
+fn a_full_repayment_offered_at_one_read_passes_at_later_ones() {
+    for debt in SIZES {
+        let at = sized(debt, ONE);
+        let offer = overview(at.0.clone(), at.1);
+        let amount = offered(&offer["repay"]["fullWithAllowance"]);
+        for later in moments() {
+            let p = preview_at(&at, "repay", (0, amount), later);
+            assert_eq!(
+                (&p["allowed"], &p["violationLater"], &p["clearsDebt"]),
+                (&json!(true), &Value::Null, &json!(true)),
+                "debt {debt}, {later} ms later"
+            );
+            // Only the debt of that moment is taken, not what was authorised.
+            let owed = payoff(&at.0, at.1, NOW + later).unwrap().unwrap();
+            assert_eq!(offered(&p["burnedAmount"]), owed);
+        }
+    }
+    // It doesn't hold for ever, and then says so before anything is sent.
+    let at = sized(1_000_000_000, ONE);
+    let offer = overview(at.0.clone(), at.1);
+    let amount = offered(&offer["repay"]["fullWithAllowance"]);
+    let old = preview_at(&at, "repay", (0, amount), USABLE + 10_000);
+    assert_eq!(
+        (&old["allowed"], &old["violationLater"]),
+        (&json!(true), &json!("debt_below_minimum"))
+    );
+}
+
+#[test]
+fn a_closing_authorises_what_lasts_until_its_block() {
+    for debt in SIZES {
+        let (e, h) = sized(debt, ONE);
+        let agreed = offered(&overview(e.clone(), h)["repay"]["fullWithAllowance"]);
+        for later in moments() {
+            let step = next_closing_step(ClosingStepRequest {
+                stablecoin_program_id: account_id_hex(PROGRAM),
+                owner_id: account_id_hex(id(7)),
+                position: position(h),
+                engine: engine_read(e.clone()),
+                clock: clock(NOW + later),
+                allowance_milliseconds: None,
+                expected_step: Some("repay".into()),
+                maximum_burn: Some(json!(agreed.to_string())),
+            })
+            .unwrap();
+            assert_eq!(step["isExpected"], true);
+            let maximum = offered(&step["amount"]);
+            assert!(maximum <= agreed);
+            let block = NOW + later + DEFAULT_ALLOWANCE_MILLISECONDS;
+            let paid = outcome(&e, h, Operation::Repay { maximum }, block).unwrap();
+            assert_eq!(
+                (paid.violation, paid.after.unwrap().normalized_debt),
+                (None, 0)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_offered_mint_or_withdrawal_passes_at_later_reads() {
+    // A rising redemption price erodes the ratio as well.
+    for rate in [ONE, ONE + 3_000_000_000_000_000] {
+        for debt in SIZES {
+            let at = sized(debt, rate);
+            let offer = overview(at.0.clone(), at.1);
+            for later in moments() {
+                for limit in ["suggested", "withMargin"] {
+                    let mint = offered(&offer["mint"][limit]);
+                    let withdraw = offered(&offer["withdraw"][limit]);
+                    for p in [
+                        preview_at(&at, "mint", (0, mint), later),
+                        preview_at(&at, "withdraw", (withdraw, 0), later),
+                    ] {
+                        assert_eq!(
+                            (&p["allowed"], &p["violationLater"]),
+                            (&json!(true), &Value::Null),
+                            "{} {limit} at {debt}, {later} ms later",
+                            p["operation"]
+                        );
+                        // What keeps the margin when it is offered keeps it when it is sent.
+                        assert!(limit == "suggested" || p["needsWarning"] == false);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_limits_offered_for_an_opening_pass_at_later_reads() {
+    for debt in SIZES {
+        let at = sized(debt, ONE);
+        let collateral = at.1.collateral;
+        let offer = preview_at(&at, "open", (collateral, 0), 0);
+        for limit in ["minimum", "suggested", "withMargin"] {
+            let mint = offered(&offer["mint"][limit]);
+            for later in moments() {
+                let p = preview_at(&at, "open", (collateral, mint), later);
+                assert_eq!(
+                    (&p["allowed"], &p["violationLater"]),
+                    (&json!(true), &Value::Null),
+                    "{limit} at {debt}, {later} ms later"
+                );
+            }
+        }
+    }
 }

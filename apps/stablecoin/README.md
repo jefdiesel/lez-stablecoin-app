@@ -84,6 +84,9 @@ changing the position after the preview and between closing steps, a transaction
 included and reverts, a sequencer that pauses, an app that restarts. The top of the file
 says what it needs besides the variables above.
 
+`tests/large.mjs` runs the main actions with debts of 1,000,000,000 and more, each clicked some
+blocks after its preview.
+
 `tests/newcomer.mjs` is the first mint of a wallet that never held the stablecoin.
 `tests/local-newcomer.sh` makes that wallet on the running local chain; start Basecamp with
 the `basecamp.env` it writes.

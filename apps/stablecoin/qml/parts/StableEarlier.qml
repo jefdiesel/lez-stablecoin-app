@@ -14,13 +14,15 @@ ColumnLayout {
     property var backend: null
     // The position the button is for.
     property string ownerId: ""
+    property bool shown: true
 
     readonly property var earlier: backend && backend.earlierTransactions ? backend.earlierTransactions : []
     readonly property var here: earlier.filter(function(entry) { return entry.ownerId === ownerId })
+    readonly property var first: here.length > 0 ? here[0] : earlier.length > 0 ? earlier[0] : null
     readonly property string problem: backend ? T.clean(backend.recordsError) : ""
 
     spacing: Theme.spacing.medium
-    visible: earlier.length > 0 || problem !== ""
+    visible: shown && (earlier.length > 0 || problem !== "")
 
     LogosNotice {
         objectName: "stableEarlierNotice"
@@ -28,18 +30,20 @@ ColumnLayout {
         shown: root.earlier.length > 0
         severity: LogosNotice.Warning
         title: root.here.length > 0
-            ? qsTr("An earlier transaction for this position can still go through")
-            : qsTr("An earlier transaction can still go through")
+            ? (first && first.mayBeIncluded === true ? qsTr("An earlier transaction for this position isn't settled")
+                : qsTr("An earlier transaction for this position can still go through"))
+            : (first && first.mayBeIncluded === true ? qsTr("An earlier transaction isn't settled")
+                : qsTr("An earlier transaction can still go through"))
         message: {
-            const entry = root.here.length > 0 ? root.here[0] : root.earlier[0]
-            if (!entry)
+            if (!first)
                 return ""
-            const id = T.clean(entry.transactionId)
-            return qsTr("You stopped waiting for \"%1\"%2, and it isn't settled.").arg(T.operationTitle(entry.kind))
-                    .arg(id === "" ? "" : qsTr(" (transaction %1)").arg(T.shortId(id)))
-                + " " + (root.here.length > 0
-                    ? qsTr("It may be carried out as well as what you do now. ") : "")
-                + qsTr("While it waits, the network refuses another transaction from the same position or fee payer. If the network lost it, a new one goes through.")
+            const id = T.clean(first.transactionId)
+            const stopped = qsTr("You stopped waiting for \"%1\"%2.").arg(T.operationTitle(first.kind))
+                .arg(id === "" ? "" : qsTr(" (transaction %1)").arg(T.shortId(id)))
+            if (first.mayBeIncluded === true)
+                return stopped + " " + qsTr("The account has moved on since, so it may have gone through already, or another one took its place. The app can't tell which. Compare the position's numbers with what you did, so that you don't do it twice.")
+            return stopped + " " + qsTr("If it still waits, the network refuses a new one from the same position or fee payer until it is carried out. If the network lost it, a new one goes through.")
+                + (root.here.length > 0 ? " " + qsTr("If it is carried out first, what you do now comes on top of it.") : "")
         }
     }
     LogosNotice {
@@ -48,7 +52,7 @@ ColumnLayout {
         shown: root.problem !== ""
         severity: LogosNotice.Warning
         title: qsTr("Nothing can be sent right now")
-        message: T.explain(root.problem)
+        message: T.explain(root.problem, root.backend ? T.clean(root.backend.recordsFile) : "")
     }
     LogosButton {
         objectName: "stableRecordsAside"

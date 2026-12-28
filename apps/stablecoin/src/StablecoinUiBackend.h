@@ -75,11 +75,13 @@ private:
     // Where records of sent transactions of this wallet, program and network are kept.
     // Empty while one of the three isn't known.
     QString recordKey() const;
-    // Fills in `records`, or says why it can't: records_unread or records_damaged.
+    // Fills in `records`, or says why it can't: records_unread, records_denied or
+    // records_damaged. If any part of the file is damaged it may be this wallet's.
     static QString savedRecords(const QString& key, QVariantMap& records);
-    // Changes them for all running copies of the app at once. False if nothing was written.
-    static bool changeRecords(const QString& key, const std::function<bool(QVariantMap&)>& change);
-    static bool saveRecord(const QVariantMap& context, const QVariantMap& record);
+    // Changes them for all running copies of the app at once. Empty if they were written,
+    // or an error code. `change` may refuse with one.
+    static QString changeRecords(const QString& key, const std::function<QString(QVariantMap&)>& change);
+    static QString saveRecord(const QVariantMap& context, const QVariantMap& record);
     // Takes up a transaction that isn't settled. Until this has worked, nothing is sent:
     // not knowing of one is not the same as there being none. Tries again by itself.
     bool readRecords();

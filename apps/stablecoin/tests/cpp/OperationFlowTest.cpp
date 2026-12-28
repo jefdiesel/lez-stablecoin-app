@@ -56,7 +56,7 @@ OperationFlow::Calls calls(std::function<QVariantMap(const QString&)> submit,
              [signers](const QVariantMap&, const QVariantMap& record) {
                  if (signers->writable)
                      signers->record = record;
-                 return signers->writable;
+                 return signers->writable ? QString() : QStringLiteral("not_recorded");
              },
              [submit](const QString& step, QVariantMap&) { return submit(step); },
              std::move(receipt) };
@@ -112,6 +112,25 @@ private slots:
             QCOMPARE(order.count(QStringLiteral("read")), 1);
             QCOMPARE(order.at(order.size() - 2), QStringLiteral("read"));
         }
+    }
+
+    // Another client's transaction lands between the first read of the nonces and the send:
+    // ours is signed at 8. A read at 8 doesn't include it, although it is past 7.
+    void aReadMustBePastTheNonceItWaitedAt()
+    {
+        Signers signers;
+        QString outcome = QStringLiteral("pending");
+        QVariantMap past;
+        OperationFlow flow(calls([&](const QString& step) { ++signers.nonce; return ok(step); },
+                                 [&](const QString&) { return receipt(outcome); }, &signers));
+        flow.pollMilliseconds = 5;
+        connect(&flow, &OperationFlow::settled, this, [&](const QString&, const QVariantMap& nonces) { past = nonces; });
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(stepStatus(flow, 0), QStringLiteral("pending"));
+        QTest::qWait(30);
+        outcome = QStringLiteral("applied");
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+        QCOMPARE(past.value(QStringLiteral("owner")).toString(), QStringLiteral("8"));
     }
 
     void aReadIsBehindUntilItsNonceIsPastTheTransaction()

@@ -92,6 +92,11 @@ bool OperationFlow::isPast(QVariantMap& record, const QVariantMap& now)
     return false;
 }
 
+bool OperationFlow::mayBeIncluded(const QVariantMap& record)
+{
+    return anyLarger(record.value(QStringLiteral("nonces")).toMap(), record.value(QStringLiteral("before")).toMap());
+}
+
 void OperationFlow::restore(const QVariantMap& record)
 {
     if (isRunning() || isUnknown() || !isRecord(record))
@@ -105,6 +110,7 @@ void OperationFlow::restore(const QVariantMap& record)
     m_transactionId = text(record, "transactionId");
     m_before = record.value(QStringLiteral("before")).toMap();
     m_nonces = record.value(QStringLiteral("nonces")).toMap();
+    m_waitedAt.clear();
     m_sentAt = text(record, "sentAt").toLongLong();
     m_pastSince = 0;
     m_belowSince = 0;
@@ -172,7 +178,6 @@ QVariantMap OperationFlow::value() const
         { QStringLiteral("error"), m_error },     { QStringLiteral("reason"), m_reason },
         { QStringLiteral("current"), m_current },
         { QStringLiteral("canStopWaiting"), isUnknown() && elapsed() >= patienceMilliseconds },
-        // A signer moved on around the time it was sent: by this transaction or another.
         { QStringLiteral("mayBeIncluded"), isUnknown() && anyLarger(m_nonces, m_before) },
     };
 }
@@ -190,6 +195,7 @@ void OperationFlow::submitCurrent()
     const QString name = text(m_steps.at(m_current).toMap(), "name");
     m_transactionId.clear();
     m_nonces.clear();
+    m_waitedAt.clear();
     m_pastSince = 0;
     m_belowSince = 0;
     m_block = 0;
@@ -209,8 +215,8 @@ void OperationFlow::submitCurrent()
     }
     m_before = before.value(QStringLiteral("nonces")).toMap();
     m_sentAt = QDateTime::currentMSecsSinceEpoch();
-    if (!m_calls.save(m_context, record())) {
-        fail(QStringLiteral("not_recorded"));
+    if (const QString problem = m_calls.save(m_context, record()); !problem.isEmpty()) {
+        fail(problem);
         return;
     }
 
@@ -282,6 +288,8 @@ void OperationFlow::poll()
             fail(QStringLiteral("transaction_reverted"), {}, true);
             return;
         }
+        if (outcome == QStringLiteral("pending") && m_waitedAt.isEmpty())
+            m_waitedAt = m_nonces;
         if (text(receipt, "error") == QStringLiteral("receipt_unavailable")) {
             // Asking again won't help. The nonces still tell when it is over.
             m_noReceipts = true;
@@ -354,7 +362,7 @@ void OperationFlow::applied(const QString& feePaid)
     m_calls.save(m_context, {});
     // Read the chain before showing the outcome, or the view would say "done" beside
     // the position as it was before.
-    emit settled(m_ownerId, m_before);
+    emit settled(m_ownerId, settledPast());
     if (session != m_session)
         return;
     if (m_current + 1 == m_steps.size()) {
@@ -391,7 +399,7 @@ void OperationFlow::fail(const QString& error, const QString& reason, bool settl
     const quint64 session = m_session;
     setStep("status", QStringLiteral("failed"));
     m_calls.save(m_context, {});
-    emit settled(m_ownerId, settledOnChain ? m_before : QVariantMap());
+    emit settled(m_ownerId, settledOnChain ? settledPast() : QVariantMap());
     if (session != m_session)
         return;
     m_state = QStringLiteral("failed");

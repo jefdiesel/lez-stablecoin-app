@@ -24,6 +24,8 @@ QtObject {
     property bool tested: false
     readonly property bool ready: answered !== null && tested && preview !== null
         && preview.allowed === true && !preview.violationLater
+    // Nothing more is coming for this question.
+    readonly property bool settled: tested || error !== "" || (preview !== null && preview.allowed !== true)
     readonly property bool loading: request !== null && answered === null && error === ""
 
     property int serial: 0

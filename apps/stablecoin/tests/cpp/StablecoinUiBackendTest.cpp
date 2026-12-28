@@ -5,7 +5,10 @@
 #include "WalletController.h"
 #include "logos_sdk.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QLockFile>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -19,19 +22,39 @@ extern int walletAccountsCreated;
 
 namespace {
 
-// The notes about sent transactions, as they are on the device.
-QMap<QString, QString> notes()
+const QString ME = QStringLiteral("me");
+
+// The notes about sent transactions, as they are on the device: a count, then a line for
+// each wallet, program and network.
+QString notesFile()
 {
-    QSettings store(QStringLiteral("Logos"), QStringLiteral("StablecoinUI"));
-    store.sync();
-    QMap<QString, QString> found;
-    for (const QString& key : store.allKeys())
-        if (key.contains(QStringLiteral("transactions/")))
-            found[key] = store.value(key).toString();
+    const QString settings = QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).fileName();
+    return QFileInfo(settings).absoluteDir().filePath(QStringLiteral("StablecoinUI.transactions"));
+}
+QByteArray contents(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+void overwrite(const QByteArray& text)
+{
+    QFile file(notesFile());
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+}
+QList<QByteArray> notes()
+{
+    QList<QByteArray> lines = contents(notesFile()).split('\n');
+    lines.removeAll(QByteArray());
+    return lines.mid(1);
+}
+QStringList damagedFiles()
+{
+    const QFileInfo file(notesFile());
+    QStringList found;
+    for (const QString& name : file.absoluteDir().entryList({ file.fileName() + QStringLiteral(".damaged-*") }))
+        found << file.absoluteDir().filePath(name);
     return found;
 }
-
-const QString ME = QStringLiteral("me");
 
 struct App {
     explicit App(LogosModules& modules) { start(modules); }
@@ -103,6 +126,9 @@ private slots:
     void init()
     {
         QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).clear();
+        QFile::remove(notesFile());
+        for (const QString& old : damagedFiles())
+            QFile::remove(old);
         logos = std::make_unique<LogosModules>();
         walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
         walletAccountsCreated = 0;
@@ -397,16 +423,19 @@ private slots:
         QCOMPARE(chain().positions[ME].debt, 150);
     }
 
+    // Second review, B, and third review, 3.
     void damagedNotesBlockUntilTheUserDecidesAndAreKept_data()
     {
-        QTest::addColumn<QString>("text");
-        QTest::newRow("cut off") << QStringLiteral("{\"open\":{\"kind\":");
-        QTest::newRow("empty") << QString();
-        QTest::newRow("no steps") << QStringLiteral("{\"open\":{\"kind\":\"mint\",\"ownerId\":\"me\"}}");
+        QTest::addColumn<QString>("how");
+        QTest::addColumn<bool>("keepsNote");
+        for (const char* how : { "cut off inside the note", "cut off before the note", "empty", "no steps" })
+            QTest::newRow(how) << QString::fromLatin1(how) << false;
+        QTest::newRow("another line is damaged") << QStringLiteral("another") << true;
     }
     void damagedNotesBlockUntilTheUserDecidesAndAreKept()
     {
-        QFETCH(QString, text);
+        QFETCH(QString, how);
+        QFETCH(bool, keepsNote);
         chain().includeAtOnce = false;
         {
             App app(*logos);
@@ -414,18 +443,153 @@ private slots:
             QTRY_COMPARE(chain().accepted.size(), 1);
             QTest::qWait(50);
         }
-        QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).setValue(notes().firstKey(), text);
-        chain().includePending();
+        QCOMPARE(notes().size(), 1);
+        const QByteArray good = contents(notesFile());
+        const qsizetype note = good.indexOf('\n') + 1;
+        const QByteArray damaged = how == QStringLiteral("empty") ? QByteArray()
+            : how == QStringLiteral("cut off before the note")    ? good.left(note)
+            : how == QStringLiteral("cut off inside the note")    ? good.left(note + 40)
+            : how == QStringLiteral("no steps") ? good.left(note) + "{\"key\":\"k\",\"open\":{\"kind\":\"mint\"}}\n"
+                                                : good + "{\"key\":\n";
+        overwrite(damaged);
         App again(*logos);
         QCOMPARE(again.start(again.agreed("mint", 0, 50)), QStringLiteral("records_damaged"));
         QCOMPARE(chain().accepted.size(), 1);
-        QCOMPARE(notes().first(), text);
+        QCOMPARE(contents(notesFile()), damaged);
+        QCOMPARE(again.backend->property("recordsFile").toString(), notesFile());
         QVERIFY(QMetaObject::invokeMethod(again.backend.get(), "setRecordsAside"));
         QCOMPARE(again.recordsError(), QString());
-        QCOMPARE(notes().size(), 1);
-        QVERIFY(notes().firstKey().startsWith(QStringLiteral("damaged-")));
-        QCOMPARE(notes().first(), text);
+        QCOMPARE(damagedFiles().size(), 1);
+        QCOMPARE(contents(damagedFiles().first()), damaged);
+        if (keepsNote) {
+            // A transaction it still knows of goes on blocking.
+            QCOMPARE(again.state(), QStringLiteral("unknown"));
+            QCOMPARE(again.start(again.agreed("mint", 0, 50)), QStringLiteral("operation_unresolved"));
+        }
+        chain().includePending();
+        QTRY_VERIFY_WITH_TIMEOUT(again.state() != QStringLiteral("unknown"), 5000);
         QCOMPARE(again.start(again.agreed("mint", 0, 10)), QString());
+    }
+
+    void notesThatMayNotBeReadAreNamedAndTriedAgain()
+    {
+        overwrite("{\"notes\":0}\n");
+        QVERIFY(QFile::setPermissions(notesFile(), {}));
+        if (QFile(notesFile()).open(QIODevice::ReadOnly))
+            QSKIP("this user may read everything");
+        App app(*logos);
+        QCOMPARE(app.recordsError(), QStringLiteral("records_denied"));
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QStringLiteral("records_denied"));
+        QCOMPARE(chain().accepted.size(), 0);
+        QVERIFY(QFile::setPermissions(notesFile(), QFile::ReadOwner | QFile::WriteOwner));
+        QTRY_COMPARE(app.recordsError(), QString());
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QString());
+    }
+
+    // Third review, 5.
+    void settingNotesAsideWaitsForOtherCopiesAndLooksAgain()
+    {
+        chain().includeAtOnce = false;
+        App app(*logos);
+        app.start(app.agreed("mint", 0, 50));
+        QTRY_COMPARE(notes().size(), 1);
+        QTRY_VERIFY(notes().first().contains("tx0"));
+        app.backend.reset();
+        const QByteArray good = contents(notesFile());
+        overwrite("{");
+        App second(*logos);
+        QCOMPARE(second.recordsError(), QStringLiteral("records_damaged"));
+        // While another copy writes, nothing is moved.
+        {
+            QLockFile other(notesFile() + QStringLiteral(".lock"));
+            QVERIFY(other.lock());
+            QVERIFY(QMetaObject::invokeMethod(second.backend.get(), "setRecordsAside"));
+            QCOMPARE(contents(notesFile()), QByteArray("{"));
+        }
+        // It put the notes right.
+        overwrite(good);
+        QVERIFY(QMetaObject::invokeMethod(second.backend.get(), "setRecordsAside"));
+        QCOMPARE(contents(notesFile()), good);
+        QVERIFY(damagedFiles().isEmpty());
+        QCOMPARE(second.state(), QStringLiteral("unknown"));
+    }
+
+    void theSlowerOfTwoCopiesHearsWhyItSentNothing()
+    {
+        chain().includeAtOnce = false;
+        App first(*logos);
+        App second(*logos);
+        const QVariantMap theirs = second.agreed("mint", 0, 50);
+        // The other copy writes its note after this one looked, and before it writes its own.
+        chain().beforeNote = [&] {
+            QCOMPARE(second.start(theirs), QString());
+            QTRY_COMPARE(chain().accepted.size(), 1);
+        };
+        QCOMPARE(first.start(first.agreed("mint", 0, 50)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(first.state(), QStringLiteral("failed"), 5000);
+        QCOMPARE(first.error(), QStringLiteral("records_taken"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
+    // Third review, 2: a second account would be made for a stablecoin the user holds.
+    void withUnreadTokenAccountsAMintMakesNoSecondOne_data()
+    {
+        QTest::addColumn<QString>("operation");
+        QTest::newRow("mint") << QStringLiteral("mint");
+        QTest::newRow("open") << QStringLiteral("open");
+    }
+    void withUnreadTokenAccountsAMintMakesNoSecondOne()
+    {
+        QFETCH(QString, operation);
+        logos->token_module.readable = false;
+        App app(*logos);
+        const auto start = [&] {
+            const bool opening = operation == QStringLiteral("open");
+            QVariantMap request = app.question(operation.toLatin1().constData(), opening ? 300 : 0, 50);
+            if (opening)
+                request[QStringLiteral("ownerId")] = QStringLiteral("new");
+            request.remove(QStringLiteral("userStablecoinHoldingId"));
+            request[QStringLiteral("shown")]
+                = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
+            return app.start(request);
+        };
+        QCOMPARE(start(), QStringLiteral("holdings_unread"));
+        QTest::qWait(50);
+        QCOMPARE(chain().accepted.size(), 0);
+        // It looks again by itself, and finds the account.
+        logos->token_module.readable = true;
+        QCOMPARE(start(), QStringLiteral("holding_found"));
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        QCOMPARE(chain().accepted.size(), 0);
+        // Really none: then one is made.
+        logos->token_module.hasStablecoin = false;
+        QCOMPARE(start(), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        QCOMPARE(chain().accepted.at(chain().accepted.size() - 2).step, QStringLiteral("holding"));
+    }
+
+    // Third review, 1: what the preview says depends on when it is asked.
+    void aRepaymentTheFeeOutgrewIsRefusedAndTheNextOneGoesThrough()
+    {
+        chain().secondsPerUnit = 10;
+        chain().minimumDebt = 20;
+        App app(*logos);
+        // Offered for ten minutes: 100 of debt and 60 of fee.
+        const QVariantMap old = app.agreed("repay", 0, 160);
+        chain().now = 470;
+        QVariantMap answer = app.backend->startOperation(app.agreed("repay", 0, 160));
+        QCOMPARE(answer.value(QStringLiteral("error")).toString(), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        QCOMPARE(chain().positions[ME].debt, 0);
+        // Later than that it is refused before anything is sent, and says what broke.
+        chain().positions[ME].debt = 100;
+        chain().now = 500;
+        const int sent = int(chain().accepted.size());
+        answer = app.backend->startOperation(old);
+        QCOMPARE(answer.value(QStringLiteral("error")).toString(), QStringLiteral("preview_changed"));
+        QCOMPARE(answer.value(QStringLiteral("preview")).toMap().value(QStringLiteral("violationLater")).toString(),
+                 QStringLiteral("debt_below_minimum"));
+        QCOMPARE(chain().accepted.size(), sent);
     }
 
     void aSecondCopyOfTheAppSeesWhatTheFirstSent()
@@ -468,9 +632,36 @@ private slots:
         const QVariantMap shown = again.backend->property("earlierTransactions").toList().first().toMap();
         QCOMPARE(shown.value(QStringLiteral("ownerId")).toString(), ME);
         QCOMPARE(shown.value(QStringLiteral("transactionId")).toString(), QStringLiteral("tx0"));
+        QVERIFY(!shown.value(QStringLiteral("mayBeIncluded")).toBool());
         chain().includePending();
         again.backend->refreshProtocol();
         QCOMPARE(again.earlier(), 0);
+    }
+
+    // Third review, 5: included before the app could read the nonces again, so they don't
+    // move for it any more.
+    void aTransactionIncludedAtOnceIsNotSaidToWait_data()
+    {
+        QTest::addColumn<bool>("hasId");
+        QTest::newRow("without an ID it may have gone through") << false;
+        QTest::newRow("with an ID its receipt settles it") << true;
+    }
+    void aTransactionIncludedAtOnceIsNotSaidToWait()
+    {
+        QFETCH(bool, hasId);
+        App app(*logos);
+        chain().receiptsLag = true;
+        if (!hasId)
+            chain().lostAnswer = QStringLiteral("submission_unknown");
+        app.start(app.agreed("mint", 0, 50));
+        QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.backend.get(), "stopWaiting"));
+        QCOMPARE(app.earlier(), 1);
+        QVERIFY(app.backend->property("earlierTransactions").toList().first().toMap()
+                    .value(QStringLiteral("mayBeIncluded")).toBool());
+        chain().receiptsLag = false;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.earlier(), hasId ? 0 : 1);
     }
 
     // Second review, E.

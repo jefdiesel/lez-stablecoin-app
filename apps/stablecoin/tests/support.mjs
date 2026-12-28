@@ -71,6 +71,13 @@ const REVEAL = `(function () {
   return flick.contentY;
 }).call(this)`;
 
+export async function reveal(app, name) {
+  const id = await waitShown(app, name);
+  await evaluate(app, id, REVEAL);
+  await new Promise((done) => setTimeout(done, 300));
+  return id;
+}
+
 export async function click(app, name, timeout = 20000) {
   const id = await waitShown(app, name, timeout);
   await app.waitFor(async () => {
@@ -112,6 +119,19 @@ export async function finish(app, kind) {
 }
 
 // ---- the chain -------------------------------------------------------------------------
+
+const sequencer = process.env.STABLECOIN_SEQUENCER_RPC_URL || "http://127.0.0.1:3040";
+export async function chainHeight() {
+  const answer = await fetch(sequencer, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLastBlockId", params: [] }),
+  });
+  return Number((await answer.json()).result);
+}
+export async function blocksPass(count) {
+  const start = await chainHeight();
+  while ((await chainHeight()) < start + count) await new Promise((done) => setTimeout(done, 1000));
+}
 
 export function actorState(account, program) {
   const text = execFileSync(walletBin, ["account", "get", "--raw", "--scope", program, "--account-id", `Public/${account}`], {

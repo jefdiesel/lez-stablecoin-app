@@ -102,6 +102,12 @@ Item {
             onStopRequested: root.runtime.watch(root.backend.stopWaiting(), function() {}, function() {})
         }
 
+        // Here as well as beside every button that sends: the first thing seen after a start.
+        StableEarlier {
+            Layout.fillWidth: true
+            shown: bar.currentIndex === 0 && root.view === "list"
+            backend: root.backend
+        }
         StablePositionsPage {
             Layout.fillWidth: true
             visible: bar.currentIndex === 0 && root.view === "list"

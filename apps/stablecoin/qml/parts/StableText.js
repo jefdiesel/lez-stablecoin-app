@@ -141,7 +141,17 @@ function explain(code, reason) {
     case "records_unread":
         return qsTr("The app can't tell yet whether an earlier transaction is still on its way, so it sends nothing. It needs the network's address, the program and its own notes on this device for that, and keeps trying.")
     case "records_damaged":
-        return qsTr("The app's notes about sent transactions on this device are damaged. One may still be on its way. Compare your positions with what you last did, and wait a few minutes if you sent something recently. The damaged notes are kept when you go on.")
+        return qsTr("The app's notes about sent transactions on this device are damaged: %1. One may still be on its way. Compare your positions with what you last did, and wait a few minutes if you sent something recently. When you go on, the app keeps the damaged file under another name and takes over what it can still read.").arg(clean(reason))
+    case "records_denied":
+        return qsTr("The app isn't allowed to read its notes about sent transactions: %1. Until it can, it can't tell whether one is still on its way, so it sends nothing. Give your user permission to read and write that file and its folder. The app tries again by itself.").arg(clean(reason))
+    case "records_busy":
+        return qsTr("Another running copy of this app is using the notes about sent transactions. Nothing was sent from here. Try again in a moment.")
+    case "records_taken":
+        return qsTr("Another running copy of this app just sent a transaction that isn't settled yet. Nothing was sent from here. Wait until it is settled, then look at the position again.")
+    case "holdings_unread":
+        return qsTr("Your token accounts couldn't be read, so the app can't tell whether you already have one for this stablecoin. Nothing was sent. It keeps trying.")
+    case "holding_found":
+        return qsTr("The app has now found your account for this stablecoin and will use it. Nothing was sent. Look at the preview, then press the button again.")
     case "trial_failed":
     case "would_revert":
         return qsTr("The wallet tried this out and the program refused it, so it wasn't sent and cost nothing.")
@@ -159,13 +169,13 @@ function explain(code, reason) {
     case "outcome_unreadable":
         return qsTr("The transaction is no longer waiting: it went through, failed, or was replaced by another one from the same account. The app can't tell which. Check the position's numbers before you try again.")
     case "transaction_replaced":
-        return qsTr("Another transaction from the same account went first, so this one can no longer go through. Check the position before you try again.")
+        return qsTr("Another transaction from the same account probably went first, so this one can no longer go through. Check the position before you try again.")
     case "other_chain":
         return qsTr("The account is at an earlier state here than when this was sent. Either the wallet is on another network now, or the network started over. The app keeps its note and keeps checking.")
     case "interrupted":
         return qsTr("That transaction went through. The steps after it were not sent, because the app was no longer waiting for them.")
     case "not_recorded":
-        return qsTr("The app couldn't write down what it was about to send, so it sent nothing. Without that note it couldn't tell later whether it went through. Check that the disk isn't full.")
+        return qsTr("The app couldn't write down what it was about to send, so it sent nothing. Without that note it couldn't tell later whether it went through. Check that the disk isn't full and that the app may write to this file and its folder: %1").arg(clean(reason))
     case "position_changed":
         return qsTr("The position is not what this step was for: something else changed it. Nothing was sent for this step. Look at its current state, then continue.")
     case "account_read_failed":
@@ -179,6 +189,45 @@ function explain(code, reason) {
     case "operation_unresolved": return qsTr("The last transaction isn't settled yet. Wait until it is, or stop waiting for it first.")
     default: return qsTr("Something went wrong (%1).").arg(code)
     }
+}
+
+// Why an amount the program would take now isn't sent, and what helps. More of it helps a
+// repayment that would fall short, less of it a mint or a withdrawal.
+function explainLater(operation, preview) {
+    const within = clean(preview.allowanceText)
+    const code = clean(preview.violationLater)
+    const paying = operation === "repay" || operation === "close"
+    if (code === "insufficient_stablecoin_balance")
+        return qsTr("You have just enough now, but the fee would outgrow it within %1, before the transaction is sure to land. Repay part of the debt, or get a few more stablecoins.").arg(within)
+    if (code === "debt_below_minimum" && paying)
+        return qsTr("This covers the whole debt now, but the fee would outgrow it within %1, before the transaction is sure to land. The rest would be less than the minimum debt, and the program refuses that.").arg(within)
+            + " " + (operation === "close" ? qsTr("The app takes a new amount that covers it.") : qsTr("Press All for an amount that covers it."))
+    if (code === "repayment_too_small")
+        return qsTr("This lowers the debt now, but within %1, before the transaction is sure to land, it would be too little to. Use a little more.").arg(within)
+    if (code === "position_undercollateralized" || code === "debt_ceiling_exceeded")
+        return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(within)
+    return explain(code)
+}
+
+// What stands in the way of an operation as previewed, or empty.
+function objection(operation, preview) {
+    if (!preview)
+        return ""
+    if (preview.allowed)
+        return clean(preview.violationLater) === "" ? "" : explainLater(operation, preview)
+    const code = clean(preview.violation) || clean(preview.violationLater)
+    if (code === "debt_below_minimum" && operation === "close")
+        return qsTr("The debt has grown past the amount the app had worked out. It takes a new one.")
+    if (code === "debt_below_minimum" && operation === "repay")
+        return qsTr("What is left of the debt must be at least the protocol's minimum debt, or nothing. Press All to repay everything, or use a smaller amount.")
+    return explain(code)
+        + (preview.shortBy && !isZero(preview.shortBy) ? " " + qsTr("You are short by %1.").arg(owed(preview.shortBy)) : "")
+}
+
+// The answer to a click that sent nothing.
+function refusal(operation, result) {
+    const why = clean(result.error) === "preview_changed" ? objection(operation, result.preview) : ""
+    return why === "" ? explain(result.error, result.reason) : qsTr("Nothing was sent.") + " " + why
 }
 
 function operationTitle(operation) {

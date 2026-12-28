@@ -34,9 +34,10 @@ public:
         // The signers' nonces now, and the height of the chain: { status, nonces, block }.
         std::function<QVariantMap(const QVariantMap& context)> nonces;
         // Keeps the record of a transaction across restarts, or drops it when empty.
-        // Called before the transaction is sent; false stops it from being sent. The
-        // context's recordId tells one transaction's record from another's.
-        std::function<bool(const QVariantMap& context, const QVariantMap& record)> save;
+        // Called before the transaction is sent; an error code stops it from being sent,
+        // empty means it was written. The context's recordId tells one transaction's
+        // record from another's.
+        std::function<QString(const QVariantMap& context, const QVariantMap& record)> save;
         // Submits the named step. Returns { status, transactionId } or an error;
         // submission_unknown when it may have been sent all the same.
         std::function<QVariantMap(const QString& step, QVariantMap& context)> submit;
@@ -57,6 +58,8 @@ public:
     // Whether the transaction of a record can't be waiting any more, by its signers'
     // nonces `now`. Completes a record whose nonces weren't read after it was sent.
     static bool isPast(QVariantMap& record, const QVariantMap& now);
+    // Whether a signer moved on around the time it was sent: by this transaction or another.
+    static bool mayBeIncluded(const QVariantMap& record);
     // Forgets the flow without touching its record: another wallet is open, or none.
     void suspend();
     // Takes an ended flow off the screen. Does nothing while a transaction is open.
@@ -76,7 +79,8 @@ public:
 signals:
     void changed();
     // Chain state may have changed. Comes before the changed() that shows it. `nonces`
-    // are the signers' from before the transaction that settled; empty when none did.
+    // are the signers' while the transaction that settled still waited, so a read that
+    // includes it is past them; empty when none settled.
     void settled(const QString& ownerId, const QVariantMap& nonces);
 
 private:
@@ -92,6 +96,7 @@ private:
     void readNoncesAfter();
     QVariantMap record() const;
     int elapsed() const;
+    QVariantMap settledPast() const { return m_waitedAt.isEmpty() ? m_before : m_waitedAt; }
 
     Calls m_calls;
     QTimer m_timer;
@@ -109,6 +114,9 @@ private:
     QVariantMap m_before;
     // And the highest it can have been sent with. Not known yet while `m_nonces` is empty.
     QVariantMap m_nonces;
+    // The same, once a receipt asked for later said that it was still waiting. Until then
+    // `m_nonces` may have been read after it was included.
+    QVariantMap m_waitedAt;
     qint64 m_sentAt = 0;
     // The height at which a nonce was first seen past it, or below the ones before it.
     int m_pastSince = 0;

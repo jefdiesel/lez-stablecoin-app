@@ -3,12 +3,15 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QMap>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QUrl>
 #include <QVariant>
@@ -60,6 +63,83 @@ bool isMargin(const QString& points)
 QSettings settings()
 {
     return QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI"));
+}
+
+// The notes about sent transactions are in a file of their own. The settings are no place
+// for them: the wallet writes there too, and QSettings quietly drops what it can't read and
+// reports that only to the object that happened to read the file first.
+//
+// The first line says how many follow, so that a file that was cut off is noticed. Each of
+// the others has the notes of one wallet, program and network, and can be read without them.
+using Notes = QMap<QString, QVariantMap>;
+const QString NOTES_KEY = QStringLiteral("key");
+const QString NOTES_COUNT = QStringLiteral("notes");
+
+QDir notesFolder() { return QFileInfo(settings().fileName()).absoluteDir(); }
+QString notesFile() { return notesFolder().filePath(QStringLiteral("StablecoinUI.transactions")); }
+
+// Held while the notes change: several copies of the app may run.
+std::unique_ptr<QLockFile> notesLock()
+{
+    notesFolder().mkpath(QStringLiteral("."));
+    return std::make_unique<QLockFile>(notesFile() + QStringLiteral(".lock"));
+}
+
+bool isUsable(const QVariantMap& records)
+{
+    if (records.contains(QStringLiteral("open"))
+        && !OperationFlow::isRecord(records.value(QStringLiteral("open")).toMap()))
+        return false;
+    for (const QVariant& entry : records.value(QStringLiteral("givenUp")).toList())
+        if (!OperationFlow::isRecord(entry.toMap()))
+            return false;
+    return true;
+}
+
+// Fills in all that can be read. If that isn't everything, says why.
+QString readNotes(Notes& notes)
+{
+    notes.clear();
+    QFile file(notesFile());
+    const QFileInfo folder(notesFolder().path());
+    if (folder.exists() && !(folder.isReadable() && folder.isExecutable()))
+        return QStringLiteral("records_denied");
+    if (!file.exists())
+        return {};
+    if (!file.open(QIODevice::ReadOnly))
+        return QStringLiteral("records_denied");
+    const QList<QByteArray> lines = file.readAll().split('\n');
+    if (file.error() != QFileDevice::NoError)
+        return QStringLiteral("records_unread");
+    const QVariant count = QJsonDocument::fromJson(lines.first()).object().toVariantMap().value(NOTES_COUNT);
+    bool complete = count.isValid();
+    for (const QByteArray& line : lines.mid(1)) {
+        if (line.isEmpty())
+            continue;
+        QVariantMap records = QJsonDocument::fromJson(line).object().toVariantMap();
+        const QString key = records.take(NOTES_KEY).toString();
+        if (key.isEmpty() || !isUsable(records))
+            complete = false;
+        else
+            notes[key] = records;
+    }
+    return complete && count.toInt() == notes.size() ? QString() : QStringLiteral("records_damaged");
+}
+
+bool writeNotes(const Notes& notes)
+{
+    const auto line = [](const QVariantMap& map) {
+        return QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact) + '\n';
+    };
+    QByteArray text = line({ { NOTES_COUNT, int(notes.size()) } });
+    for (auto entry = notes.cbegin(); entry != notes.cend(); ++entry) {
+        QVariantMap records = entry.value();
+        records[NOTES_KEY] = entry.key();
+        text += line(records);
+    }
+    // Written beside the old one and then put in its place: never half a file.
+    QSaveFile file(notesFile());
+    return file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit();
 }
 
 QString savedWarningMargin()
@@ -152,7 +232,9 @@ void StablecoinUiBackend::onContextReady()
         } });
     m_flow->setParent(this);
     connect(m_flow.get(), &OperationFlow::changed, this, [this] {
-        const QVariantMap flow = m_flow->value();
+        QVariantMap flow = m_flow->value();
+        if (text(flow, "error") == QStringLiteral("not_recorded"))
+            flow[QStringLiteral("reason")] = recordsFile();
         setFlow(flow);
         // An account whose opening was refused can still take the next one.
         static const QStringList maybeUsed { QStringLiteral("outcome_unreadable"), QStringLiteral("transaction_replaced") };
@@ -174,6 +256,7 @@ void StablecoinUiBackend::onContextReady()
         refreshProtocol();
     });
     setWarningMarginPercent(savedWarningMargin());
+    setRecordsFile(QDir::toNativeSeparators(notesFile()));
     m_refreshTimer.setInterval(REFRESH_MILLISECONDS);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this] {
         if (!m_flow->isRunning()) refreshProtocol();
@@ -353,56 +436,42 @@ QString StablecoinUiBackend::recordKey() const
     if (program.isEmpty())
         return {};
     const QString chain = QStringList { wallet, program, address }.join(QLatin1Char('\n'));
-    return QStringLiteral("transactions/")
-        + QString::fromLatin1(QCryptographicHash::hash(chain.toUtf8(), QCryptographicHash::Sha256).toHex());
+    return QString::fromLatin1(QCryptographicHash::hash(chain.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
 QString StablecoinUiBackend::savedRecords(const QString& key, QVariantMap& records)
 {
-    QSettings store = settings();
-    store.sync();
-    if (store.status() != QSettings::NoError)
-        return QStringLiteral("records_unread");
-    records.clear();
-    if (!store.contains(key))
-        return {};
-    const QString damaged = QStringLiteral("records_damaged");
-    QJsonParseError error;
-    const QJsonDocument saved = QJsonDocument::fromJson(store.value(key).toString().toUtf8(), &error);
-    if (error.error != QJsonParseError::NoError || !saved.isObject())
-        return damaged;
-    records = saved.object().toVariantMap();
-    if (records.contains(QStringLiteral("open"))
-        && !OperationFlow::isRecord(records.value(QStringLiteral("open")).toMap()))
-        return damaged;
-    for (const QVariant& entry : records.value(QStringLiteral("givenUp")).toList())
-        if (!OperationFlow::isRecord(entry.toMap()))
-            return damaged;
-    return {};
+    Notes notes;
+    const QString problem = readNotes(notes);
+    records = notes.value(key);
+    return problem;
 }
 
-bool StablecoinUiBackend::changeRecords(const QString& key, const std::function<bool(QVariantMap&)>& change)
+QString StablecoinUiBackend::changeRecords(const QString& key, const std::function<QString(QVariantMap&)>& change)
 {
     if (key.isEmpty())
-        return false;
-    // Another copy of the app may be doing the same.
-    const QDir folder = QFileInfo(settings().fileName()).absoluteDir();
-    folder.mkpath(QStringLiteral("."));
-    QLockFile lock(folder.filePath(QStringLiteral("StablecoinUI.transactions.lock")));
-    QVariantMap records;
-    if (!lock.tryLock(LOCK_MILLISECONDS) || !savedRecords(key, records).isEmpty() || !change(records))
-        return false;
-    QSettings store = settings();
+        return QStringLiteral("records_unread");
+    const auto lock = notesLock();
+    if (!lock->tryLock(LOCK_MILLISECONDS))
+        return lock->error() == QLockFile::LockFailedError ? QStringLiteral("records_busy")
+                                                           : QStringLiteral("not_recorded");
+    Notes notes;
+    if (const QString problem = readNotes(notes); !problem.isEmpty())
+        return problem;
+    const QVariantMap before = notes.value(key);
+    QVariantMap records = before;
+    if (const QString refusal = change(records); !refusal.isEmpty())
+        return refusal;
+    if (records == before)
+        return {};
     if (records.isEmpty())
-        store.remove(key);
+        notes.remove(key);
     else
-        store.setValue(key, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(records))
-                                                  .toJson(QJsonDocument::Compact)));
-    store.sync();
-    return store.status() == QSettings::NoError;
+        notes[key] = records;
+    return writeNotes(notes) ? QString() : QStringLiteral("not_recorded");
 }
 
-bool StablecoinUiBackend::saveRecord(const QVariantMap& context, const QVariantMap& record)
+QString StablecoinUiBackend::saveRecord(const QVariantMap& context, const QVariantMap& record)
 {
     const QString open = QStringLiteral("open");
     return changeRecords(text(context, "recordKey"), [&](QVariantMap& records) {
@@ -411,12 +480,13 @@ bool StablecoinUiBackend::saveRecord(const QVariantMap& context, const QVariantM
         if (record.isEmpty()) {
             if (own)
                 records.remove(open);
-            return true;
+            return QString();
         }
-        // One that isn't settled is never overwritten.
-        if (own)
-            records[open] = record;
-        return own;
+        // One that isn't settled is never overwritten. Another copy of the app sent it.
+        if (!own)
+            return QStringLiteral("records_taken");
+        records[open] = record;
+        return QString();
     });
 }
 
@@ -448,17 +518,16 @@ void StablecoinUiBackend::setRecordsAside()
 {
     if (recordsError() != QStringLiteral("records_damaged"))
         return;
-    const QString key = recordKey();
-    if (key.isEmpty())
-        return;
-    QSettings store = settings();
-    store.setValue(QStringLiteral("damaged-%1-%2").arg(key).arg(QDateTime::currentMSecsSinceEpoch()),
-                   store.value(key));
-    store.sync();
-    if (store.status() != QSettings::NoError)
-        return;
-    store.remove(key);
-    store.sync();
+    {
+        const auto lock = notesLock();
+        // Again now: another copy of the app may have done this, and sent something since.
+        Notes readable;
+        const QString file = notesFile();
+        if (lock->tryLock(LOCK_MILLISECONDS) && readNotes(readable) == QStringLiteral("records_damaged")
+            // What can still be read is taken over: a transaction that is known stays known.
+            && QFile::rename(file, QStringLiteral("%1.damaged-%2").arg(file).arg(QDateTime::currentMSecsSinceEpoch())))
+            writeNotes(readable);
+    }
     readRecords();
 }
 
@@ -481,7 +550,8 @@ void StablecoinUiBackend::showEarlier(const QVariantMap& records)
         const QVariantMap record = entry.toMap();
         shown << QVariantMap { { QStringLiteral("kind"), text(record, "kind") },
                                { QStringLiteral("ownerId"), text(record, "ownerId") },
-                               { QStringLiteral("transactionId"), text(record, "transactionId") } };
+                               { QStringLiteral("transactionId"), text(record, "transactionId") },
+                               { QStringLiteral("mayBeIncluded"), OperationFlow::mayBeIncluded(record) } };
     }
     setEarlierTransactions(shown);
 }
@@ -502,6 +572,16 @@ bool StablecoinUiBackend::checkEarlier()
     QVariantMap checked;
     for (const QVariant& entry : entries) {
         QVariantMap record = entry.toMap();
+        // A receipt says it at once. The nonces were read after it was sent, perhaps after
+        // it was included, and then don't move for it any more.
+        if (const QString id = text(record, "transactionId"); !id.isEmpty()) {
+            const QString outcome = text(m_logos->stablecoin_module.transactionStatus(
+                { { QStringLiteral("transactionId"), id } }), "transactionStatus");
+            if (outcome == QStringLiteral("applied") || outcome == QStringLiteral("reverted")) {
+                checked[recordId(record)] = true;
+                continue;
+            }
+        }
         const QVariantMap now = signerNonces(record.value(QStringLiteral("context")).toMap());
         if (text(now, "status") != QStringLiteral("ok"))
             return false;
@@ -520,8 +600,8 @@ bool StablecoinUiBackend::checkEarlier()
         else
             current[givenUp] = kept;
         records = current;
-        return true;
-    });
+        return QString();
+    }).isEmpty();
     if (saved && key == m_recordKey)
         showEarlier(records);
     return saved;
@@ -541,8 +621,8 @@ void StablecoinUiBackend::stopWaiting()
             records.remove(open);
         records[givenUp] = records.value(givenUp).toList() << QVariant(record);
         now = records;
-        return true;
-    });
+        return QString();
+    }).isEmpty();
     if (saved && key == m_recordKey)
         showEarlier(now);
     else
@@ -840,6 +920,18 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
                                                                      : QStringLiteral("0");
     }
     const QStringList steps = stepsFor(request);
+    if (steps.contains(QStringLiteral("holding"))) {
+        // Not having seen an account for the stablecoin is not the same as having none, and
+        // a second one would cost a fee and split what the user has.
+        readHoldings();
+        if (!holdingsError().isEmpty() || text(protocol(), "stablecoinDefinitionId").isEmpty())
+            return errorResult(QStringLiteral("holdings_unread"));
+        if (!stablecoinHoldings().isEmpty()) {
+            QVariantMap result = errorResult(QStringLiteral("holding_found"));
+            result[QStringLiteral("preview")] = preview;
+            return result;
+        }
+    }
     if (steps.isEmpty())
         return errorResult(closing ? QStringLiteral("position_not_found") : QStringLiteral("bad_request"));
     request = withSettings(request);

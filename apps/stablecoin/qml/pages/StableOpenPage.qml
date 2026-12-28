@@ -30,6 +30,9 @@ ColumnLayout {
     property string startError: ""
     property bool preparing: false
     property bool starting: false
+    // Minting then would make a second account for a stablecoin the user may already hold.
+    readonly property bool mayHaveHolding: backend !== null && !stablecoinHolding && T.clean(backend.holdingsError) !== ""
+        && mint.amount !== "" && !T.isZero(mint.amount)
     readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
 
     function reset() {
@@ -128,8 +131,10 @@ ColumnLayout {
                 hint: limit.value && collateral.amount !== "" && T.isZero(limit.value.suggested)
                     ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.owed(limit.value.minimum))
                     : limit.value && collateral.amount !== ""
-                    ? qsTr("At least %1, at most %2 for this collateral.").arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested))
-                        + (limit.value.feeErodesLimit === true ? " " + qsTr("At the most, the fee alone soon takes the position below the minimum.") : "")
+                    ? (limit.value.feeErodesLimit === true
+                        ? qsTr("At least %1, at most %2 for this collateral, with room for the fee of the next %3. At the most, the fee alone soon takes the position below the minimum.")
+                            .arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested)).arg(limit.value.allowanceText)
+                        : qsTr("At least %1, at most %2 for this collateral.").arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested)))
                         + (T.isZero(limit.value.withMargin) ? "" : " " + qsTr("%1 keeps your warning margin of %2 points.")
                             .arg(T.amount(limit.value.withMargin)).arg(T.group(limit.value.marginPercent)))
                     : qsTr("Leave it empty to only lock collateral. You can mint later.")
@@ -159,15 +164,17 @@ ColumnLayout {
                 shown: message !== ""
                 severity: LogosNotice.Error
                 message: {
+                    if (root.mayHaveHolding) return T.explain("holdings_unread")
                     if (root.startError !== "") return root.startError
                     if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
-                    const p = previewer.preview
-                    if (p && p.allowed && p.violationLater)
-                        return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(p.allowanceText)
-                    if (!p || p.allowed) return ""
-                    return T.explain(p.violation || p.violationLater)
-                        + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.owed(p.shortBy)) : "")
+                    return T.objection("open", previewer.preview)
                 }
+            }
+            LogosButton {
+                objectName: "stableOpenHoldingsRetry"
+                visible: root.mayHaveHolding
+                text: qsTr("Try again now")
+                onClicked: root.backend.refreshProtocol()
             }
             LogosNotice {
                 objectName: "stableOpenWarning"
@@ -202,7 +209,7 @@ ColumnLayout {
                         variant: LogosButton.Variant.Primary
                         text: mint.amount === "" || T.isZero(mint.amount) ? qsTr("Lock collateral") : qsTr("Lock and mint")
                         // Not before the wallet has tried it out.
-                        enabled: !root.busy && root.backend !== null && T.clean(root.backend.recordsError) === "" && !root.starting && previewer.ready
+                        enabled: !root.busy && root.backend !== null && T.clean(root.backend.recordsError) === "" && !root.starting && !root.mayHaveHolding && previewer.ready
                         onClicked: {
                             const owner = root.ownerId
                             root.startError = ""
@@ -215,7 +222,7 @@ ColumnLayout {
                                 }
                                 if (result.preview)
                                     previewer.replace(result.preview)
-                                root.startError = T.explain(result.error, result.reason)
+                                root.startError = T.refusal("open", result)
                             }, function(error) {
                                 root.starting = false
                                 root.startError = String(error)

@@ -35,8 +35,14 @@ use crate::AccountRead;
 /// Warn when the ratio is within 20 percentage points of the minimum.
 pub const DEFAULT_WARNING_MARGIN: u128 = FIXED_POINT_ONE / 5;
 
-/// Suggested maximums still hold two minutes after the snapshot.
+/// A preview must still hold two minutes after its snapshot: a transaction can wait that
+/// long for its block.
 pub const DEFAULT_ALLOWANCE_MILLISECONDS: u64 = 120_000;
+
+/// An offered amount holds this many allowances after the snapshot. It is offered at one
+/// read, previewed and sent at later ones, and must pass the allowance from there. With
+/// one allowance for both, a large amount would be refused a block after it was offered.
+const OFFER_ALLOWANCES: u64 = 5;
 
 /// Points of a projection, the first now and the last at the horizon.
 const DEFAULT_SAMPLES: u64 = 13;
@@ -63,6 +69,11 @@ fn allowance(value: Option<&Value>) -> Result<u64, StablecoinApiError> {
         return Err(StablecoinApiError::new("invalid_allowance"));
     }
     Ok(value)
+}
+
+/// How long after the snapshot an amount offered there still holds.
+fn offer(allowance: u64) -> u64 {
+    allowance.saturating_mul(OFFER_ALLOWANCES)
 }
 
 /// One position at one moment, with everything a risk display needs.
@@ -225,22 +236,22 @@ fn action(reason: Option<&str>) -> Value {
     json!({"allowed": reason.is_none(), "reason": reason})
 }
 
-/// The exact maximum now, one that still passes after `allowance`, and one that then
+/// The exact maximum now, one that still passes after `lasting`, and one that then
 /// still leaves `warning_margin` above the minimum: the first two put the position at
 /// the minimum, and the fee takes it below soon after.
 fn maximum(
     engine: &Engine,
     at: u64,
-    allowance: u64,
+    lasting: u64,
     warning_margin: u128,
     find: impl Fn(&Engine, u64) -> Result<Maximum, StablecoinApiError>,
 ) -> Result<Value, StablecoinApiError> {
     let exact = find(engine, at)?;
-    let later = find(engine, at.saturating_add(allowance))?;
+    let later = find(engine, at.saturating_add(lasting))?;
     let mut stricter = engine.clone();
     let minimum = &mut stricter.parameters.minimum_collateralization_ratio;
     *minimum = minimum.saturating_add(warning_margin);
-    let with_margin = find(&stricter, at.saturating_add(allowance))?;
+    let with_margin = find(&stricter, at.saturating_add(lasting))?;
     let suggested = if later.amount < exact.amount {
         later
     } else {
@@ -254,9 +265,22 @@ fn maximum(
         "limit": suggested.limit.code(),
         // Whether the fee alone takes a position at the limit below the minimum.
         "feeErodesLimit": engine.parameters.stability_fee_per_millisecond > FIXED_POINT_ONE,
-        "allowanceMilliseconds": allowance.to_string(),
-        "allowanceText": duration(allowance),
+        "allowanceMilliseconds": lasting.to_string(),
+        "allowanceText": duration(lasting),
     }))
+}
+
+/// The smallest mint accepted now and still after `lasting`: rounding can ask for a unit
+/// more once the fee has grown.
+fn lasting_minimum(
+    engine: &Engine,
+    held: Holdings,
+    at: u64,
+    lasting: u64,
+) -> Result<Value, StablecoinApiError> {
+    let now = minimum_mint(engine, held, at)?;
+    let later = minimum_mint(engine, held, at.saturating_add(lasting))?;
+    Ok(text(now.zip(later).map(|(now, later)| now.max(later))))
 }
 
 /// One position: how it stands, the largest withdraw and mint, what a full repayment
@@ -276,6 +300,7 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         DEFAULT_WARNING_MARGIN,
         parse_u128,
     )?;
+    let lasting = offer(allowance);
     let held = holdings(&position);
     let parameters = &engine.parameters;
 
@@ -287,11 +312,11 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         parameters.minimum_collateralization_ratio,
         margin,
     )?;
-    let mut mint = maximum(&engine, now, allowance, margin, |engine, at| {
+    let mut mint = maximum(&engine, now, lasting, margin, |engine, at| {
         maximum_mint(engine, held, at)
     })?;
-    mint["minimum"] = text(minimum_mint(&engine, held, now)?);
-    let withdraw = maximum(&engine, now, allowance, margin, |engine, at| {
+    mint["minimum"] = lasting_minimum(&engine, held, now, lasting)?;
+    let withdraw = maximum(&engine, now, lasting, margin, |engine, at| {
         maximum_withdrawal(engine, held, at)
     })?;
     let has_debt = held.normalized_debt != 0;
@@ -316,14 +341,14 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
     });
     value["mint"] = mint;
     value["withdraw"] = withdraw;
-    // The fee keeps accruing, so a full repayment authorizes the cost a little later.
+    // The fee keeps accruing, so a full repayment authorizes the cost of a later time.
     // The program burns no more than the debt at inclusion.
     value["repay"] = json!({
         "full": text(payoff(&engine, held, now)?),
-        "fullWithAllowance": text(payoff(&engine, held, now.saturating_add(allowance))?),
+        "fullWithAllowance": text(payoff(&engine, held, now.saturating_add(lasting))?),
         "maximumPartial": text(maximum_partial_repayment(&engine, held, now)?),
-        "allowanceMilliseconds": allowance.to_string(),
-        "allowanceText": duration(allowance),
+        "allowanceMilliseconds": lasting.to_string(),
+        "allowanceText": duration(lasting),
     });
     Ok(value)
 }
@@ -451,10 +476,10 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
             collateral,
             normalized_debt: 0,
         };
-        let mut mint = maximum(&engine, now, allowance, margin, |engine, at| {
+        let mut mint = maximum(&engine, now, offer(allowance), margin, |engine, at| {
             maximum_mint(engine, opened, at)
         })?;
-        mint["minimum"] = text(minimum_mint(&engine, opened, now)?);
+        mint["minimum"] = lasting_minimum(&engine, opened, now, offer(allowance))?;
         mint
     } else {
         Value::Null
@@ -646,7 +671,7 @@ pub fn next_closing_step(request: ClosingStepRequest) -> StablecoinResult {
     let now = clock_timestamp(&request.clock)?;
     let allowance = allowance(request.allowance_milliseconds.as_ref())?;
     let agreed = optional(request.maximum_burn.as_ref(), u128::MAX, parse_u128)?;
-    let (step, amount, affordable) = match closing_step(&engine, held, now, allowance)? {
+    let (step, amount, affordable) = match closing_step(&engine, held, now, offer(allowance))? {
         ClosingStep::Repay { maximum } => {
             let cost = payoff(&engine, held, now)?;
             (

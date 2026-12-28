@@ -35,6 +35,8 @@ Item {
         property bool behindExpired: false
         property string holdingsError: ""
         property string recordsError: ""
+        property string recordsFile: "/config/StablecoinUI.transactions"
+        property int refreshed: 0
         property var earlierTransactions: []
         property int setAside: 0
         function setRecordsAside() { ++setAside }
@@ -49,6 +51,8 @@ Item {
         property var asked: []
         property var started: null
         property var answer: null
+        // Answers by the question and the time instead, when set.
+        property var respond: null
         // What startOperation says; null for yes.
         property var refusal: null
         property int projections: 0
@@ -75,7 +79,7 @@ Item {
         }
 
         function prepareOwner() { return "newOwner" }
-        function previewOperation(request) { asked.push(request); return answer }
+        function previewOperation(request) { asked.push(request); return respond ? respond(request) : answer }
         property var estimate: null
         function estimateFee(request) { return estimate }
         function projectPosition(owner, horizon) {
@@ -83,10 +87,19 @@ Item {
             return { status: "ok", projection: { snapshot: { text: "2026-01-01 00:0" + projections + " UTC" }, points: [{ ratioPercent: "200.00" }, { ratioPercent: "190.00" }], end: standing("healthy", "190.00"),
                 horizonText: "30 days", searchedText: "10 years", timeToMinimumMilliseconds: null, reachesMinimumWithinHorizon: false } }
         }
-        function startOperation(request) { started = request; return refusal || { status: "ok", error: "" } }
+        function startOperation(request) {
+            started = request
+            if (respond) {
+                // As the backend: the question again, now.
+                const now = respond(request.preview || request)
+                if (!now.preview.allowed || now.preview.violationLater !== "")
+                    return { status: "error", error: "preview_changed", preview: now.preview }
+            }
+            return refusal || { status: "ok", error: "" }
+        }
         function stopWaiting() { ++stopped; flow = {} }
         function setWarningMargin(points) { return false }
-        function refreshProtocol() {}
+        function refreshProtocol() { ++refreshed }
         function dismissFlow() { flow = {} }
     }
 
@@ -133,6 +146,8 @@ Item {
             fake.recordsError = ""
             fake.earlierTransactions = []
             fake.refusal = null
+            fake.respond = null
+            fake.refreshed = 0
             fake.projections = 0
             fake.stopped = 0
             fake.collateralHoldings = [{ id: "collateralHolding", balance: "5000000" }]
@@ -344,6 +359,146 @@ Item {
             press("stableOperationSubmit")
             tryVerify(function() { return fake.asked.length > asked })
             compare(fake.asked[fake.asked.length - 1].stablecoinAmount, "1003")
+        }
+
+        // Third review, 1. A debt of a thousand million at 4.8% a year, and a chain whose
+        // answer depends on the amount and on when it is asked.
+        property int seconds: 0
+        function cost(at) { return 1000000000 + Math.floor(at * 1.5) }
+        function bigDebt(offeredFor) {
+            const row = fake.position("riskyOwner", "healthy", "300.00")
+            row.standing.normalizedDebtAmount = "1000000000"
+            row.repay = { full: String(cost(seconds)), fullWithAllowance: String(cost(seconds + offeredFor)), allowanceText: "10 minutes" }
+            return row
+        }
+        function settle(request) {
+            const left = function(at) { return cost(at) - Number(request.stablecoinAmount) }
+            const fits = function(at) { return left(at) <= 0 || left(at) >= 10000000 }
+            const allowed = fits(seconds)
+            return { status: "ok", preview: Object.assign(preview(allowed, allowed ? "" : "debt_below_minimum"),
+                { violationLater: allowed && !fits(seconds + 120) ? "debt_below_minimum" : "", allowanceText: "2 minutes" }) }
+        }
+        function test_a_full_repayment_goes_through_some_blocks_after_the_read_data() {
+            return [{ tag: "repay", operation: "repay" }, { tag: "close", operation: "close" }]
+        }
+        function test_a_full_repayment_goes_through_some_blocks_after_the_read(data) {
+            seconds = 0
+            fake.respond = settle
+            fake.positions = [bigDebt(600)]
+            open()
+            press("stableManage")
+            press("stableAction_" + data.operation)
+            if (data.operation === "repay")
+                press("stableAmountMax")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            seconds = 90
+            press("stableOperationSubmit")
+            compare(shown("stableOperationError"), null)
+            compare(fake.started.operation, data.operation)
+        }
+        // Left open for longer than the amount lasts, the way on must work and be named.
+        function test_a_full_repayment_the_fee_outgrew_has_a_way_on_data() {
+            return [{ tag: "repay, soon short", operation: "repay", at: 550, says: "Press All" },
+                    { tag: "repay, short", operation: "repay", at: 700, says: "Press All" },
+                    { tag: "close, soon short", operation: "close", at: 550, says: "takes a new" },
+                    { tag: "close, short", operation: "close", at: 700, says: "takes a new" }]
+        }
+        function test_a_full_repayment_the_fee_outgrew_has_a_way_on(data) {
+            seconds = 0
+            fake.respond = settle
+            fake.positions = [bigDebt(600)]
+            open()
+            press("stableManage")
+            press("stableAction_" + data.operation)
+            if (data.operation === "repay")
+                press("stableAmountMax")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            seconds = data.at
+            press("stableOperationSubmit")
+            const says = shown("stableOperationError").message
+            verify(says.indexOf(data.says) > 0, says)
+            compare(says.indexOf("little less"), -1)
+            verify(says.indexOf("Nothing was sent") === 0, says)
+            // The next read, which came after the click.
+            wait(400)
+            fake.positions = [bigDebt(600)]
+            if (data.operation === "repay")
+                press("stableAmountMax")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            press("stableOperationSubmit")
+            compare(shown("stableOperationError"), null)
+        }
+        function test_the_advice_goes_the_right_way_data() {
+            return [{ tag: "a repayment that will be too small", operation: "repay", code: "repayment_too_small", says: "little more" },
+                    { tag: "a mint", operation: "mint", code: "position_undercollateralized", says: "little less" },
+                    { tag: "a withdrawal", operation: "withdraw", code: "position_undercollateralized", says: "little less" }]
+        }
+        function test_the_advice_goes_the_right_way(data) {
+            fake.answer = { status: "ok", preview: Object.assign(preview(true, ""), { violationLater: data.code, allowanceText: "2 minutes" }) }
+            open()
+            press("stableManage")
+            press("stableAction_" + data.operation)
+            shown("stableAmount").text = "900"
+            tryVerify(function() { return shown("stableOperationError") !== null })
+            verify(shown("stableOperationError").message.indexOf(data.says) > 0, shown("stableOperationError").message)
+        }
+
+        // Third review, 2.
+        function test_unread_token_accounts_stop_a_mint() {
+            fake.stablecoinHoldings = []
+            fake.holdingsError = "backend_error"
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            shown("stableAmount").text = "100"
+            wait(400)
+            verify(!shown("stableOperationSubmit").enabled)
+            verify(shown("stableOperationError").message.indexOf("already have one for this stablecoin") > 0)
+            press("stableHoldingsRetry")
+            compare(fake.refreshed, 1)
+            fake.stablecoinHoldings = [{ id: "stablecoinHolding", balance: "1000" }]
+            fake.holdingsError = ""
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            press("stableOperationSubmit")
+            compare(fake.started.userStablecoinHoldingId, "stablecoinHolding")
+        }
+        function test_unread_token_accounts_stop_an_opening_only_if_it_mints() {
+            fake.stablecoinHoldings = []
+            fake.holdingsError = "backend_error"
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            tryVerify(function() { return shown("stableOpenSubmit").enabled })
+            shown("stableOpenMint").text = "1000"
+            wait(400)
+            verify(!shown("stableOpenSubmit").enabled)
+            verify(shown("stableOpenError").message.indexOf("already have one for this stablecoin") > 0)
+            press("stableOpenHoldingsRetry")
+            compare(fake.refreshed, 1)
+        }
+
+        // Third review, 3 and 5.
+        function test_notes_that_cannot_be_used_are_named_by_file_data() {
+            return [{ tag: "damaged", code: "records_damaged", button: true }, { tag: "denied", code: "records_denied", button: false }]
+        }
+        function test_notes_that_cannot_be_used_are_named_by_file(data) {
+            fake.recordsError = data.code
+            open()
+            // On the first page already.
+            verify(shown("stableRecordsNotice").message.indexOf("/config/StablecoinUI.transactions") > 0)
+            press("stableManage")
+            press("stableAction_deposit")
+            verify(shown("stableRecordsNotice").message.indexOf("/config/StablecoinUI.transactions") > 0)
+            compare(shown("stableRecordsAside") !== null, data.button)
+        }
+        function test_an_earlier_transaction_that_may_be_included_is_not_said_to_wait() {
+            fake.earlierTransactions = [{ kind: "mint", ownerId: "riskyOwner", transactionId: "", mayBeIncluded: true }]
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            const notice = shown("stableEarlierNotice")
+            compare(notice.title.indexOf("can still go through"), -1)
+            verify(notice.message.indexOf("may have gone through already") > 0)
         }
 
         function test_an_earlier_transaction_is_named_beside_the_button() {

@@ -55,8 +55,10 @@ class StablecoinUiBackend
     PROP(bool positionsLoaded READONLY)
     // Why the notes about sent transactions can't be used, or empty. Nothing is sent then.
     PROP(QString recordsError READONLY)
+    // The file they are in, to name it when the user has to do something about it.
+    PROP(QString recordsFile READONLY)
     // Transactions the user stopped waiting for that can still go through:
-    // { kind, ownerId, transactionId }. startOperation's `earlier` is how many were shown.
+    // { kind, ownerId, transactionId, mayBeIncluded }. startOperation's `earlier` is how many were shown.
     PROP(QVariantList earlierTransactions READONLY)
     // The account whose last applied transaction the listed positions don't show yet,
     // because reading them failed or returned the state before it. Empty when current.
@@ -97,6 +99,7 @@ class StablecoinUiBackend
     // Gives up on an unknown transaction, when flow.canStopWaiting says so. It is still
     // checked before the next action on the same position.
     SLOT(void stopWaiting())
-    // Keeps damaged notes under another name and goes on without them.
+    // Keeps a damaged file of notes under another name and goes on with what can still be
+    // read of it.
     SLOT(void setRecordsAside())
 }
