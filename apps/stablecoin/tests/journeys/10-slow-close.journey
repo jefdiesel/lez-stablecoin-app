@@ -36,6 +36,6 @@ timeout 1500000
 settled close
 timeout 60000
 chain p === null
-chain c - b.c === b.p.collateral && b.s - s >= b.p.debt && b.s - s < b.p.debt + b.p.debt / 1000n
+chain c - b.c === b.p.collateral && b.s - s >= b.p.debt && b.s - s < b.p.debt + b.p.debt / 1000n && n - b.n === 2
 check stableNoPosition :: title === "This position is closed"
 look closed

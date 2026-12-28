@@ -148,7 +148,11 @@ StableCard {
         text: root.running && root.flow.canStopWaiting !== true
             ? qsTr("A block can take minutes. Three minutes after it was sent, you can stop waiting for it.")
             : (root.flow.goesOn === true && root.unknown
-                ? qsTr("If it is confirmed within fifteen minutes of being sent, the app goes on with the next step.") + " " : "")
+                ? qsTr("If it is confirmed within fifteen minutes of being sent, the app goes on with the next step.") + " "
+                : root.unknown && root.stepsLeft
+                ? qsTr("The app doesn't send the next step by itself any more. Once this one is confirmed, you can go on from here.") + " "
+                : root.running && root.stepsLeft
+                ? qsTr("If this takes more than fifteen minutes, the app won't send the next step by itself.") + " " : "")
             + (root.flow.mayBeIncluded === true
                 ? qsTr("The account has moved on since it was sent, so it may have gone through already. Compare the position's numbers.") + " " : "")
             + (root.flow.canStopWaiting === true ? qsTr("You can stop waiting for it.")

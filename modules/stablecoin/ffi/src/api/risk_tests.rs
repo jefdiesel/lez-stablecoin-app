@@ -25,6 +25,14 @@ const FEE: u128 = ONE + 1_500_000_000_000_000;
 /// How long an offered amount holds.
 const OFFER: u64 = 1_800_000;
 
+/// The fee on `amount` over the half hour an offer holds, rounded up. [`FEE`] adds
+/// 1.5e-12 a millisecond, so 1,800,000 of them add 2.7e-6: 1 in 370,370. Compounding adds
+/// 2.7e-6 of that again, which the rounding covers for amounts under 10^11.
+fn fee_of_an_offer(amount: u128) -> u128 {
+    let fee = U512::from(amount) * U512::from(FEE - ONE) * U512::from(OFFER) / U512::from(ONE);
+    u128::try_from(fee).unwrap() + 1
+}
+
 fn protocol(ratio: u128, fee: u128, rate: u128) -> Engine {
     let mut e = engine();
     e.parameters.minimum_collateralization_ratio = ratio;
@@ -604,8 +612,13 @@ fn the_maximum_with_margin_keeps_the_margin() {
                 .unwrap()
         };
         assert!(ratio(amount) >= U512::from(ONE * 17 / 10));
-        // A mint may run at the start and then bear the fee of that time.
-        let fee = if kind == "mint" { amount / 300_000 } else { 0 };
+        // A mint may run at the start and then bear the fee of that time. The fee on it
+        // at its end is 1 in 370,370 (see there), and 1 in 370,370 of that for compounding.
+        let fee = if kind == "mint" {
+            fee_of_an_offer(amount + fee_of_an_offer(amount))
+        } else {
+            0
+        };
         assert!(ratio(amount + fee + 1) < U512::from(ONE * 17 / 10));
     }
 }
@@ -988,6 +1001,97 @@ fn an_offered_mint_or_withdrawal_passes_at_later_reads() {
     }
 }
 
+// The loan of the end-to-end tests: amounts of a token with 18 decimals, where a single
+// millisecond of the fee is worth many units.
+fn loan() -> (Engine, Holdings) {
+    let (mut e, h) = sized(200 * 10_u128.pow(18), ONE);
+    e.parameters.minimum_debt_amount = 10 * 10_u128.pow(18);
+    (e, h)
+}
+
+#[test]
+fn an_offer_is_good_until_its_last_millisecond_and_then_refused_before_it_is_sent() {
+    let at = loan();
+    let offer = overview(at.0.clone(), at.1);
+    assert_eq!(offer["withdraw"]["usableText"], "15 minutes");
+    let withdraw = offered(&offer["withdraw"]["suggested"]);
+    let repay = offered(&offer["repay"]["fullWithAllowance"]);
+    for (operation, amounts, code) in [
+        ("withdraw", (withdraw, 0), "position_undercollateralized"),
+        ("repay", (0, repay), "debt_below_minimum"),
+    ] {
+        let last = preview_at(&at, operation, amounts, USABLE);
+        assert_eq!(
+            (&last["allowed"], &last["violationLater"]),
+            (&json!(true), &Value::Null),
+            "{operation}"
+        );
+        let late = preview_at(&at, operation, amounts, USABLE + 1);
+        assert_eq!(late["violationLater"], code, "{operation}");
+    }
+    // The program's own check: a withdrawal lands at the end of the half hour, not after.
+    let taken = Operation::Withdraw { amount: withdraw };
+    assert_eq!(violation(&at.0, at.1, taken, NOW + OFFER), None);
+    assert!(violation(&at.0, at.1, taken, NOW + OFFER + 1).is_some());
+    let more = Operation::Withdraw {
+        amount: withdraw + 1,
+    };
+    assert!(violation(&at.0, at.1, more, NOW + OFFER).is_some());
+    // A mint is offered with the fee on itself held back, so it lasts longer than that.
+    let mint = offered(&offer["mint"]["suggested"]);
+    for later in [OFFER - 1, OFFER, OFFER + 1] {
+        let minted = Operation::Mint { amount: mint };
+        assert_eq!(violation(&at.0, at.1, minted, NOW + later), None);
+    }
+}
+
+// Sent with the largest amount a preview lets through, and carried out at the last
+// millisecond it looks ahead.
+#[test]
+fn the_largest_sendable_amount_lands_at_the_end_of_the_look_ahead_and_one_more_does_not() {
+    let at = loan();
+    for operation in ["mint", "withdraw"] {
+        let amounts = |amount| {
+            if operation == "mint" {
+                (0, amount)
+            } else {
+                (amount, 0)
+            }
+        };
+        let passes = |amount| {
+            let p = preview_at(&at, operation, amounts(amount), 0);
+            p["allowed"] == true && p["violationLater"] == Value::Null
+        };
+        let (mut most, mut refused) = (1, at.1.collateral);
+        assert!(passes(most) && !passes(refused));
+        while refused - most > 1 {
+            let middle = most + (refused - most) / 2;
+            if passes(middle) {
+                most = middle;
+            } else {
+                refused = middle;
+            }
+        }
+        let run = |amount, at_time| {
+            let operation = if operation == "mint" {
+                Operation::Mint { amount }
+            } else {
+                Operation::Withdraw { amount }
+            };
+            violation(&at.0, at.1, operation, at_time)
+        };
+        let end = NOW + DEFAULT_ALLOWANCE_MILLISECONDS;
+        assert_eq!(
+            (run(most, NOW), run(most, end)),
+            (None, None),
+            "{operation}"
+        );
+        assert!(run(most + 1, end).is_some(), "{operation}");
+        // The look-ahead is what refuses it: now it would still pass.
+        assert_eq!(run(most + 1, NOW), None, "{operation}");
+    }
+}
+
 #[test]
 fn the_limits_offered_for_an_opening_pass_at_later_reads() {
     for debt in SIZES {
@@ -1027,8 +1131,11 @@ fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
                 .unwrap()
                 .amount
                 .min(maximum_mint(&e, h, until).unwrap().amount);
-            // Not needlessly low: at most the fee of the window and a unit.
-            assert!(most <= ends && ends - most <= 2 + collateral / 500_000);
+            // Not needlessly low: at most the fee of the window on the largest debt the
+            // collateral carries at 150%, and one unit where the units of debt are rounded
+            // down. For 20,000,000 that is 13,333,333 / 370,370 = 36, rounded up, and 1.
+            let fee = fee_of_an_offer(collateral * 2 / 3);
+            assert!(most <= ends && ends - most <= fee + 1, "{ends} - {most}");
             let mut between = false;
             for at in (NOW..=until).step_by(7_000) {
                 for amount in [most, least] {
@@ -1045,7 +1152,7 @@ fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
 }
 
 // The fee and the redemption price each stop seven days after their last update. When one
-// stops inside the ten minutes and the other goes the other way, the worst moment is
+// stops inside the half hour and the other goes the other way, the worst moment is
 // neither the first nor the last.
 #[test]
 fn an_offer_holds_when_the_fee_or_the_price_stops_meanwhile() {
@@ -1106,7 +1213,7 @@ fn an_offer_holds_when_the_fee_or_the_price_stops_meanwhile() {
 }
 
 #[test]
-fn a_preview_sees_a_stop_inside_its_two_minutes() {
+fn a_preview_sees_a_stop_inside_its_look_ahead() {
     const AT: u64 = NOW + WINDOW * 2;
     let (mut e, _) = sized(1_000_000_007, ONE - 21_000_000_000_000_000);
     e.parameters.stability_fee_per_millisecond = ONE + 21_965_000_000_000_000;

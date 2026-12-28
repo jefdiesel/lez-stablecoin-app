@@ -1,0 +1,14 @@
+# The closing that 12 left halfway, finished by the user. Any block time.
+step One more transaction gives the collateral back
+timeout 120000
+remember
+press stableFlowResume
+check stableOperationSubmit :: enabled === true
+look preview
+press stableOperationSubmit
+timeout 1500000
+settled close
+timeout 60000
+chain p === null && c - b.c === b.p.collateral && s === b.s && n - b.n === 1
+check stableNoPosition :: title === "This position is closed"
+look closed

@@ -24,7 +24,7 @@ timeout 1200000
 settled withdraw
 timeout 60000
 chain p.collateral === b.p.collateral - 100n * U && p.debt === b.p.debt
-chain c - b.c === 100n * U && s === b.s
+chain c - b.c === 100n * U && s === b.s && n - b.n === 1
 check stableCollateral :: full === "560000000000000000000"
 look done
 press stableFlowDismiss

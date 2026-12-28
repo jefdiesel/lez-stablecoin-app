@@ -66,5 +66,5 @@ step Nothing was sent
 check stablePositionRow :: visible
 press stableManage
 check stablePositionCard :: visible
-chain p.collateral === b.p.collateral && p.debt === b.p.debt && c === b.c && s === b.s
+chain p.collateral === b.p.collateral && p.debt === b.p.debt && c === b.c && s === b.s && n === b.n
 expect stablecoinApp :: !backend.flow.kind

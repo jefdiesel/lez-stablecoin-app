@@ -9,7 +9,8 @@
 //   secret <sel>      type the text of the file $JOURNEY_SECRET
 //   remember          keep the balances and the position the page shows, as `b`
 //   chain <js>        poll until true. p: the position on the page, or null; c, s: what the
-//                     wallet holds of the collateral and of the stablecoin; b: remembered; U: 10^18
+//                     wallet holds of the collateral and of the stablecoin; n: the fee payer's
+//                     nonce, one more for each transaction; h: the last block; b: remembered; U: 10^18
 //   look <name>       a screenshot, and app-audit.mjs on what it shows: nothing may run past the
 //                     right edge, and no text past the edge of its card or cut off with dots.
 //                     $JOURNEY_AUDIT is that script, $JOURNEY_SIZE "<W> <H>".
@@ -21,14 +22,17 @@ const rpc = process.env.STABLECOIN_SEQUENCER_RPC_URL;
 const U = 10n ** 18n;
 const u128 = (bytes, at) => (bytes.readBigUInt64LE(at + 8) << 64n) | bytes.readBigUInt64LE(at);
 
-async function stateOf(account, program) {
+async function ask(method, ...params) {
   const answer = await fetch(rpc, {
     method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(20000),
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccount", params: [account] }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const { result, error } = await answer.json();
   if (error) throw new Error(JSON.stringify(error));
-  const bytes = (result.data.actor_states || {})[program];
+  return result;
+}
+async function stateOf(account, program) {
+  const bytes = ((await ask("getAccount", account))?.data.actor_states || {})[program];
   return bytes ? Buffer.from(bytes) : null;
 }
 
@@ -63,8 +67,8 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
   let b = null;
   const app = async (js) => JSON.parse(await evalOn(await need("stablecoinApp"), `JSON.stringify(${js})`));
   const now = async () => {
-    const { owner, collateral, stablecoins } = await app(
-      "{ owner: ownerId, collateral: backend.collateralHoldings.map(function(h) { return h.id }), stablecoins: backend.stablecoinHoldings.map(function(h) { return h.id }) }");
+    const { owner, payer, collateral, stablecoins } = await app(
+      "{ owner: ownerId, payer: backend.feePayerId, collateral: backend.collateralHoldings.map(function(h) { return h.id }), stablecoins: backend.stablecoinHoldings.map(function(h) { return h.id }) }");
     const sum = async (ids) => {
       let total = 0n;
       for (const id of ids) {
@@ -74,7 +78,7 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       return total;
     };
     const state = owner ? await stateOf(owner, process.env.STABLECOIN_PROGRAM_ID) : null;
-    return { p: state && { collateral: u128(state, 65), debt: u128(state, 81) }, c: await sum(collateral), s: await sum(stablecoins) };
+    return { p: state && { collateral: u128(state, 65), debt: u128(state, 81) }, c: await sum(collateral), s: await sum(stablecoins), n: Number((await ask("getAccount", payer))?.nonce ?? 0), h: await ask("getLastBlockId") };
   };
   return {
     press: async (sel) => {
@@ -97,7 +101,12 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
         return true;
       });
     },
-    top: async (sel) => { await evalOn(await need(sel), REVEAL.replace(/if \(y <[^;]*;/, "flick.contentY = Math.max(0, Math.min(y - 8, flick.contentHeight - flick.height));")); await sleep(300); },
+    top: async (sel) => {
+      let id;
+      await poll(`${sel} to show`, async () => (id = await findShown(sel)) !== null);
+      await evalOn(id, REVEAL.replace(/if \(y <[^;]*;/, "flick.contentY = Math.max(0, Math.min(y - 8, flick.contentHeight - flick.height));"));
+      await sleep(300);
+    },
     absent: async (sel) => { await poll(`${sel} absent`, async () => !(await findShown(sel))); },
     type: async (line) => {
       const sel = line.slice(0, line.indexOf(" ")), text = line.slice(sel.length + 1);
@@ -114,12 +123,12 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
     },
     remember: async () => { b = await now(); },
     chain: async (js) => {
-      const holds = new Function("p", "c", "s", "b", "U", `return (${js})`);
+      const holds = new Function("p", "c", "s", "n", "h", "b", "U", `return (${js})`);
       let seen = "";
       await poll(js, async () => {
-        const { p, c, s } = await now();
-        if (holds(p, c, s, b, U)) return true;
-        seen = JSON.stringify({ p, c, s, b }, (_, value) => (typeof value === "bigint" ? String(value) : value));
+        const { p, c, s, n, h } = await now();
+        if (holds(p, c, s, n, h, b, U)) return true;
+        seen = JSON.stringify({ p, c, s, n, h, b }, (_, value) => (typeof value === "bigint" ? String(value) : value));
         throw new Error(seen);
       });
     },

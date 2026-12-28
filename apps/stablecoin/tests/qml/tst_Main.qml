@@ -67,10 +67,10 @@ Item {
         }
         function position(id, status, ratio) {
             const yes = { allowed: true, reason: "" }
-            const limit = { exact: "900", suggested: "899", withMargin: "700", marginPercent: "20.00", allowanceText: "2 minutes" }
+            const limit = { exact: "900", suggested: "899", withMargin: "700", marginPercent: "20.00", allowanceText: "2 minutes", usableText: "1 minute" }
             return { ownerId: id, snapshot: { text: "2026-01-01 00:00 UTC" }, standing: standing(status, ratio),
                 actions: { deposit: yes, withdraw: yes, mint: yes, repay: yes, close: yes }, mint: limit, withdraw: limit,
-                repay: { full: "1001", fullWithAllowance: "1002", allowanceText: "2 minutes" } }
+                repay: { full: "1001", fullWithAllowance: "1002", allowanceText: "2 minutes", usableText: "1 minute" } }
         }
         function state(frozen, feed) {
             return { snapshot: { text: "2026-01-01 00:00 UTC" }, programId: "cccccccccccccccccccc", revision: "1/2/3", isFrozen: frozen, redemptionPriceText: "1", minimumRatioPercent: "150.00",
@@ -167,7 +167,7 @@ Item {
         function preview(allowed, violation) {
             return { allowed: allowed, violation: violation, violationLater: "", changesNothing: false, needsWarning: false, shortBy: "0",
                 warningMarginPercent: "20.00", snapshot: { text: "now" }, before: fake.standing("healthy", "290.00"),
-                after: fake.standing("healthy", "250.00"), mint: { exact: "1900", suggested: "1899", withMargin: "1700", marginPercent: "20.00", minimum: "1000", allowanceText: "2 minutes" } }
+                after: fake.standing("healthy", "250.00"), mint: { exact: "1900", suggested: "1899", withMargin: "1700", marginPercent: "20.00", minimum: "1000", allowanceText: "2 minutes", usableText: "1 minute" } }
         }
 
         function open(width) {
@@ -352,7 +352,7 @@ Item {
             press("stableAction_close")
             tryVerify(function() { return shown("stableOperationSubmit").enabled })
             const asked = fake.asked.length
-            const rows = fake.positions.map(function(row) { return Object.assign({}, row, { repay: { full: "1002", fullWithAllowance: "1003", allowanceText: "2 minutes" } }) })
+            const rows = fake.positions.map(function(row) { return Object.assign({}, row, { repay: { full: "1002", fullWithAllowance: "1003", allowanceText: "2 minutes", usableText: "1 minute" } }) })
             fake.positions = rows
             wait(500)
             compare(fake.asked.length, asked)
@@ -371,7 +371,7 @@ Item {
         function bigDebt(offeredFor) {
             const row = fake.position("riskyOwner", "healthy", "300.00")
             row.standing.normalizedDebtAmount = "1000000000"
-            row.repay = { full: String(cost(seconds)), fullWithAllowance: String(cost(seconds + offeredFor)), allowanceText: "10 minutes" }
+            row.repay = { full: String(cost(seconds)), fullWithAllowance: String(cost(seconds + offeredFor)), allowanceText: "10 minutes", usableText: "8 minutes" }
             return row
         }
         function settle(request) {
@@ -632,7 +632,7 @@ Item {
 
         // Findings 5 and 6.
         function test_an_unsettled_transaction_blocks_every_action_and_says_why() {
-            fake.flow = { kind: "mint", ownerId: "riskyOwner", state: "unknown", error: "inclusion_timeout", reason: "", canStopWaiting: false,
+            fake.flow = { kind: "mint", ownerId: "riskyOwner", state: "unknown", error: "inclusion_timeout", reason: "", canStopWaiting: false, current: 1,
                 steps: [{ name: "open", status: "done" }, { name: "mint", status: "unknown", transactionId: "abc" }] }
             open()
             const says = shown("stableFlowError").message
@@ -742,6 +742,39 @@ Item {
                 verify(text.mapToItem(row, 0, 0).x + text.contentWidth <= width, width + ": " + text.contentWidth)
                 verify(text.mapToItem(row, 0, 0).y + text.height <= row.implicitHeight + 1, String(width))
             }
+        }
+
+        function test_a_limit_says_how_long_it_can_be_sent() {
+            const hintOf = function(name) {
+                for (let item = shown(name); item; item = item.parent)
+                    if (item.hint !== undefined) return item.hint
+                return ""
+            }
+            const row = fake.position("riskyOwner", "warning", "160.00")
+            row.mint = Object.assign({}, row.mint, { feeErodesLimit: true, limit: "ratio" })
+            fake.positions = [row]
+            open()
+            press("stableManage")
+            for (const operation of ["mint", "repay"]) {
+                press("stableAction_" + operation)
+                verify(hintOf("stableAmount").indexOf("if you send it within the next 1 minute") > 0, hintOf("stableAmount"))
+                press("stableOperationCancel")
+            }
+        }
+
+        // Past the limit the app says that the rest is up to the user.
+        function test_a_wait_past_the_limit_says_the_next_step_is_not_sent() {
+            open()
+            const flow = { kind: "close", ownerId: "healthyOwner", state: "running", error: "", current: 0, canStopWaiting: true, goesOn: true, blocks: "0",
+                steps: [{ name: "repay", status: "pending", transactionId: "abcdefabcdefabcdef" }, { name: "close", status: "waiting" }] }
+            app.show("position", "healthyOwner")
+            fake.flow = flow
+            wait(50)
+            verify(shown("stableFlowStopHint").text.indexOf("more than fifteen minutes") > 0)
+            fake.flow = Object.assign({}, flow, { state: "unknown", error: "inclusion_timeout", goesOn: false })
+            wait(50)
+            verify(shown("stableFlowStopHint").text.indexOf("doesn't send the next step by itself any more") > 0)
+            verify(shown("stableFlowResume") === null)
         }
 
         // An amount the position can't give has no "after".

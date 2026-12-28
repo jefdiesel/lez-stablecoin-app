@@ -1,0 +1,13 @@
+# Another position, for 12. Any block time.
+step It is opened with a debt
+timeout 120000
+press stableBack
+press stableOpenFirst
+type stableOpenCollateral 300000000000000000000
+type stableOpenMint 100000000000000000000
+check stableOpenSubmit :: enabled === true
+press stableOpenSubmit
+timeout 1500000
+settled open
+timeout 60000
+chain p.collateral === 300n * U && p.debt > 99n * U && p.debt <= 100n * U

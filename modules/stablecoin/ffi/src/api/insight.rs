@@ -76,6 +76,11 @@ fn offer(allowance: u64) -> u64 {
     allowance.saturating_mul(OFFER_ALLOWANCES)
 }
 
+/// How long after it was offered an amount can still be sent: the rest is for its block.
+const fn usable(lasting: u64) -> u64 {
+    lasting - lasting / OFFER_ALLOWANCES
+}
+
 /// One position at one moment, with everything a risk display needs.
 fn view(
     holdings: Holdings,
@@ -264,6 +269,7 @@ fn maximum(
         "feeErodesLimit": engine.parameters.stability_fee_per_millisecond > FIXED_POINT_ONE,
         "allowanceMilliseconds": lasting.to_string(),
         "allowanceText": duration(lasting),
+        "usableText": duration(usable(lasting)),
     }))
 }
 
@@ -349,6 +355,7 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         "maximumPartial": text(maximum_partial_repayment(&engine, held, now)?),
         "allowanceMilliseconds": lasting.to_string(),
         "allowanceText": duration(lasting),
+        "usableText": duration(usable(lasting)),
     });
     Ok(value)
 }

@@ -63,9 +63,9 @@ StableCard {
                 + " " + (limits.limit === "debt_ceiling"
                     ? qsTr("The limit is %1: more than that the protocol may not lend in total.").arg(T.amount(limits.suggested))
                     : limits.feeErodesLimit === true && limits.limit !== "none"
-                    ? qsTr("The limit is %1, with room for the fee of the next %2. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested)).arg(limits.allowanceText)
+                    ? qsTr("The limit is %1 if you send it within the next %2. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested)).arg(limits.usableText)
                     : qsTr("The limit is %1.").arg(T.amount(limits.suggested)))
-        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee of the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.allowanceText) : ""
+        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee, enough if you send it within the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.usableText) : ""
         }
         return ""
     }

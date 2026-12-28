@@ -10,4 +10,4 @@ check stableOperationSubmit :: enabled === false
 scrollto stableOperationError
 look ceiling
 press stableOperationCancel
-chain p.debt === b.p.debt && s === b.s
+chain p.debt === b.p.debt && s === b.s && n === b.n

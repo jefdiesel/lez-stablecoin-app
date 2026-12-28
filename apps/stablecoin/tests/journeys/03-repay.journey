@@ -24,7 +24,7 @@ timeout 1200000
 settled repay
 timeout 60000
 chain p.debt < b.p.debt - 49n * U && p.debt > b.p.debt - 51n * U && p.collateral === b.p.collateral
-chain b.s - s <= 50n * U && b.s - s > 50n * U - 10n && c === b.c
+chain b.s - s <= 50n * U && b.s - s > 50n * U - 10n && c === b.c && n - b.n === 1
 check stableDebt :: full.indexOf("1500000") === 0 && full.split(".")[0].length === 21
 look done
 press stableFlowDismiss

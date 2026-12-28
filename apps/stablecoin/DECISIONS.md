@@ -205,3 +205,7 @@ Newest last. Each entry is what was decided and why.
     balance as an empty text, and reads again only after a new block. On a slow network the
     app would have said for minutes that nobody can pay the fee. It now says that the network
     didn't answer, and asks again every half minute.
+34. **A limit says for how long it can be sent.** An offered amount holds for half an hour, but
+    the last fifteen minutes of that are for its block. So the page says "if you send it
+    within the next 15 minutes", which every read of the chain renews. After that the preview
+    refuses it before anything is sent, and the button beside the field gives a new one.

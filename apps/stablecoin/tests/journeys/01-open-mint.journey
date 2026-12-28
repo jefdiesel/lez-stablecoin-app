@@ -37,7 +37,7 @@ timeout 1500000
 settled open
 timeout 60000
 chain p.collateral === 600n * U && p.debt <= 200n * U && p.debt > 199n * U
-chain b.c - c === 600n * U && s - b.s === 200n * U
+chain b.c - c === 600n * U && s - b.s === 200n * U && n - b.n === 2
 check stableCollateral :: full === "600000000000000000000"
 check stableDebt :: full.indexOf("20000") === 0 && full.split(".")[0].length === 21
 absent stableOldNumbers

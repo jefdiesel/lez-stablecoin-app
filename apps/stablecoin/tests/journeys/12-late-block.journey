@@ -1,0 +1,36 @@
+# Repay all and close, and the block takes more than sixteen minutes. Fifteen are the limit for
+# sending the next step by itself. Needs a block every 1000 seconds, the first one not yet due.
+step The repayment is sent
+timeout 120000
+check stablePositionCard :: visible
+remember
+press stableAction_close
+check stableOperationSubmit :: enabled === true
+press stableOperationSubmit
+expect stablecoinApp :: backend.flow.kind === "close" && backend.flow.steps[0].status === "pending"
+timeout 300000
+expect stablecoinApp :: backend.flow.canStopWaiting === true && backend.flow.state === "running"
+check stableFlowStopHint :: text.indexOf("more than fifteen minutes") > 0
+look slow
+
+step After fifteen minutes it no longer goes on by itself, and says so
+timeout 900000
+expect stablecoinApp :: backend.flow.state === "unknown" && backend.flow.goesOn === false
+chain h === b.h && n === b.n
+check stableFlowStopHint :: text.indexOf("doesn't send the next step by itself any more") > 0
+check stableFlowStop :: visible
+absent stableFlowResume
+look past-limit
+
+step The repayment lands later, and nothing else was sent
+timeout 600000
+expect stablecoinApp :: backend.flow.state === "failed" && backend.flow.error === "interrupted"
+expect stablecoinApp :: backend.flow.steps[0].status === "done" && !backend.flow.steps[1].transactionId
+timeout 60000
+chain p.debt === 0n && p.collateral === b.p.collateral && n - b.n === 1
+check stableFlowResume :: enabled === true
+look landed
+
+step The block after it holds nothing of ours either
+timeout 1200000
+chain h >= b.h + 2 && n - b.n === 1 && p.debt === 0n && p.collateral === b.p.collateral
