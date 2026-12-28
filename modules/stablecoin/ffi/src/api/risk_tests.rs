@@ -494,6 +494,43 @@ fn an_exact_maximum_is_flagged_when_the_fee_will_break_it() {
     );
 }
 
+// Two minutes later the position is still at or above minimum plus margin, and one unit
+// more would not be.
+#[test]
+fn the_maximum_with_margin_keeps_the_margin() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let h = held(3_000 * 10_u128.pow(12), 1_000 * 10_u128.pow(12));
+    let limits = overview(e.clone(), h);
+    for (kind, operation) in [
+        (
+            "mint",
+            (|amount| Operation::Mint { amount }) as fn(u128) -> Operation,
+        ),
+        ("withdraw", |amount| Operation::Withdraw { amount }),
+    ] {
+        let amount: u128 = limits[kind]["withMargin"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let suggested: u128 = limits[kind]["suggested"].as_str().unwrap().parse().unwrap();
+        assert!(0 < amount && amount < suggested);
+        let ratio = |amount| {
+            let later = NOW + DEFAULT_ALLOWANCE_MILLISECONDS;
+            let after = outcome(&e, h, operation(amount), later)
+                .unwrap()
+                .after
+                .unwrap();
+            standing(after, prices(&e, later).unwrap(), ONE)
+                .unwrap()
+                .ratio
+                .unwrap()
+        };
+        assert!(ratio(amount) >= U512::from(ONE * 17 / 10));
+        assert!(ratio(amount + 1) < U512::from(ONE * 17 / 10));
+    }
+}
+
 fn overview(e: Engine, h: Holdings) -> Value {
     position_overview(PositionOverviewRequest {
         stablecoin_program_id: account_id_hex(PROGRAM),

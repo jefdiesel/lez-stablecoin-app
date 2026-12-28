@@ -43,8 +43,13 @@ StableCard {
     readonly property string hint: {
         switch (operation) {
         case "deposit": return qsTr("You have %1 in this wallet.").arg(collateralHolding ? T.amount(collateralHolding.balance) : "0")
-        case "withdraw": return limits ? qsTr("Up to %1, which leaves no margin at all. It allows for %2 of fees while the transaction lands.").arg(T.amount(limits.suggested)).arg(limits.allowanceText) : ""
-        case "mint": return limits ? qsTr("Up to %1, which leaves no margin at all, so choose less. It allows for %2 of fees while the transaction lands.").arg(T.amount(limits.suggested)).arg(limits.allowanceText) : ""
+        case "withdraw":
+        case "mint":
+            if (!limits) return ""
+            return (T.isZero(limits.withMargin)
+                    ? qsTr("Any amount leaves less than your warning margin of %1 points.").arg(T.group(limits.marginPercent))
+                    : qsTr("Suggest fills in %1, which keeps your warning margin of %2 points.").arg(T.amount(limits.withMargin)).arg(T.group(limits.marginPercent)))
+                + " " + qsTr("The limit is %1. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested))
         case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee of the next %3; only what you owe is taken.").arg(T.amount(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.allowanceText) : ""
         }
         return ""
@@ -130,12 +135,12 @@ StableCard {
         fieldName: "stableAmount"
         label: root.usesCollateral ? qsTr("Collateral, in units") : qsTr("Stablecoins, in units")
         hint: root.hint
-        maximumText: root.operation === "repay" ? qsTr("All") : qsTr("Max")
+        maximumText: root.operation === "repay" ? qsTr("All") : root.operation === "deposit" ? qsTr("Max") : qsTr("Suggest")
         maximum: {
             switch (root.operation) {
             case "deposit": return root.collateralHolding ? root.collateralHolding.balance : ""
             case "withdraw":
-            case "mint": return root.limits ? root.limits.suggested : ""
+            case "mint": return root.limits ? root.limits.withMargin : ""
             case "repay": return root.limits ? root.limits.fullWithAllowance : ""
             }
             return ""

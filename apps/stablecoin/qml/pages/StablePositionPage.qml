@@ -44,8 +44,12 @@ ColumnLayout {
         const lines = []
         for (const name of ["deposit", "withdraw", "mint", "repay", "close"]) {
             const action = root.actions[name]
-            if (action && action.allowed === false && lines.indexOf(T.explain(action.reason)) < 0)
-                lines.push(T.explain(action.reason))
+            if (!action || action.allowed !== false)
+                continue
+            const line = action.reason === "position_undercollateralized"
+                ? qsTr("The ratio leaves nothing to mint or withdraw. Add collateral or repay some debt first.") : T.explain(action.reason)
+            if (lines.indexOf(line) < 0)
+                lines.push(line)
         }
         return lines
     }

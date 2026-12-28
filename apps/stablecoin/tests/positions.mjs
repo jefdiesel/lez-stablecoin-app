@@ -409,6 +409,21 @@ test("stablecoin: mints the maximum, and the program refuses one more", async (a
   console.log(`    60,000: minted ${chainPosition(second).normalizedDebt} before the fee, ${BigInt(exact) + 1n} was refused`);
 });
 
+test("stablecoin: suggests an amount that keeps the margin (maximum)", async (app) => {
+  await openApp(app);
+  const owner = await openPosition(app, "90,000", "");
+  await showPosition(app, owner);
+  await click(app, "stableAction_mint");
+  await click(app, "stableAmountMax");
+  await waitShown(app, "stablePreview", 60000);
+  await shot(app, "suggested-mint");
+  await click(app, "stableOperationSubmit", 60000);
+  await finish(app, "mint");
+  await pageAgrees(app, owner);
+  const { standing } = await limitsOf(app, owner);
+  if (!(parseFloat(standing.marginPercent) >= 20)) throw new Error(`margin after the suggestion: ${standing.marginPercent}`);
+});
+
 test("stablecoin: withdraws the maximum, and the program refuses one more", async (app) => {
   await change(app, second, "repay", "10,000");
   const { exact } = (await limitsOf(app, second)).withdraw;
@@ -417,13 +432,14 @@ test("stablecoin: withdraws the maximum, and the program refuses one more", asyn
   console.log(`    left ${chainPosition(second).collateral} for ${chainPosition(second).normalizedDebt} before the fee, ${BigInt(exact) + 1n} was refused`);
 });
 
-// Presses Max and submits what it filled in.
+// Types the limit the page names and submits it.
 async function maximum(app, owner, operation) {
   const { suggested } = (await limitsOf(app, owner))[operation];
   await showPosition(app, owner);
   await click(app, `stableAction_${operation}`);
-  await click(app, "stableAmountMax");
-  equal(BigInt((await evaluate(app, await shown(app, "stableAmount"), "text")).replaceAll(",", "")), BigInt(suggested), "app: Max");
+  const hint = await evaluate(app, await waitShown(app, "stableAmount"), "(function () { var p = this; while (p && p.hint === undefined) p = p.parent; return p.hint }).call(this)");
+  equal((/The limit is ([0-9,]+)/.exec(hint) || ["", ""])[1].replaceAll(",", ""), suggested, "app: the limit it names");
+  await type(app, "stableAmount", suggested);
   await click(app, "stableOperationSubmit", 60000);
   await finish(app, operation);
   await pageAgrees(app, owner);

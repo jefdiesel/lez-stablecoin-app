@@ -51,7 +51,7 @@ Item {
         }
         function position(id, status, ratio) {
             const yes = { allowed: true, reason: "" }
-            const limit = { exact: "900", suggested: "899", allowanceText: "2 minutes" }
+            const limit = { exact: "900", suggested: "899", withMargin: "700", marginPercent: "20.00", allowanceText: "2 minutes" }
             return { ownerId: id, snapshot: { text: "2026-01-01 00:00 UTC" }, standing: standing(status, ratio),
                 actions: { deposit: yes, withdraw: yes, mint: yes, repay: yes, close: yes }, mint: limit, withdraw: limit,
                 repay: { full: "1001", fullWithAllowance: "1002", allowanceText: "2 minutes" } }
@@ -119,7 +119,7 @@ Item {
         function preview(allowed, violation) {
             return { allowed: allowed, violation: violation, violationLater: "", changesNothing: false, needsWarning: false, shortBy: "0",
                 warningMarginPercent: "20.00", snapshot: { text: "now" }, before: fake.standing("healthy", "290.00"),
-                after: fake.standing("healthy", "250.00"), mint: { exact: "1900", suggested: "1899", minimum: "1000", allowanceText: "2 minutes" } }
+                after: fake.standing("healthy", "250.00"), mint: { exact: "1900", suggested: "1899", withMargin: "1700", marginPercent: "20.00", minimum: "1000", allowanceText: "2 minutes" } }
         }
 
         function open(width) {
@@ -201,7 +201,7 @@ Item {
             verify(shown("stableOperationError").message.indexOf("within 2 minutes") > 0)
             verify(!shown("stableOperationSubmit").enabled)
             press("stableAmountMax")
-            compare(shown("stableAmount").text, "899")
+            compare(shown("stableAmount").text, "700")
         }
 
         // Sending it would cost the fee and change nothing.

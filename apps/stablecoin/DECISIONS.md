@@ -18,10 +18,13 @@ Newest last. Each entry is what was decided and why.
    projections call `stablecoin_core`. Maximums are first divided out and then
    confirmed with the program's own health check, so a rounding difference cannot
    offer an amount the program refuses.
-5. **Two maximums, exact and suggested.** The exact one is true now and can be too much
-   a moment later, because the fee accrues until the transaction lands. The app shows
-   and fills in ("Max") only the one that still holds two minutes from now. An amount
-   between the two is blocked with an explanation: the program would take it now, but
+5. **The button suggests an amount with a margin; the limit is only named.** The exact
+   maximum is true now and can be too much a moment later, because the fee accrues
+   until the transaction lands. So the limit the app names is the one that still
+   holds two minutes from now. A position at that limit falls below the minimum within
+   minutes to hours from the fee alone, so there is no "Max" for minting and
+   withdrawing: "Suggest" fills in what keeps the user's warning margin. An amount
+   between the named limit and the exact one is blocked with an explanation: the program would take it now, but
    might refuse it on arrival and still charge the network fee. On small positions
    the two are equal, because the fee of two minutes is far below one unit.
 6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the

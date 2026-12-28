@@ -109,17 +109,25 @@ ColumnLayout {
                 hint: root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
                                              : qsTr("This wallet holds none of the collateral token.")
                 maximum: root.collateralHolding ? root.collateralHolding.balance : ""
-                onAmountChanged: root.prepare()
+                onAmountChanged: {
+                    // The limit was for the amount before.
+                    limit.value = null
+                    root.prepare()
+                }
             }
             StableAmountField {
                 id: mint
                 fieldName: "stableOpenMint"
+                maximumText: qsTr("Suggest")
+                maximum: limit.value ? limit.value.withMargin : ""
                 label: qsTr("Stablecoins to mint, in units (optional)")
                 hint: limit.value && collateral.amount !== "" && T.isZero(limit.value.suggested)
                     ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.amount(limit.value.minimum))
                     : limit.value && collateral.amount !== ""
-                    ? qsTr("At least %1, at most %2 for this collateral. The most leaves no margin at all, so choose less.")
+                    ? qsTr("At least %1, at most %2 for this collateral. At the most, the fee alone soon takes the position below the minimum.")
                         .arg(T.amount(limit.value.minimum)).arg(T.amount(limit.value.suggested))
+                        + (T.isZero(limit.value.withMargin) ? "" : " " + qsTr("%1 keeps your warning margin of %2 points.")
+                            .arg(T.amount(limit.value.withMargin)).arg(T.group(limit.value.marginPercent)))
                     : qsTr("Leave it empty to only lock collateral. You can mint later.")
             }
 

@@ -22,9 +22,9 @@ use super::{
     projection::clock_timestamp,
     quote::MarketPriceOracle,
     risk::{
-        annualized, closing_step, div_ceil, maximum_mint, maximum_partial_repayment, maximum_withdrawal,
-        minimum_mint, outcome, payoff, prices, standing, time_to_minimum, ClosingStep, Future,
-        Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
+        annualized, closing_step, div_ceil, maximum_mint, maximum_partial_repayment,
+        maximum_withdrawal, minimum_mint, outcome, payoff, prices, standing, time_to_minimum,
+        ClosingStep, Future, Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
         MAXIMUM_HORIZON_MILLISECONDS,
     },
     OperationPreviewRequest, PositionOverviewRequest, PositionProjectionRequest,
@@ -212,14 +212,22 @@ fn action(reason: Option<&str>) -> Value {
     json!({"allowed": reason.is_none(), "reason": reason})
 }
 
-/// The exact maximum now, and one that still passes after `allowance`.
+/// The exact maximum now, one that still passes after `allowance`, and one that then
+/// still leaves `warning_margin` above the minimum: the first two put the position at
+/// the minimum, and the fee takes it below soon after.
 fn maximum(
+    engine: &Engine,
     at: u64,
     allowance: u64,
-    find: impl Fn(u64) -> Result<Maximum, StablecoinApiError>,
+    warning_margin: u128,
+    find: impl Fn(&Engine, u64) -> Result<Maximum, StablecoinApiError>,
 ) -> Result<Value, StablecoinApiError> {
-    let exact = find(at)?;
-    let later = find(at.saturating_add(allowance))?;
+    let exact = find(engine, at)?;
+    let later = find(engine, at.saturating_add(allowance))?;
+    let mut stricter = engine.clone();
+    let minimum = &mut stricter.parameters.minimum_collateralization_ratio;
+    *minimum = minimum.saturating_add(warning_margin);
+    let with_margin = find(&stricter, at.saturating_add(allowance))?;
     let suggested = if later.amount < exact.amount {
         later
     } else {
@@ -228,6 +236,8 @@ fn maximum(
     Ok(json!({
         "exact": exact.amount.to_string(),
         "suggested": suggested.amount.to_string(),
+        "withMargin": with_margin.amount.min(suggested.amount).to_string(),
+        "marginPercent": percent(U512::from(warning_margin)),
         "limit": suggested.limit.code(),
         "allowanceMilliseconds": allowance.to_string(),
         "allowanceText": duration(allowance),
@@ -262,9 +272,13 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         parameters.minimum_collateralization_ratio,
         margin,
     )?;
-    let mut mint = maximum(now, allowance, |at| maximum_mint(&engine, held, at))?;
+    let mut mint = maximum(&engine, now, allowance, margin, |engine, at| {
+        maximum_mint(engine, held, at)
+    })?;
     mint["minimum"] = text(minimum_mint(&engine, held, now)?);
-    let withdraw = maximum(now, allowance, |at| maximum_withdrawal(&engine, held, at))?;
+    let withdraw = maximum(&engine, now, allowance, margin, |engine, at| {
+        maximum_withdrawal(engine, held, at)
+    })?;
     let has_debt = held.normalized_debt != 0;
     let frozen = parameters.is_frozen.then_some("protocol_frozen");
     let nothing_to_mint = (mint["exact"] == "0").then(|| match mint["limit"].as_str() {
@@ -406,7 +420,9 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
             collateral,
             normalized_debt: 0,
         };
-        let mut mint = maximum(now, allowance, |at| maximum_mint(&engine, opened, at))?;
+        let mut mint = maximum(&engine, now, allowance, margin, |engine, at| {
+            maximum_mint(engine, opened, at)
+        })?;
         mint["minimum"] = text(minimum_mint(&engine, opened, now)?);
         mint
     } else {

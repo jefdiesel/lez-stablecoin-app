@@ -54,7 +54,7 @@ These methods answer what an application would otherwise calculate itself. They 
 
 A position's debt comes as `debt` (fixed point, exact, what the program's collateral check uses), `debtText` (the same, rounded up to a millionth) and `debtAmount` (the whole units it costs to clear it). Show `debtText` beside the ratio: the ratio doesn't follow from `debtAmount`.
 
-`warningMargin` is fixed point: 10²⁵ is one percentage point above the minimum, and the default is 20 points. Maximums come as `exact`, true at the snapshot, and `suggested`, still true after `allowanceMilliseconds` (two minutes by default). Offer `suggested`. A preview that passes now but not after the allowance has `violationLater`: sending it can fail on arrival and still cost the fee.
+`warningMargin` is fixed point: 10²⁵ is one percentage point above the minimum, and the default is 20 points. Maximums come as `exact`, true at the snapshot, and `suggested`, still true after `allowanceMilliseconds` (two minutes by default). `withMargin` still leaves `warningMargin` above the minimum after the allowance. Name `suggested` as the limit and suggest `withMargin`: at the limit the fee alone soon takes the position below the minimum. A preview that passes now but not after the allowance has `violationLater`: sending it can fail on arrival and still cost the fee.
 
 `positions()` skips private accounts. The program accepts a position on one, but nobody else can reach it, so it could not be liquidated.
 
