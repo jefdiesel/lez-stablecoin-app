@@ -49,7 +49,7 @@ hosts read `STABLECOIN_PROGRAM_ID`, `TWAP_ORACLE_PROGRAM_ID`, `TOKEN_PROGRAM_ID`
 ## Tests
 
 ```bash
-scripts/test-apps.sh stablecoin    # C++ sequence tests and QML tests
+scripts/test-apps.sh stablecoin    # C++ tests of the backend and the sequence, and QML tests
 ```
 
 `tests/positions.mjs` drives the running app through the QML inspector against that local
@@ -64,6 +64,11 @@ nix build .#test-framework -o result-mcp
 set -a; . "$WORK_DIR/basecamp.env"; set +a
 LOGOS_QT_MCP=$PWD/result-mcp node apps/stablecoin/tests/positions.mjs
 ```
+
+`tests/interruptions.mjs` covers what goes wrong between a click and a block: a second client
+changing the position after the preview and between closing steps, a transaction that is
+included and reverts, a sequencer that pauses, an app that restarts. The top of the file
+says what it needs besides the variables above.
 
 `tests/local-admin.sh` freezes the protocol or changes its limits on that chain, to see
 the frozen, stale and below-minimum states.

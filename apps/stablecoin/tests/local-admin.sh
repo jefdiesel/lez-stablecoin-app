@@ -11,8 +11,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 MANIFEST="$WORK_DIR/deployment.json"
 export RISC0_DEV_MODE=1 LEE_WALLET_HOME_DIR="$WORK_DIR/wallet" LEE_WALLET_PASSWORD=e2e
-# LEZ's local genesis account, which pays every fee on this chain.
-FEE_PAYER="$(sed -n 's/.*Fee payer: \([1-9A-HJ-NP-Za-km-z]*\).*/\1/p' "$WORK_DIR/chain.txt")"
+# By default LEZ's local genesis account, which pays every other fee on this chain too.
+FEE_PAYER="${FEE_PAYER:-$(sed -n 's/.*Fee payer: \([1-9A-HJ-NP-Za-km-z]*\).*/\1/p' "$WORK_DIR/chain.txt")}"
 
 manifest() { jq -r ".$1" "$MANIFEST"; }
 PROGRAM="$(manifest stablecoinProgramId)"

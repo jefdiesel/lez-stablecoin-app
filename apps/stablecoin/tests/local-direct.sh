@@ -4,11 +4,14 @@
 #
 #     WORK_DIR=<the chain's> local-direct.sh mint <position owner> <stablecoin holding> <amount>
 #     WORK_DIR=<the chain's> local-direct.sh withdraw <position owner> <collateral holding> <amount> <vault>
+#
+# FEE_PAYER pays for it, by default the account that pays everything on this chain. The
+# app pays from the same one, and only one transaction of an account can wait for a block.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 export RISC0_DEV_MODE=1 LEE_WALLET_HOME_DIR="$WORK_DIR/wallet" LEE_WALLET_PASSWORD=e2e
-FEE_PAYER="$(sed -n 's/.*Fee payer: \([1-9A-HJ-NP-Za-km-z]*\).*/\1/p' "$WORK_DIR/chain.txt")"
+FEE_PAYER="${FEE_PAYER:-$(sed -n 's/.*Fee payer: \([1-9A-HJ-NP-Za-km-z]*\).*/\1/p' "$WORK_DIR/chain.txt")}"
 manifest() { jq -r ".$1" "$WORK_DIR/deployment.json"; }
 PROGRAM="$(manifest stablecoinProgramId)"
 TOKEN="$(manifest tokenProgramId)"

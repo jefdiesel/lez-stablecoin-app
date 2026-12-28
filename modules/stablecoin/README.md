@@ -49,7 +49,8 @@ These methods answer what an application would otherwise calculate itself. They 
 | `positions({warningMargin?})` | `positions`: one overview for each public wallet account that owns a position. `unreadAccounts` lists accounts that could not be read. |
 | `positionOverview({ownerId, warningMargin?, allowanceMilliseconds?})` | `position`: ratio, minimum, margin, the redemption price at which it reaches the minimum, the largest withdrawal and mint, the cost of a full repayment, and which actions the program rejects, each with a reason. |
 | `previewOperation({operation, ownerId, collateralAmount?, stablecoinAmount?, userCollateralHoldingId?, userStablecoinHoldingId?, warningMargin?})` | `preview`: the position before and after, whether it is allowed, the violated rule, and the shortfall. `operation` is `open`, `deposit`, `withdraw`, `mint` or `repay`. |
-| `projectPosition({ownerId, horizonMilliseconds, samples?})` | `projection`: the ratio over the horizon at the current rates, and the time until the minimum. It assumes a protocol update at least every seven days, and searches ten years. |
+| `projectPosition({ownerId, horizonMilliseconds, samples?})` | `projection`: the ratio over the horizon at the current rates, and the time until the minimum. Both rates stay as they are; a falling redemption price stops at the end of its seven-day window, because moving it again takes a usable feed. Searches ten years. |
+| `accountNonces({accountIds})` | `nonces`: hex account id to nonce. A transaction is good for one nonce of each signer. |
 | `transactionStatus({transactionId})` | `transactionStatus` is `pending`, `applied` or `reverted`, with `feePaid`. It needs a sequencer endpoint. Without one it returns `receipt_unavailable`. |
 
 A position's debt comes as `debt` (fixed point, exact, what the program's collateral check uses), `debtText` (the same, rounded up to a millionth) and `debtAmount` (the whole units it costs to clear it). Show `debtText` beside the ratio: the ratio doesn't follow from `debtAmount`.
@@ -63,6 +64,16 @@ A position's debt comes as `debt` (fixed point, exact, what the program's collat
 Every request below requires `feePayerId`, a funded public wallet account. Provide account addresses as base58 or hex. Use decimal strings for amounts and parameters to preserve precision across language boundaries. Successful submission returns `transactionId`. Actor grants and fee payment are independent. The wallet must hold the fee payer and every account whose actor grants authorization.
 
 Add `"dryRun": true` to any request to have the wallet simulate the transaction without sending it. The result has `estimatedFee`, `wouldRevert` and `revertReason`. A transaction the wallet refuses to send returns `wallet_submission_failed` with the wallet's own `reason`.
+
+These errors say what is known about the transaction:
+
+| Error | Meaning |
+| --- | --- |
+| `would_revert` | Not sent. The wallet's simulation failed; `reason` has the program's message when a second simulation gives one. |
+| `fee_payer_short` | Not sent. The fee payer can't cover the fee. |
+| `submission_unknown` | It may have been sent: the call timed out or the network failed. Don't send again before the signers' nonces moved. |
+
+`repayAndCloseStep` takes `expectedStep` and `maximumBurn`. If the position needs another step, or a repayment would burn more, it returns `position_changed` with the `step` it found and sends nothing.
 
 ### Initialization
 
