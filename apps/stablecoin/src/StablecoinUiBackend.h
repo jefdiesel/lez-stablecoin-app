@@ -65,6 +65,10 @@ public slots:
 private:
     void syncWalletState();
     void readHoldings();
+    // The flow's position as last read.
+    QString currentMark() const;
+    // Whether the positions show the flow's last applied transaction; if not, reads again soon.
+    void checkCaughtUp();
     // The request with the risk settings every read takes.
     QVariantMap withSettings(QVariantMap request) const;
     // Why nothing can be submitted, or empty.
@@ -80,6 +84,11 @@ private:
     QTimer m_refreshTimer;
     // The request the running flow was started with, and its fee payer.
     QVariantMap m_request;
+    // The flow's position before its last applied transaction, while that is awaited.
+    QString m_awaitedOwner;
+    QString m_markBefore;
+    QTimer m_catchUpTimer;
+    int m_catchUpTries = 0;
     // Created for a new position but not used yet.
     QString m_unusedOwner;
     quint64 m_shownSession = 0;

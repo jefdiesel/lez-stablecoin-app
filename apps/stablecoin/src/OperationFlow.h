@@ -39,8 +39,8 @@ public:
 signals:
     void changed();
     // A step was applied, or the flow is ending: chain state may have changed. Comes
-    // before the changed() that shows it.
-    void settled();
+    // before the changed() that shows it. `applied` is that step's name, empty when none was.
+    void settled(const QString& applied);
 
 private:
     void submitCurrent();

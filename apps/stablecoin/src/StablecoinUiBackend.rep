@@ -53,6 +53,9 @@ class StablecoinUiBackend
     PROP(QVariantList unreadAccounts READONLY)
     PROP(QString positionsError READONLY)
     PROP(bool positionsLoaded READONLY)
+    // The account whose last applied transaction the listed positions don't show yet,
+    // because reading them failed or returned the state before it. Empty when current.
+    PROP(QString behindOwnerId READONLY)
     // The wallet's public token holdings, largest first: { id, balance }.
     PROP(QVariantList collateralHoldings READONLY)
     PROP(QVariantList stablecoinHoldings READONLY)

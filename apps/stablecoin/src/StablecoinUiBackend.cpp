@@ -9,12 +9,16 @@
 
 #include "LogosWalletProvider.h"
 #include "OperationFlow.h"
+#include "PositionMark.h"
 #include "WalletController.h"
 #include "logos_sdk.h"
 
 namespace {
 
 constexpr int REFRESH_MILLISECONDS = 30000;
+constexpr int CATCH_UP_MILLISECONDS = 2000;
+// After this many quick reads, wait for the regular one.
+constexpr int CATCH_UP_TRIES = 10;
 const QString DEFAULT_MARGIN = QStringLiteral("20");
 
 QString text(const QVariantMap& map, const char* key)
@@ -78,7 +82,13 @@ void StablecoinUiBackend::onContextReady()
             return m_logos->stablecoin_module.transactionStatus({ { QStringLiteral("transactionId"), id } });
         } });
     connect(m_flow.get(), &OperationFlow::changed, this, [this] { setFlow(m_flow->value()); });
-    connect(m_flow.get(), &OperationFlow::settled, this, [this] {
+    connect(m_flow.get(), &OperationFlow::settled, this, [this](const QString& applied) {
+        // Every step but the token account's changes the position.
+        if (!applied.isEmpty() && applied != QStringLiteral("holding")) {
+            m_markBefore = currentMark();
+            m_awaitedOwner = text(m_request, "ownerId");
+            m_catchUpTries = 0;
+        }
         m_walletController->refresh();
         refreshProtocol();
     });
@@ -88,6 +98,9 @@ void StablecoinUiBackend::onContextReady()
         if (!m_flow->isRunning()) refreshProtocol();
     });
     m_refreshTimer.start();
+    m_catchUpTimer.setInterval(CATCH_UP_MILLISECONDS);
+    m_catchUpTimer.setSingleShot(true);
+    connect(&m_catchUpTimer, &QTimer::timeout, this, &StablecoinUiBackend::refreshProtocol);
     syncWalletState();
     m_walletController->start();
 }
@@ -211,6 +224,9 @@ void StablecoinUiBackend::syncWalletState()
     setPositionsError({});
     setUnreadAccounts({});
     setPositionsLoaded(false);
+    m_awaitedOwner.clear();
+    m_catchUpTimer.stop();
+    setBehindOwnerId({});
     setCollateralHoldings({});
     setStablecoinHoldings({});
 }
@@ -244,10 +260,30 @@ void StablecoinUiBackend::refreshProtocol()
     setPositionsError(text(listed, "error"));
     if (text(listed, "status") == QStringLiteral("ok")) {
         setPositions(listed.value(QStringLiteral("positions")).toList());
-        setUnreadAccounts(listed.value(QStringLiteral("unreadAccounts")).toList());
+        // The module names them in hex; everything else here is base58.
+        QVariantList unread;
+        for (const QVariant& account : listed.value(QStringLiteral("unreadAccounts")).toList())
+            unread << m_logos->lez_core.account_id_to_base58(account.toString());
+        setUnreadAccounts(unread);
         setPositionsLoaded(true);
     }
+    checkCaughtUp();
     readHoldings();
+}
+
+QString StablecoinUiBackend::currentMark() const
+{
+    return positionMark(positions(), unreadAccounts(), text(m_request, "ownerId"));
+}
+
+void StablecoinUiBackend::checkCaughtUp()
+{
+    if (!m_awaitedOwner.isEmpty() && positionsError().isEmpty()
+        && !isBehind(m_markBefore, positionMark(positions(), unreadAccounts(), m_awaitedOwner)))
+        m_awaitedOwner.clear();
+    setBehindOwnerId(m_awaitedOwner);
+    if (!m_awaitedOwner.isEmpty() && ++m_catchUpTries <= CATCH_UP_TRIES)
+        m_catchUpTimer.start();
 }
 
 void StablecoinUiBackend::readHoldings()

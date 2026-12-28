@@ -120,7 +120,7 @@ async function finish(app, kind) {
   await app.waitFor(async () => {
     flow = await backend(app, "backend.flow");
     if (flow.kind !== kind || flow.state === "running") throw new Error(`${flow.kind} ${flow.state}`);
-  }, { timeout: ACTION_TIMEOUT, interval: 1000, description: `${kind} to finish` });
+  }, { timeout: ACTION_TIMEOUT, interval: 200, description: `${kind} to finish` });
   if (flow.state !== "done") throw new Error(`${kind} failed: ${JSON.stringify(flow)}`);
   return flow;
 }
@@ -163,6 +163,7 @@ function equal(actual, expected, what) {
 
 const TILE = "sidebar.app.stablecoin_ui";
 let first = "";
+let second = "";
 
 async function openApp(app) {
   if ((await shown(app, "stablecoinApp")) === null) await click(app, TILE, 60000);
@@ -178,6 +179,44 @@ async function openApp(app) {
   }, { timeout: 120000, interval: 1000, description: "positions to be read" });
 }
 
+// The page when an action says it is done, without waiting: it must already show what the
+// chain has. "Closed", zero or the numbers from before would each mislead.
+async function pageAgrees(app, owner) {
+  const onChain = chainPosition(owner);
+  equal(await backend(app, "ownerId"), owner, "page: the account");
+  if (onChain === null) {
+    equal(await shown(app, "stablePositionCard"), null, "page: a card for a closed position");
+    const empty = await shown(app, "stableNoPosition");
+    equal(await evaluate(app, empty, "title"), "This position is closed", "page: title");
+    return;
+  }
+  if ((await shown(app, "stablePositionCard")) === null) throw new Error("page: done, but the position isn't shown");
+  equal(await shown(app, "stableOldNumbers"), null, "page: a warning about old numbers");
+  const value = async (name) => BigInt(await evaluate(app, await shown(app, name), "full"));
+  equal(await value("stableCollateral"), onChain.collateral, "page: collateral");
+  // The page shows the debt with its fee, rounded up: a little over the stored amount.
+  const debt = await value("stableDebt");
+  if (debt < onChain.normalizedDebt || debt > onChain.normalizedDebt + onChain.normalizedDebt / 1000n + 1n || (debt === 0n) !== (onChain.normalizedDebt === 0n))
+    throw new Error(`page: debt ${debt}, chain: ${onChain.normalizedDebt} before the fee`);
+  const listed = (await backend(app, "backend.positions")).find((position) => position.ownerId === owner);
+  equal(BigInt(listed.standing.normalizedDebtAmount), onChain.normalizedDebt, "page: debt before the fee");
+}
+
+// One operation on the position page.
+async function change(app, owner, operation, amount) {
+  await openApp(app);
+  await showPosition(app, owner);
+  await click(app, `stableAction_${operation}`);
+  await type(app, "stableAmount", amount);
+  await waitShown(app, "stablePreview", 60000);
+  await shot(app, `${operation}-preview`);
+  await click(app, "stableOperationSubmit", 60000);
+  await finish(app, operation);
+  await pageAgrees(app, owner);
+  await shot(app, `${operation}-done`);
+  return chainPosition(owner);
+}
+
 async function openPosition(app, collateral, mint) {
   const known = (await backend(app, "backend.positions")).map((position) => position.ownerId);
   if ((await shown(app, "stableBack")) !== null) await click(app, "stableBack");
@@ -188,14 +227,17 @@ async function openPosition(app, collateral, mint) {
   await shot(app, mint ? "open-with-mint-preview" : "open-preview");
   await click(app, "stableOpenSubmit", 60000);
   await finish(app, "open");
-  // The outcome and the new position come together, never "done" beside an empty page.
-  if ((await shown(app, "stablePositionCard")) === null) throw new Error("app: done, but no position on the page");
+  if ((await shown(app, "stablePositionCard")) === null) {
+    const instead = await shown(app, "stableNoPosition");
+    throw new Error(`page: opened, but it shows ${instead === null ? "nothing" : await evaluate(app, instead, "title")}`);
+  }
+  // Not from the list: the account the page itself was given.
+  await pageAgrees(app, await backend(app, "ownerId"));
   let owner = "";
   await app.waitFor(async () => {
     const added = (await backend(app, "backend.positions")).filter((position) => !known.includes(position.ownerId));
     if (added.length !== 1) throw new Error(`${added.length} new positions`);
     owner = added[0].ownerId;
-    equal(await backend(app, "ownerId"), owner, "app: the account the page shows");
   }, { timeout: 30000, interval: 1000, description: "the new position in the list" });
   return owner;
 }
@@ -220,17 +262,7 @@ test("stablecoin: opens a position without debt", async (app) => {
 });
 
 test("stablecoin: mints against it", async (app) => {
-  await openApp(app);
-  await showPosition(app, first);
-  await click(app, "stableAction_mint");
-  await type(app, "stableAmount", "10,000");
-  await waitShown(app, "stablePreview", 60000);
-  await shot(app, "mint-preview");
-  await click(app, "stableOperationSubmit", 60000);
-  await finish(app, "mint");
-  await shot(app, "minted");
-
-  const position = chainPosition(first);
+  const position = await change(app, first, "mint", "10,000");
   if (position.normalizedDebt === 0n) throw new Error("chain: no debt after minting");
   const holding = (await backend(app, "backend.stablecoinHoldings"))[0];
   equal(chainBalance(holding.id), 10000n, "chain: stablecoins received");
@@ -265,11 +297,25 @@ test("stablecoin: opens and mints in one action", async (app) => {
   await openApp(app);
   const holding = (await backend(app, "backend.stablecoinHoldings"))[0];
   const before = chainBalance(holding.id);
-  const owner = await openPosition(app, "40,000", "5,000");
-  const position = chainPosition(owner);
+  second = await openPosition(app, "40,000", "5,000");
+  const position = chainPosition(second);
   equal(position.collateral, 40000n, "chain: collateral");
   if (position.normalizedDebt === 0n) throw new Error("chain: no debt after opening with a mint");
   equal(chainBalance(holding.id) - before, 5000n, "chain: stablecoins received");
+});
+
+test("stablecoin: adds collateral", async (app) => {
+  equal((await change(app, second, "deposit", "5,000")).collateral, 45000n, "chain: collateral");
+});
+
+test("stablecoin: repays a part", async (app) => {
+  const before = chainPosition(second).normalizedDebt;
+  const repaid = before - (await change(app, second, "repay", "1,000")).normalizedDebt;
+  if (repaid < 990n || repaid > 1000n) throw new Error(`chain: the debt fell by ${repaid}`);
+});
+
+test("stablecoin: withdraws a part", async (app) => {
+  equal((await change(app, second, "withdraw", "2,000")).collateral, 43000n, "chain: collateral");
 });
 
 test("stablecoin: repays in full and closes in one action", async (app) => {
@@ -286,7 +332,7 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   await shot(app, "closing");
   const flow = await finish(app, "close");
   equal(flow.steps.map((step) => step.name).join(), "repay,withdraw,close", "app: steps");
-  equal(await shown(app, "stablePositionCard"), null, "app: the closed position's card");
+  await pageAgrees(app, first);
   await shot(app, "closed");
 
   equal(chainPosition(first), null, "chain: the position");

@@ -129,6 +129,7 @@ Item {
             windowClass: page.windowClass
             backend: root.backend
             runtime: root.runtime
+            ownerId: root.ownerId
             position: root.position
             onBack: root.show("list")
             onReveal: function(item) { page.reveal(item) }

@@ -38,6 +38,8 @@ logos_module(
         src/StablecoinUiBackend.cpp
         src/OperationFlow.h
         src/OperationFlow.cpp
+        src/PositionMark.h
+        src/PositionMark.cpp
     INCLUDE_DIRS
         src
     FIND_PACKAGES

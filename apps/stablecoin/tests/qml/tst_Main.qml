@@ -31,6 +31,7 @@ Item {
         property string protocolError: ""
         property string positionsError: ""
         property bool positionsLoaded: true
+        property string behindOwnerId: ""
         property var unreadAccounts: []
         property string warningMarginPercent: "20"
         property var flow: ({})
@@ -105,6 +106,9 @@ Item {
             fake.isWalletOpen = true
             fake.flow = {}
             fake.asked = []
+            fake.behindOwnerId = ""
+            fake.positionsError = ""
+            fake.unreadAccounts = []
             fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "1", wouldRevert: false }
             fake.started = null
             fake.protocol = fake.state(false, "fresh")
@@ -206,6 +210,56 @@ Item {
             fake.flow = { state: "failed", kind: "mint", ownerId: "healthyOwner", steps: [], error: "x" }
             app.show("list")
             compare(fake.flow.state, "failed")
+        }
+
+        // "Closed" only after a confirmed close that a read agrees with.
+        function test_a_missing_position_is_not_called_closed_data() {
+            return [
+                { tag: "just opened", kind: "open", behind: "gone", says: "Waiting for the chain" },
+                { tag: "opened, then absent", kind: "open", says: "No position on this account" },
+                { tag: "opened, read failed", kind: "open", behind: "gone", error: "backend_error", says: "couldn't be read" },
+                { tag: "opened, account unread", kind: "open", behind: "gone", unread: ["gone"], says: "couldn't be read" },
+                { tag: "closed, read failed", kind: "close", behind: "gone", error: "backend_error", says: "couldn't be read" },
+                { tag: "closed, account unread", kind: "close", unread: ["gone"], says: "couldn't be read" },
+                { tag: "another one closed", kind: "close", owner: "other", says: "No position on this account" },
+                { tag: "closed", kind: "close", says: "This position is closed" }
+            ]
+        }
+        function test_a_missing_position_is_not_called_closed(data) {
+            open()
+            app.show("position", "gone")
+            fake.positionsError = data.error || ""
+            fake.unreadAccounts = data.unread || []
+            fake.behindOwnerId = data.behind || ""
+            fake.flow = { state: "done", kind: data.kind, ownerId: data.owner || "gone", steps: [] }
+            wait(50)
+            verify(shown("stableNoPosition").title.indexOf(data.says) >= 0, shown("stableNoPosition").title)
+        }
+
+        function test_old_numbers_say_so_and_offer_nothing() {
+            open()
+            app.show("position", "healthyOwner")
+            wait(50)
+            compare(shown("stableOldNumbers"), null)
+            verify(shown("stableAction_mint").enabled)
+            fake.behindOwnerId = "healthyOwner"
+            fake.flow = { state: "done", kind: "mint", ownerId: "healthyOwner", steps: [] }
+            wait(50)
+            verify(shown("stableOldNumbers").title.indexOf("before your last transaction") > 0)
+            for (const name of ["deposit", "repay", "mint", "withdraw", "close"])
+                verify(!shown("stableAction_" + name).enabled, name)
+            press("stableBack")
+            verify(shown("stableListBehind"))
+        }
+
+        function test_a_failed_list_is_not_an_empty_one() {
+            fake.positions = []
+            fake.positionsLoaded = false
+            fake.positionsError = "backend_error"
+            open()
+            verify(shown("stablePositionsError"))
+            compare(shown("stableEmpty"), null)
+            fake.positionsLoaded = true
         }
 
         function test_words_are_not_an_amount() {

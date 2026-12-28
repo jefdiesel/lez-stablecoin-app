@@ -92,7 +92,7 @@ void OperationFlow::poll()
         m_steps[m_current] = step;
         // Read the chain before showing the outcome, or the view would say "done" beside
         // the position as it was before.
-        emit settled();
+        emit settled(text(step, "name"));
         if (m_current + 1 == m_steps.size()) {
             m_state = QStringLiteral("done");
             emit changed();
@@ -123,7 +123,7 @@ void OperationFlow::fail(const QString& error, const QString& reason)
     QVariantMap step = m_steps.at(m_current).toMap();
     step[QStringLiteral("status")] = QStringLiteral("failed");
     m_steps[m_current] = step;
-    emit settled();
+    emit settled({});
     m_state = QStringLiteral("failed");
     m_error = error;
     m_reason = reason;

@@ -1,4 +1,5 @@
 #include "OperationFlow.h"
+#include "PositionMark.h"
 
 #include <QSignalSpy>
 #include <QtTest>
@@ -67,6 +68,28 @@ private slots:
             QCOMPARE(order.count(QStringLiteral("read")), 1);
             QCOMPARE(order.at(order.size() - 2), QStringLiteral("read"));
         }
+    }
+
+    void aReadThatDoesNotShowTheTransactionIsBehind()
+    {
+        const auto row = [](const char* collateral, const char* debt) {
+            return QVariantMap { { QStringLiteral("ownerId"), QStringLiteral("me") },
+                                 { QStringLiteral("standing"), QVariantMap { { QStringLiteral("collateralAmount"), QLatin1String(collateral) },
+                                                                             { QStringLiteral("normalizedDebtAmount"), QLatin1String(debt) } } } };
+        };
+        const QString me = QStringLiteral("me");
+        const QString none = positionMark({}, {}, me);
+        const QString before = positionMark({ row("30", "10") }, {}, me);
+        // After an open, still absent; after a mint, the same debt; after a close, still there.
+        QVERIFY(isBehind(none, positionMark({}, {}, me)));
+        QVERIFY(isBehind(before, positionMark({ row("30", "10") }, {}, me)));
+        QVERIFY(!isBehind(none, before));
+        QVERIFY(!isBehind(before, positionMark({ row("30", "11") }, {}, me)));
+        QVERIFY(!isBehind(before, positionMark({ row("31", "10") }, {}, me)));
+        QVERIFY(!isBehind(before, none));
+        // An account that couldn't be read is not an account without a position.
+        QVERIFY(isBehind(before, positionMark({}, { me }, me)));
+        QVERIFY(!isBehind(before, positionMark({}, { QStringLiteral("other") }, me)));
     }
 
     void aRevertedTransactionStopsTheRest()

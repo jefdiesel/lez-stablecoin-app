@@ -12,6 +12,8 @@ add_executable(operation_flow_test
     OperationFlowTest.cpp
     ../../src/OperationFlow.h
     ../../src/OperationFlow.cpp
+    ../../src/PositionMark.h
+    ../../src/PositionMark.cpp
 )
 target_include_directories(operation_flow_test PRIVATE ../../src)
 target_link_libraries(operation_flow_test PRIVATE Qt6::Core Qt6::Test)

@@ -20,6 +20,7 @@ ColumnLayout {
 
     property var backend: null
     property var runtime: null
+    property string ownerId: ""
     property var position: null
     property string operation: ""
 
@@ -31,8 +32,14 @@ ColumnLayout {
     readonly property var standing: position ? position.standing : ({})
     readonly property var actions: position ? position.actions : ({})
     readonly property bool busy: backend && backend.flow.state === "running"
-    // Missing from the list is not proof of a close; a finished close is.
-    readonly property bool closed: backend && backend.flow.kind === "close" && backend.flow.state === "done"
+    // Its last transaction was applied, but the numbers here don't show it yet.
+    readonly property bool behind: backend !== null && ownerId !== "" && backend.behindOwnerId === ownerId
+    readonly property bool unread: backend !== null
+        && (backend.positionsError !== "" || Array.from(backend.unreadAccounts).indexOf(ownerId) >= 0)
+    // Missing from the list is not proof of a close. A confirmed close that a later read
+    // agrees with is.
+    readonly property bool closed: backend !== null && !behind && !unread && backend.flow.ownerId === ownerId
+        && backend.flow.kind === "close" && backend.flow.state === "done"
     readonly property var refused: {
         const lines = []
         for (const name of ["deposit", "withdraw", "mint", "repay", "close"]) {
@@ -63,12 +70,28 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: 260
         visible: root.position === null
-        kind: root.busy ? LogosStateView.Loading : LogosStateView.Empty
+        objectName: "stableNoPosition"
+        kind: root.busy || root.behind && !root.unread ? LogosStateView.Loading
+            : root.unread ? LogosStateView.Error : LogosStateView.Empty
         title: root.busy ? qsTr("Waiting for the network")
-             : root.closed ? qsTr("This position is closed") : qsTr("No position to show")
+             : root.unread ? qsTr("This position couldn't be read")
+             : root.behind ? qsTr("Waiting for the chain")
+             : root.closed ? qsTr("This position is closed") : qsTr("No position on this account")
         message: root.busy ? qsTr("The position appears here once its transaction is confirmed.")
+               : root.unread ? qsTr("That says nothing about the position itself. The app keeps trying.")
+               : root.behind ? qsTr("The transaction went through. The position is being read again.")
                : root.closed ? qsTr("Nothing is locked or owed any more.")
-               : qsTr("It was not opened, it was closed, or it couldn't be read just now. The app looks again every 30 seconds.")
+               : qsTr("This account holds no position. The app looks again every 30 seconds.")
+    }
+
+    LogosNotice {
+        objectName: "stableOldNumbers"
+        Layout.fillWidth: true
+        shown: root.position !== null && (root.behind || root.unread)
+        severity: LogosNotice.Warning
+        title: root.behind ? qsTr("These numbers are from before your last transaction") : qsTr("These numbers may be old")
+        message: root.unread ? qsTr("The position couldn't be read just now. The app keeps trying.")
+                             : qsTr("It went through. The position is being read again.")
     }
 
     GridLayout {
@@ -102,6 +125,7 @@ ColumnLayout {
                         : qsTr("Add collateral or repay some debt to get more room. It keeps moving toward the minimum while the fee is charged or the redemption price rises.")
                 }
                 StableValue {
+                    objectName: "stableCollateral"
                     label: qsTr("Collateral locked")
                     value: T.amount(root.standing.collateralAmount)
                     full: T.clean(root.standing.collateralAmount)
@@ -163,7 +187,7 @@ ColumnLayout {
                                 required property string modelData
                                 objectName: "stableAction_" + modelData
                                 text: T.operationTitle(modelData)
-                                enabled: !root.busy && root.actions[modelData] !== undefined && root.actions[modelData].allowed === true
+                                enabled: !root.busy && !root.behind && root.actions[modelData] !== undefined && root.actions[modelData].allowed === true
                                 onClicked: root.choose(modelData)
                             }
                         }

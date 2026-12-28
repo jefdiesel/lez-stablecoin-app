@@ -61,6 +61,14 @@ ColumnLayout {
         message: root.backend ? T.explain(root.backend.positionsError) : ""
     }
     LogosNotice {
+        objectName: "stableListBehind"
+        Layout.fillWidth: true
+        shown: root.connected && root.backend.behindOwnerId !== ""
+        severity: LogosNotice.Warning
+        title: qsTr("The list doesn't show your last transaction yet")
+        message: qsTr("It went through. Your positions are being read again.")
+    }
+    LogosNotice {
         Layout.fillWidth: true
         shown: root.backend !== null && root.backend.unreadAccounts.length > 0
         severity: LogosNotice.Warning
@@ -118,7 +126,8 @@ ColumnLayout {
         objectName: "stableEmpty"
         Layout.fillWidth: true
         Layout.preferredHeight: 280
-        visible: root.rows.length === 0
+        // A failed read has its own notice above. It doesn't mean there are none.
+        visible: root.rows.length === 0 && !(root.connected && root.backend.positionsError !== "")
         kind: root.connected && !root.backend.positionsLoaded && root.backend.positionsError === "" ? LogosStateView.Loading : LogosStateView.Empty
         title: !root.connected ? qsTr("Connect a wallet to see your positions")
             : kind === LogosStateView.Loading ? qsTr("Reading your positions") : qsTr("No positions yet")
@@ -127,7 +136,7 @@ ColumnLayout {
         rightActions: [
             LogosButton {
                 objectName: "stableOpenFirst"
-                visible: root.connected && root.backend.positionsLoaded
+                visible: root.connected && root.backend.positionsLoaded && root.backend.behindOwnerId === ""
                 variant: LogosButton.Variant.Primary
                 text: qsTr("Open a position")
                 enabled: root.openAction !== null && root.openAction.allowed === true
