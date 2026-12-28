@@ -15,9 +15,9 @@ This is independent work for [RFP-033](https://github.com/logos-co/rfp), built o
 
 **What was added:** [`apps/stablecoin`](apps/stablecoin/README.md) (the app), and in [`modules/stablecoin`](modules/stablecoin/README.md) the calls for previews, limits and projections. The stablecoin program itself is unchanged. [`MAP.md`](apps/stablecoin/MAP.md) goes through the RFP item by item, and [`DECISIONS.md`](apps/stablecoin/DECISIONS.md) says why it works the way it does.
 
----
-
 **License:** what this copy adds or changes since `22305f1` is available under the [MIT License](LICENSE) and the [Apache License 2.0](LICENSE-APACHE), whichever you prefer. Logos's own code, including any of it reused in the added files, stays under their MIT License.
+
+---
 
 # lez-programs
 
