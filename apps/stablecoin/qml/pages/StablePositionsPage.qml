@@ -31,12 +31,14 @@ ColumnLayout {
         return list.sort(function(a, b) { return rank.indexOf(a.standing.status) - rank.indexOf(b.standing.status) })
     }
 
-    Flow {
+    RowLayout {
         Layout.fillWidth: true
         visible: root.rows.length > 0
         spacing: Theme.spacing.large
 
         LogosText {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
             text: qsTr("Your positions")
             font.pixelSize: Theme.typography.panelTitleText
             font.weight: Theme.typography.weightBold

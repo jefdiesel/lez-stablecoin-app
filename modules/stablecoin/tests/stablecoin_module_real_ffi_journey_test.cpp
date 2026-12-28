@@ -302,8 +302,8 @@ LOGOS_TEST(unsigned_withdrawals_use_the_same_token_accounts_as_decimal_strings) 
 }
 
 namespace {
-// The clock's program is a system account whose id is this text.
-const std::string CLOCK_PROGRAM = "2f4c455a2f436c6f636b50726f6772616d4163636f756e742f30303030303030";
+// The clock program of LEZ v0.4.1, 7timEoFDdtDAjQdKWNB5GFAHBAtZy6j1hfu6UKvjoki2.
+const std::string CLOCK_PROGRAM = "6665f6ce0a5369cce2cc5a6fd71fb08e4a4404d58420b1f82d690fd343f66147";
 // Clock data is the block id and the timestamp, both u64 little endian.
 void seedClock(Fixture& f) {
     const auto clock = f.module.programInfo().at("clockIdHex").get<std::string>();
