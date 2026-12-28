@@ -13,7 +13,8 @@ account can't be reached by anyone else, so its debt could never be cleared.
 
 ## What it keeps on the device
 
-In plain text, in the folder `Logos` of the user's configuration folder:
+In plain text, in the folder `Logos` of the user's configuration folder (on macOS in
+`Library/Preferences`):
 
 - in the settings `StablecoinUI`, the warning margin and the shared wallet settings;
 - in `StablecoinUI.transactions`, for each combination of wallet file, program and network, named by a hash of the three, a
