@@ -18,11 +18,15 @@ Newest last. Each entry is what was decided and why.
    projections call `stablecoin_core`. Maximums are first divided out and then
    confirmed with the program's own health check, so a rounding difference cannot
    offer an amount the program refuses.
-5. **Two maximums, exact and suggested.** The exact one is true now and is too much a
-   moment later, because the fee accrues. "Max" fills in the one that still holds
-   two minutes from now.
-6. **Rounding goes against the borrower.** Ratios round down and debt rounds up, so
-   the app never shows a position as safer than it is. Shortened amounts are cut, not
+5. **Two maximums, exact and suggested.** The exact one is true now and can be too much
+   a moment later, because the fee accrues until the transaction lands. The app shows
+   and fills in ("Max") only the one that still holds two minutes from now. An amount
+   between the two is blocked with an explanation: the program would take it now, but
+   might refuse it on arrival and still charge the network fee. On small positions
+   the two are equal, because the fee of two minutes is far below one unit.
+6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the
+   minimum round down. Debt, the redemption price, the minimum ratio, the fee and the
+   redemption rate round up. So the app never shows a position as safer than it is. Shortened amounts are cut, not
    rounded, and the copy button gives the whole value.
 7. **The warning margin is in percentage points above the minimum,** 20 by default,
    set on the Protocol page and stored on the device. An operation warns only when it
@@ -59,3 +63,17 @@ Newest last. Each entry is what was decided and why.
     version of the program can't take collateral, and that liquidation is planned.
 18. **The app sequences transactions in its C++ backend,** not in QML, so leaving a page
     does not stop an action halfway.
+19. **The ratio uses the debt with its fraction, and so does the debt on the page.** The
+    program multiplies the stored debt by the accumulated fee and compares without
+    rounding (`collateralization_values` in `stablecoin_core`, called by
+    `assert_position_is_collateralized`). Rounding up to whole units happens only when
+    a repayment clears the debt. So 40,000 against 5,000.000004 is 799.99%, and the
+    app shows that debt, to a millionth, beside that ratio. The whole-unit cost of
+    clearing it, 5,001, has its own line.
+20. **"Done" waits for the chain to be read again.** The outcome of an action is shown
+    after the position was reread. If that read fails or still returns the state from
+    before the transaction, the page says so, turns its actions off and keeps
+    reading. A position counts as closed only after a confirmed close that a later
+    read agrees with; an account that couldn't be read is reported as that.
+21. **A failed trial run blocks.** If the wallet's dry run says that the program would
+    reject the transaction, the app shows the reason and doesn't offer to send it.

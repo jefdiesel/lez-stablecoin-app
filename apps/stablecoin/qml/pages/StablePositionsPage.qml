@@ -31,10 +31,12 @@ ColumnLayout {
         return list.sort(function(a, b) { return rank.indexOf(a.standing.status) - rank.indexOf(b.standing.status) })
     }
 
-    RowLayout {
+    GridLayout {
         Layout.fillWidth: true
         visible: root.rows.length > 0
-        spacing: Theme.spacing.large
+        columns: root.windowClass === "phone" ? 1 : 2
+        rowSpacing: Theme.spacing.medium
+        columnSpacing: Theme.spacing.large
 
         LogosText {
             Layout.fillWidth: true
@@ -46,6 +48,7 @@ ColumnLayout {
         LogosButton {
             objectName: "stableOpenPosition"
             variant: LogosButton.Variant.Primary
+            Layout.fillWidth: root.windowClass === "phone"
             text: qsTr("Open a position")
             enabled: root.openAction !== null && root.openAction.allowed === true
             onClicked: root.openRequested()
@@ -101,8 +104,8 @@ ColumnLayout {
                 }
                 StableValue {
                     label: qsTr("Debt")
-                    value: T.amount(card.modelData.standing.debtAmount)
-                    full: T.clean(card.modelData.standing.debtAmount)
+                    value: T.group(card.modelData.standing.debtText)
+                    full: T.clean(card.modelData.standing.debtText)
                 }
                 StableValue {
                     label: qsTr("Account")

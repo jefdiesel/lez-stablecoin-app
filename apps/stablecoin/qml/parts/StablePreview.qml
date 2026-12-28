@@ -36,8 +36,8 @@ ColumnLayout {
     }
     StableChange {
         label: qsTr("Debt, fee included")
-        before: T.amount(root.before.debtAmount)
-        after: T.amount(root.after.debtAmount)
+        before: T.group(root.before.debtText)
+        after: T.group(root.after.debtText)
     }
     StableChange {
         objectName: "stablePreviewRatio"

@@ -43,8 +43,8 @@ StableCard {
     readonly property string hint: {
         switch (operation) {
         case "deposit": return qsTr("You have %1 in this wallet.").arg(collateralHolding ? T.amount(collateralHolding.balance) : "0")
-        case "withdraw": return limits ? qsTr("Up to %1 now. Max keeps the position at the minimum for the next %2.").arg(T.amount(limits.exact)).arg(limits.allowanceText) : ""
-        case "mint": return limits ? qsTr("Up to %1 now. Max leaves no margin at all, so choose less.").arg(T.amount(limits.exact)) : ""
+        case "withdraw": return limits ? qsTr("Up to %1, which leaves no margin at all. It allows for %2 of fees while the transaction lands.").arg(T.amount(limits.suggested)).arg(limits.allowanceText) : ""
+        case "mint": return limits ? qsTr("Up to %1, which leaves no margin at all, so choose less. It allows for %2 of fees while the transaction lands.").arg(T.amount(limits.suggested)).arg(limits.allowanceText) : ""
         case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee of the next %3; only what you owe is taken.").arg(T.amount(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.allowanceText) : ""
         }
         return ""
@@ -183,6 +183,8 @@ StableCard {
             if (root.startError !== "") return root.startError
             if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
             const p = previewer.preview
+            if (p && p.allowed && p.violationLater)
+                return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(p.allowanceText)
             if (!p || p.allowed) return ""
             return T.explain(p.violation || p.violationLater)
                 + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.amount(p.shortBy)) : "")
@@ -215,7 +217,7 @@ StableCard {
                 variant: LogosButton.Variant.Primary
                 text: T.operationTitle(root.operation)
                 enabled: !root.busy && root.blocker === ""
-                    && (root.closing && !root.owes || previewer.answered !== null && previewer.preview.allowed === true && previewer.preview.changesNothing !== true)
+                    && (root.closing && !root.owes || previewer.answered !== null && previewer.preview.allowed === true && !previewer.preview.violationLater && previewer.preview.changesNothing !== true)
                 onClicked: root.submit()
             }
         ]

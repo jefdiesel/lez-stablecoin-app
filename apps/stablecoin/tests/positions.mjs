@@ -194,10 +194,12 @@ async function pageAgrees(app, owner) {
   equal(await shown(app, "stableOldNumbers"), null, "page: a warning about old numbers");
   const value = async (name) => BigInt(await evaluate(app, await shown(app, name), "full"));
   equal(await value("stableCollateral"), onChain.collateral, "page: collateral");
-  // The page shows the debt with its fee, rounded up: a little over the stored amount.
-  const debt = await value("stableDebt");
-  if (debt < onChain.normalizedDebt || debt > onChain.normalizedDebt + onChain.normalizedDebt / 1000n + 1n || (debt === 0n) !== (onChain.normalizedDebt === 0n))
-    throw new Error(`page: debt ${debt}, chain: ${onChain.normalizedDebt} before the fee`);
+  // The page shows the debt with its fee: a little over the stored amount, in millionths.
+  const [whole, fraction = ""] = (await evaluate(app, await shown(app, "stableDebt"), "full")).split(".");
+  const debt = BigInt(whole + fraction.padEnd(6, "0"));
+  const stored = onChain.normalizedDebt * 1000000n;
+  if (debt < stored || debt > stored + stored / 1000n + 1n || (debt === 0n) !== (stored === 0n))
+    throw new Error(`page: debt ${whole}.${fraction}, chain: ${onChain.normalizedDebt} before the fee`);
   const listed = (await backend(app, "backend.positions")).find((position) => position.ownerId === owner);
   equal(BigInt(listed.standing.normalizedDebtAmount), onChain.normalizedDebt, "page: debt before the fee");
 }
@@ -342,5 +344,99 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   const listed = await backend(app, "backend.positions");
   equal(listed.some((position) => position.ownerId === first), false, "app: still listed");
 });
+
+// ---- the maximums ----------------------------------------------------------------------
+// What the app offers must pass, and one unit past the limit must be refused by the
+// program itself, so that attempt goes around the app's own checks.
+
+async function refusedByTheProgram(app, request) {
+  const root = await waitShown(app, "stablecoinApp");
+  const chain = JSON.stringify(chainPosition(request.ownerId), (_, value) => String(value));
+  await evaluate(app, root, `(function () { runtime.watch(backend.startOperation(${JSON.stringify(request)}), function () {}, function () {}); return true })()`);
+  let flow;
+  await app.waitFor(async () => {
+    flow = await backend(app, "backend.flow");
+    if (flow.ownerId !== request.ownerId || flow.kind !== request.operation || flow.state !== "failed") throw new Error(JSON.stringify(flow));
+  }, { timeout: ACTION_TIMEOUT, interval: 500, description: `${request.operation} to be refused` });
+  if (!/undercollateralized/i.test(flow.reason)) throw new Error(`refused for another reason: ${JSON.stringify(flow)}`);
+  await click(app, "stableFlowDismiss");
+  return chain;
+}
+
+const holdingIds = async (app) => ({
+  userCollateralHoldingId: (await backend(app, "backend.collateralHoldings"))[0].id,
+  userStablecoinHoldingId: (await backend(app, "backend.stablecoinHoldings"))[0].id,
+});
+
+const limitsOf = async (app, owner) => (await backend(app, "backend.positions")).find((position) => position.ownerId === owner);
+
+// Fills in the form and reads the most that may be minted from the text beside the field.
+async function openForm(app, collateral) {
+  await openApp(app);
+  if ((await shown(app, "stableBack")) !== null) await click(app, "stableBack");
+  await click(app, "stableOpenPosition");
+  await type(app, "stableOpenCollateral", collateral);
+  await waitShown(app, "stablePreview", 60000);
+  const field = await waitShown(app, "stableOpenMint");
+  const hint = await evaluate(app, field, "(function () { var p = this; while (p && p.hint === undefined) p = p.parent; return p.hint }).call(this)");
+  const most = /at most ([0-9,]+)/.exec(hint);
+  if (!most) throw new Error(`no maximum in: ${hint}`);
+  return BigInt(most[1].replaceAll(",", ""));
+}
+
+for (const collateral of ["40,000", "20,000,000"]) {
+  test(`stablecoin: opens ${collateral} with the maximum shown`, async (app) => {
+    const most = await openForm(app, collateral);
+    await type(app, "stableOpenMint", String(most));
+    await click(app, "stableOpenSubmit", 60000);
+    await finish(app, "open");
+    const owner = await backend(app, "ownerId");
+    await pageAgrees(app, owner);
+    await shot(app, `maximum-open-${collateral.replaceAll(",", "")}`);
+    const position = chainPosition(owner);
+    equal(position.collateral, BigInt(collateral.replaceAll(",", "")), "chain: collateral");
+    console.log(`    ${collateral}: minted ${most}, on the chain ${position.normalizedDebt} before the fee`);
+  });
+}
+
+test("stablecoin: the program refuses to open with one more than the maximum", async (app) => {
+  await openForm(app, "60,000");
+  const submit = await waitShown(app, "stableOpenSubmit");
+  const owner = await evaluate(app, submit, "(function () { var p = this; while (p && !p.ownerId) p = p.parent; return p.ownerId }).call(this)");
+  await refusedByTheProgram(app, { operation: "open", ownerId: owner, collateralAmount: "60000", stablecoinAmount: "40001", ...(await holdingIds(app)) });
+  // Opening is its own transaction, so the position exists, without debt.
+  equal(chainPosition(owner).normalizedDebt, 0n, "chain: debt");
+  second = owner;
+});
+
+test("stablecoin: mints the maximum, and the program refuses one more", async (app) => {
+  await showPosition(app, second);
+  const { exact } = (await limitsOf(app, second)).mint;
+  const before = await refusedByTheProgram(app, { operation: "mint", ownerId: second, stablecoinAmount: String(BigInt(exact) + 1n), ...(await holdingIds(app)) });
+  equal(JSON.stringify(chainPosition(second), (_, value) => String(value)), before, "chain: after the refusal");
+  await maximum(app, second, "mint");
+  equal(chainPosition(second).normalizedDebt, 40000n, "chain: debt");
+});
+
+test("stablecoin: withdraws the maximum, and the program refuses one more", async (app) => {
+  await change(app, second, "repay", "10,000");
+  const { exact } = (await limitsOf(app, second)).withdraw;
+  const before = await refusedByTheProgram(app, { operation: "withdraw", ownerId: second, collateralAmount: String(BigInt(exact) + 1n), ...(await holdingIds(app)) });
+  equal(JSON.stringify(chainPosition(second), (_, value) => String(value)), before, "chain: after the refusal");
+  await maximum(app, second, "withdraw");
+});
+
+// Presses Max and submits what it filled in.
+async function maximum(app, owner, operation) {
+  const { suggested } = (await limitsOf(app, owner))[operation];
+  await showPosition(app, owner);
+  await click(app, `stableAction_${operation}`);
+  await click(app, "stableAmountMax");
+  equal(BigInt((await evaluate(app, await shown(app, "stableAmount"), "text")).replaceAll(",", "")), BigInt(suggested), "app: Max");
+  await click(app, "stableOperationSubmit", 60000);
+  await finish(app, operation);
+  await pageAgrees(app, owner);
+  await shot(app, `maximum-${operation}`);
+}
 
 run();

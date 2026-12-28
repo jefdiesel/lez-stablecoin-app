@@ -45,7 +45,7 @@ Item {
         property var answer: null
 
         function standing(status, ratio) {
-            return { status: status, collateralAmount: "3000", normalizedDebtAmount: "1000", debtAmount: "1001", ratioPercent: ratio,
+            return { status: status, collateralAmount: "3000", normalizedDebtAmount: "1000", debt: "1", debtText: "1000.000001", debtAmount: "1001", ratioPercent: ratio,
                 minimumRatioPercent: "150.00", marginPercent: "10.00", redemptionPriceText: "1", redemptionPriceAtMinimumText: "1.06",
                 redemptionPriceRisePercent: "6.66" }
         }
@@ -188,6 +188,20 @@ Item {
             tryVerify(function() { return shown("stableOperationError") !== null })
             verify(shown("stableOperationError").message.indexOf("minimum ratio") > 0)
             verify(!shown("stableOperationSubmit").enabled)
+        }
+
+        // The exact maximum passes now and fails by the time the transaction lands.
+        function test_an_amount_the_fee_would_break_is_blocked() {
+            fake.answer = { status: "ok", preview: Object.assign(preview(true, ""), { violationLater: "position_undercollateralized", allowanceText: "2 minutes" }) }
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            shown("stableAmount").text = "900"
+            tryVerify(function() { return shown("stableOperationError") !== null })
+            verify(shown("stableOperationError").message.indexOf("within 2 minutes") > 0)
+            verify(!shown("stableOperationSubmit").enabled)
+            press("stableAmountMax")
+            compare(shown("stableAmount").text, "899")
         }
 
         // Sending it would cost the fee and change nothing.

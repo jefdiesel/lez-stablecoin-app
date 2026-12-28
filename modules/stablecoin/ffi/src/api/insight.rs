@@ -13,14 +13,16 @@ use stablecoin_core::{math::FIXED_POINT_ONE, Engine, Position, StablecoinState};
 use super::{
     actors::holding_balance,
     decode::engine,
-    display::{decimal, duration, percent, percent_difference, utc, yearly_percent},
+    display::{
+        decimal, decimal_up, duration, percent, percent_difference, percent_up, utc, yearly_percent,
+    },
     parse_stablecoin_program_id,
     plan::{parse_account_id, parse_u128, parse_u64},
     position::{identity, validated_position},
     projection::clock_timestamp,
     quote::MarketPriceOracle,
     risk::{
-        annualized, closing_step, maximum_mint, maximum_partial_repayment, maximum_withdrawal,
+        annualized, closing_step, div_ceil, maximum_mint, maximum_partial_repayment, maximum_withdrawal,
         minimum_mint, outcome, payoff, prices, standing, time_to_minimum, ClosingStep, Future,
         Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
         MAXIMUM_HORIZON_MILLISECONDS,
@@ -86,15 +88,18 @@ fn view(
     Ok(json!({
         "collateralAmount": holdings.collateral.to_string(),
         "normalizedDebtAmount": holdings.normalized_debt.to_string(),
+        // What the ratio is computed from, and what clearing it costs in whole units.
+        "debt": standing.owed.to_string(),
+        "debtText": decimal_up(standing.owed),
         "debtAmount": standing.debt.to_string(),
         "ratio": text(standing.ratio),
         "ratioPercent": text(standing.ratio.map(percent)),
         "minimumRatio": minimum.to_string(),
-        "minimumRatioPercent": percent(floor),
+        "minimumRatioPercent": percent_up(floor),
         // Percentage points between the ratio and the minimum.
         "marginPercent": text(standing.ratio.map(|ratio| percent_difference(ratio, floor))),
         "redemptionPrice": prices.redemption_price.to_string(),
-        "redemptionPriceText": decimal(prices.redemption_price),
+        "redemptionPriceText": decimal_up(prices.redemption_price),
         "redemptionPriceAtMinimum": text(standing.price_at_minimum),
         "redemptionPriceAtMinimumText": text(standing.price_at_minimum.map(decimal)),
         // How far the redemption price can rise before the minimum is reached.
@@ -164,7 +169,7 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
     let ceiling = U512::from(parameters.debt_ceiling);
     let total = U512::from(engine.fee.total_normalized_debt)
         .checked_mul(prices.accumulator)
-        .map(|total| total / U512::from(FIXED_POINT_ONE));
+        .map(|total| div_ceil(total, U512::from(FIXED_POINT_ONE)));
     let paused = |updated: u64| {
         now.saturating_sub(updated)
             >= stablecoin_core::math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS
@@ -173,7 +178,7 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         "snapshot": snapshot(now),
         "isFrozen": parameters.is_frozen,
         "redemptionPrice": prices.redemption_price.to_string(),
-        "redemptionPriceText": decimal(prices.redemption_price),
+        "redemptionPriceText": decimal_up(prices.redemption_price),
         "redemptionRatePerMillisecond":
             engine.redemption.redemption_rate_per_millisecond.to_string(),
         "redemptionRatePerYear": text(rate),
@@ -184,7 +189,7 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         "stabilityFeePerYearPercent": text(fee.map(yearly_percent)),
         "minimumRatio": parameters.minimum_collateralization_ratio.to_string(),
         "minimumRatioPercent":
-            percent(U512::from(parameters.minimum_collateralization_ratio)),
+            percent_up(U512::from(parameters.minimum_collateralization_ratio)),
         "minimumDebtAmount": parameters.minimum_debt_amount.to_string(),
         "debtCeiling": parameters.debt_ceiling.to_string(),
         "remainingUnderCeiling": text(total.map(|total| ceiling.saturating_sub(total))),

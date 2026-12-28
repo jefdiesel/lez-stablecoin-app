@@ -4,6 +4,8 @@
 use alloy_primitives::U512;
 use stablecoin_core::math::FIXED_POINT_ONE;
 
+use super::risk::div_ceil;
+
 /// Hundredths of a percent in 1.0.
 const BASIS: u32 = 10_000;
 
@@ -22,6 +24,14 @@ pub(super) fn percent(value: U512) -> String {
         })
 }
 
+/// Like [`percent`], rounded up: for a minimum, which must not look lower than it is.
+pub(super) fn percent_up(value: U512) -> String {
+    let one = U512::from(FIXED_POINT_ONE);
+    value
+        .checked_mul(U512::from(BASIS))
+        .map_or_else(String::new, |scaled| hundredths(div_ceil(scaled, one)))
+}
+
 /// `value - reference` as a percentage with its sign, rounded toward minus infinity,
 /// so a margin is never shown larger than it is.
 pub(super) fn percent_difference(value: U512, reference: U512) -> String {
@@ -36,8 +46,8 @@ pub(super) fn percent_difference(value: U512, reference: U512) -> String {
         })
 }
 
-/// A yearly multiplier as a signed yearly percentage, rounded to the nearest
-/// hundredth. A change too small to show reads `<0.01`, not zero.
+/// A yearly multiplier as a signed yearly percentage, rounded toward plus infinity: a
+/// fee or a rate that rises costs the borrower, so neither looks lower. A change too small to show reads `<0.01`, not zero.
 pub(super) fn yearly_percent(multiplier: u128) -> String {
     let one = U512::from(FIXED_POINT_ONE);
     let change = U512::from(multiplier.abs_diff(FIXED_POINT_ONE));
@@ -46,18 +56,38 @@ pub(super) fn yearly_percent(multiplier: u128) -> String {
     } else {
         ""
     };
-    let scaled = (change * U512::from(BASIS) + one / U512::from(2u8)) / one;
-    if scaled.is_zero() && !change.is_zero() {
+    let exact = change * U512::from(BASIS);
+    if exact < one && !change.is_zero() {
         return format!("{sign}<0.01");
     }
+    let scaled = if sign.is_empty() {
+        div_ceil(exact, one)
+    } else {
+        exact / one
+    };
     format!("{sign}{}", hundredths(scaled))
+}
+
+/// Decimals of a fixed-point value, and how many of them are shown.
+const DIGITS: usize = 27;
+const SHOWN: usize = 6;
+
+/// Like [`decimal`], rounded up: for a debt or a price that the borrower owes at.
+pub(super) fn decimal_up(value: U512) -> String {
+    let fraction = value % U512::from(FIXED_POINT_ONE);
+    let leading = if value == fraction {
+        DIGITS.saturating_sub(fraction.to_string().len())
+    } else {
+        0
+    };
+    let dropped = DIGITS.saturating_sub(leading + SHOWN);
+    let step = (0..dropped).fold(U512::ONE, |step, _| step * U512::from(10u8));
+    decimal(div_ceil(value, step).saturating_mul(step))
 }
 
 /// A fixed-point value as a decimal with at least six significant digits after
 /// leading zeros, rounded down, without trailing zeros.
 pub(super) fn decimal(value: U512) -> String {
-    const DIGITS: usize = 27;
-    const SHOWN: usize = 6;
     let one = U512::from(FIXED_POINT_ONE);
     let whole = value / one;
     let fraction = format!("{:0>DIGITS$}", (value % one).to_string());
@@ -138,6 +168,8 @@ mod tests {
         assert_eq!(percent(fp(149_999, 100_000)), "149.99");
         assert_eq!(percent_difference(fp(3, 2), fp(3, 2)), "0.00");
         assert_eq!(percent_difference(fp(3, 2) - U512::ONE, fp(3, 2)), "-0.01");
+        assert_eq!(percent_up(fp(3, 2)), "150.00");
+        assert_eq!(percent_up(fp(3, 2) + U512::ONE), "150.01");
         assert_eq!(percent_difference(fp(17, 10), fp(3, 2)), "20.00");
     }
 
@@ -148,6 +180,9 @@ mod tests {
         assert_eq!(yearly_percent(FIXED_POINT_ONE - 1), "-<0.01");
         assert_eq!(yearly_percent(FIXED_POINT_ONE / 100 * 105), "5.00");
         assert_eq!(yearly_percent(FIXED_POINT_ONE / 100 * 98), "-2.00");
+        // 4.841% is not shown as 4.84, nor -4.849% as -4.85.
+        assert_eq!(yearly_percent(FIXED_POINT_ONE / 100_000 * 104_841), "4.85");
+        assert_eq!(yearly_percent(FIXED_POINT_ONE / 100_000 * 95_151), "-4.84");
     }
 
     #[test]
@@ -158,6 +193,19 @@ mod tests {
         assert_eq!(decimal(fp(4, 3)), "1.333333");
         assert_eq!(decimal(U512::ONE), "0.000000000000000000000000001");
         assert_eq!(decimal(fp(1, 3_000)), "0.000333333");
+    }
+
+    #[test]
+    fn what_is_owed_rounds_up_in_its_last_shown_digit() {
+        assert_eq!(decimal_up(U512::ZERO), "0");
+        assert_eq!(decimal_up(fp(5_000, 1)), "5000");
+        assert_eq!(decimal_up(fp(5_000, 1) + U512::ONE), "5000.000001");
+        assert_eq!(decimal_up(fp(4, 3)), "1.333334");
+        assert_eq!(decimal_up(fp(1, 3_000)), "0.000333334");
+        assert_eq!(decimal_up(U512::ONE), "0.000000000000000000000000001");
+        // Rounding up may carry into the whole part.
+        assert_eq!(decimal_up(fp(2, 1) - U512::ONE), "2");
+        assert_eq!(decimal_up(fp(1, 1) - U512::ONE), "1");
     }
 
     #[test]

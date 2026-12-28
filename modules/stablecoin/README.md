@@ -41,7 +41,7 @@ The module uses the system trust store for HTTPS. For Basic Auth, it reads `wall
 
 ### Reads for borrower applications
 
-These methods answer what an application would otherwise calculate itself. They use the program's own arithmetic from `stablecoin_core`. Every amount, ratio and time is a decimal string, and names ending in `Text` or `Percent` are ready to show. Ratios round down and debt rounds up, so a position never looks safer than it is.
+These methods answer what an application would otherwise calculate itself. They use the program's own arithmetic from `stablecoin_core`. Every amount, ratio and time is a decimal string, and names ending in `Text` or `Percent` are ready to show. Ratios round down, and debt, the redemption price, the minimum and the fee round up, so a position never looks safer than it is.
 
 | Method | Result |
 | --- | --- |
@@ -52,7 +52,9 @@ These methods answer what an application would otherwise calculate itself. They 
 | `projectPosition({ownerId, horizonMilliseconds, samples?})` | `projection`: the ratio over the horizon at the current rates, and the time until the minimum. It assumes a protocol update at least every seven days, and searches ten years. |
 | `transactionStatus({transactionId})` | `transactionStatus` is `pending`, `applied` or `reverted`, with `feePaid`. It needs a sequencer endpoint. Without one it returns `receipt_unavailable`. |
 
-`warningMargin` is fixed point: 10²⁵ is one percentage point above the minimum, and the default is 20 points. Maximums come as `exact`, true at the snapshot, and `suggested`, still true after `allowanceMilliseconds` (two minutes by default).
+A position's debt comes as `debt` (fixed point, exact, what the program's collateral check uses), `debtText` (the same, rounded up to a millionth) and `debtAmount` (the whole units it costs to clear it). Show `debtText` beside the ratio: the ratio doesn't follow from `debtAmount`.
+
+`warningMargin` is fixed point: 10²⁵ is one percentage point above the minimum, and the default is 20 points. Maximums come as `exact`, true at the snapshot, and `suggested`, still true after `allowanceMilliseconds` (two minutes by default). Offer `suggested`. A preview that passes now but not after the allowance has `violationLater`: sending it can fail on arrival and still cost the fee.
 
 `positions()` skips private accounts. The program accepts a position on one, but nobody else can reach it, so it could not be liquidated.
 

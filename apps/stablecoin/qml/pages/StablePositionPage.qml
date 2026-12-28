@@ -133,6 +133,13 @@ ColumnLayout {
                 StableValue {
                     objectName: "stableDebt"
                     label: qsTr("Debt, fee included")
+                    value: T.group(root.standing.debtText)
+                    full: T.clean(root.standing.debtText)
+                }
+                StableValue {
+                    objectName: "stablePayoff"
+                    visible: root.standing.status !== "no_debt"
+                    label: qsTr("To clear it now, in whole units")
                     value: T.amount(root.standing.debtAmount)
                     full: T.clean(root.standing.debtAmount)
                 }

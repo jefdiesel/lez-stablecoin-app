@@ -29,7 +29,7 @@ Item {
         LogosPageBar {
             id: pageBar
             Layout.fillWidth: true
-            title: qsTr("Logos Stablecoin")
+            title: qsTr("Stablecoin")
             actions: [
                 WalletControl {
                     objectName: "stableWalletControl"

@@ -115,11 +115,11 @@ ColumnLayout {
                 id: mint
                 fieldName: "stableOpenMint"
                 label: qsTr("Stablecoins to mint, in units (optional)")
-                hint: limit.value && collateral.amount !== "" && T.isZero(limit.value.exact)
+                hint: limit.value && collateral.amount !== "" && T.isZero(limit.value.suggested)
                     ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.amount(limit.value.minimum))
                     : limit.value && collateral.amount !== ""
                     ? qsTr("At least %1, at most %2 for this collateral. The most leaves no margin at all, so choose less.")
-                        .arg(T.amount(limit.value.minimum)).arg(T.amount(limit.value.exact))
+                        .arg(T.amount(limit.value.minimum)).arg(T.amount(limit.value.suggested))
                     : qsTr("Leave it empty to only lock collateral. You can mint later.")
             }
 
@@ -148,6 +148,8 @@ ColumnLayout {
                     if (root.startError !== "") return root.startError
                     if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
                     const p = previewer.preview
+                    if (p && p.allowed && p.violationLater)
+                        return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(p.allowanceText)
                     if (!p || p.allowed) return ""
                     return T.explain(p.violation || p.violationLater)
                         + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.amount(p.shortBy)) : "")
@@ -179,7 +181,7 @@ ColumnLayout {
                         objectName: "stableOpenSubmit"
                         variant: LogosButton.Variant.Primary
                         text: mint.amount === "" || T.isZero(mint.amount) ? qsTr("Lock collateral") : qsTr("Lock and mint")
-                        enabled: previewer.answered !== null && previewer.preview.allowed === true && root.backend.flow.state !== "running"
+                        enabled: previewer.answered !== null && previewer.preview.allowed === true && !previewer.preview.violationLater && root.backend.flow.state !== "running"
                         onClicked: {
                             const owner = root.ownerId
                             root.startError = ""

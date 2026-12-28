@@ -59,7 +59,10 @@ pub struct Prices {
 /// How a position stands at one moment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Standing {
-    /// Cost to clear the debt, fee included, rounded up.
+    /// What is owed, fee included, in fixed point: `normalized_debt x accumulator`. Not
+    /// rounded, because the program's collateral check doesn't round it either.
+    pub owed: U512,
+    /// Cost to clear the debt: `owed` rounded up to whole units, as a repayment is.
     pub debt: U512,
     /// Rounded down. `None` without debt, when there is no ratio to speak of.
     /// `ratio >= minimum` is exactly the program's own answer.
@@ -233,6 +236,7 @@ pub fn standing(
     }
     let has_debt = holdings.normalized_debt != 0;
     Ok(Standing {
+        owed,
         debt: div_ceil(owed, one),
         ratio: if has_debt {
             // At most 128 + 4 * 90 bits, so the product fits.
@@ -252,7 +256,7 @@ pub fn standing(
     })
 }
 
-fn div_ceil(value: U512, divisor: U512) -> U512 {
+pub(super) fn div_ceil(value: U512, divisor: U512) -> U512 {
     let quotient = value / divisor;
     if (value % divisor).is_zero() {
         quotient

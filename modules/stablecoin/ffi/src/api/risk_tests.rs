@@ -434,6 +434,29 @@ fn a_preview_states_before_after_and_the_broken_rule() {
     assert_eq!(open["mint"]["exact"], "200");
 }
 
+// The program compares the debt with its fraction (core's `collateralization_values`), so
+// a debt shown rounded up to whole units would not give the ratio shown beside it.
+#[test]
+fn the_debt_shown_gives_the_ratio_shown() {
+    let mut e = protocol(ONE * 3 / 2, FEE, ONE);
+    e.parameters.minimum_debt_amount = 1;
+    for (collateral, mint) in [(40_000, 5_000), (30_000, 10_000), (40_000, 26_666), (7, 3)] {
+        let after = &preview(e.clone(), held(0, 0), "open", (collateral, mint))["after"];
+        let (whole, fraction) = {
+            let text = after["debtText"].as_str().unwrap();
+            let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+            (whole.to_owned(), format!("{fraction:0<6}"))
+        };
+        let millionths: u128 = (whole + &fraction).parse().unwrap();
+        let owed: U512 = after["debt"].as_str().unwrap().parse().unwrap();
+        assert!(U512::from(millionths) * U512::from(10_u128.pow(21)) >= owed);
+        // Price 1, so ratio = collateral / debt, in hundredths of a percent.
+        let shown = collateral * 10_000 * 1_000_000 / millionths;
+        let ratio = after["ratioPercent"].as_str().unwrap().replace('.', "");
+        assert!(ratio.parse::<u128>().unwrap().abs_diff(shown) <= 1);
+    }
+}
+
 #[test]
 fn the_warning_margin_includes_its_own_edge() {
     let e = protocol(ONE * 3 / 2, ONE, ONE);
@@ -563,7 +586,7 @@ fn protocol_state_reports_the_age_of_the_feed_whether_or_not_it_is_stale() {
     assert_eq!(fresh["priceFeed"]["status"], "fresh");
     assert_eq!(fresh["priceFeed"]["ageMilliseconds"], "50");
     assert_eq!(fresh["priceFeed"]["marketPriceText"], "1");
-    assert_eq!(fresh["stabilityFeePerYearPercent"], "4.84");
+    assert_eq!(fresh["stabilityFeePerYearPercent"], "4.85");
     assert_eq!(state(51)["priceFeed"]["status"], "stale");
     // A stale feed stops rate updates, not borrowers.
     assert_eq!(state(51)["actions"]["open"]["allowed"], true);
