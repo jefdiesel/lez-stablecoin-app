@@ -5,12 +5,12 @@ eval backend.loadUiModule("stablecoin_ui")
 timeout 90000
 expectvisible stablecoinApp
 expectvisible walletConnectButton
-expectvisible stableOffline
+check stableEmpty :: title.indexOf("Connect a wallet") === 0
 look start
 
 step The protocol page works without a wallet, or says why not
 press stableProtocolTab
-expect stablecoinApp :: view === "protocol"
+check stableProtocolTab :: checked === true
 look protocol
 press stablePositionsTab
 
@@ -29,13 +29,14 @@ expectgone walletMnemonic
 expect stablecoinApp :: backend.isWalletOpen === true
 
 step The empty wallet is told what it needs
-expectvisible stableEmpty
+check stableEmpty :: title === "No positions yet"
 look empty
 press stableOpenFirst
 expect stablecoinApp :: view === "open"
-expectvisible stableOpenCollateral
-expect stableOpenSubmit :: enabled === false
+check stableOpenCollateral :: visible
+check stableOpenSubmit :: enabled === false
 look open-page
-set stableOpenCollateral 1000
-expect stableOpenSubmit :: enabled === false
+type stableOpenCollateral 1000
+check stableOpenSubmit :: enabled === false
+check stableOpenCollateral :: (function(i) { while (i && i.hint === undefined) i = i.parent; return i !== null && i.hint.indexOf("Protocol page") > 0 })(this)
 look nothing-to-lock

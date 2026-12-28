@@ -1,13 +1,14 @@
 # More collateral, on the position page 01 left open.
 step The form gives a preview
 timeout 120000
-expect stablePositionCard :: visible
+check stablePositionCard :: visible
 remember
 press stableAction_deposit
-expectvisible stableAmount
-set stableAmount 60000000000000000000
-expectvisible stablePreview
-expect stableOperationSubmit :: enabled
+check stableAmount :: visible
+type stableAmount 60000000000000000000
+check stablePreview :: visible
+check stableOperationSubmit :: enabled === true
+top stablePreview
 look preview
 scrollto stableOperationSubmit
 look preview-end
@@ -15,7 +16,7 @@ look preview-end
 step It is sent, and the wait is explained
 press stableOperationSubmit
 expect stablecoinApp :: backend.flow.kind === "deposit" && backend.flow.steps[0].status === "pending"
-expectvisible stableFlow
+check stableFlow :: visible
 look waiting
 
 step The change is on the network and on the page
@@ -24,7 +25,7 @@ settled deposit
 timeout 60000
 chain p.collateral === b.p.collateral + 60n * U && p.debt === b.p.debt
 chain b.c - c === 60n * U && s === b.s
-expect stableCollateral :: full === "660000000000000000000"
+check stableCollateral :: full === "660000000000000000000"
 look done
 press stableFlowDismiss
-expectgone stableFlow
+absent stableFlow

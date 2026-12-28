@@ -711,6 +711,79 @@ Item {
             verify(shown("stableOperationError").message.indexOf("has no account") > 0)
         }
 
+        function test_two_long_amounts_stay_inside_their_card() {
+            const change = Qt.createComponent("../../qml/parts/StableChange.qml")
+            compare(change.status, Component.Ready, change.errorString())
+            for (const width of [200, 226, 310, 500, 900]) {
+                const row = createTemporaryObject(change, app, {
+                    width: width, label: "Debt, fee included",
+                    before: "200,000,013,502,100,455,756.64523", after: "150,000,013,502,100,455,757.084402"
+                })
+                wait(50)
+                const after = findChild(row, "stableChangeAfter")
+                const at = after.mapToItem(row, 0, 0)
+                verify(at.x + after.contentWidth <= width, width + ": " + (at.x + after.contentWidth))
+                compare(after.text.replace(/\u200b/g, ""), "150,000,013,502,100,455,757.084402")
+                verify(at.y + after.height <= row.implicitHeight + 1, width + ": " + at.y)
+            }
+        }
+
+        function test_a_long_amount_is_never_cut_off() {
+            const value = Qt.createComponent("../../qml/parts/StableValue.qml")
+            compare(value.status, Component.Ready, value.errorString())
+            for (const width of [200, 226, 310, 500]) {
+                const row = createTemporaryObject(value, app, {
+                    width: width, label: "Debt, fee included",
+                    value: "200,000,017,999,100,809,905.671462", full: "200000017999100809905.671462"
+                })
+                wait(50)
+                const text = findChild(row, "stableValueText")
+                verify(!text.truncated, String(width))
+                verify(text.mapToItem(row, 0, 0).x + text.contentWidth <= width, width + ": " + text.contentWidth)
+                verify(text.mapToItem(row, 0, 0).y + text.height <= row.implicitHeight + 1, String(width))
+            }
+        }
+
+        // An amount the position can't give has no "after".
+        function test_a_change_without_a_result_shows_what_is_now() {
+            const change = Qt.createComponent("../../qml/parts/StableChange.qml")
+            const row = createTemporaryObject(change, app, { width: 500, label: "Collateral locked", before: "560", after: "" })
+            compare(row.changes, false)
+            compare(findChild(row, "stableChangeAfter").text, "560")
+        }
+
+        function test_the_reason_for_the_limit_is_the_right_one() {
+            const rows = JSON.parse(JSON.stringify(fake.positions))
+            const said = function(limit) {
+                for (const row of rows) row.mint = Object.assign({}, row.mint, { feeErodesLimit: true, limit: limit })
+                fake.positions = JSON.parse(JSON.stringify(rows))
+                wait(50)
+                for (let item = shown("stableAmount"); item; item = item.parent)
+                    if (item.hint !== undefined) return item.hint
+                return ""
+            }
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            verify(said("ratio").indexOf("below the minimum") > 0, said("ratio"))
+            const ceiling = said("debt_ceiling")
+            verify(ceiling.indexOf("may not lend in total") > 0, ceiling)
+            verify(ceiling.indexOf("below the minimum") < 0, ceiling)
+            verify(said("none").indexOf("below the minimum") < 0, said("none"))
+        }
+
+        function test_a_wallet_without_collateral_is_told_what_to_do() {
+            fake.collateralHoldings = []
+            open()
+            press("stableOpenPosition")
+            const field = shown("stableOpenCollateral")
+            let said = ""
+            for (let item = field; item && item !== app && said === ""; item = item.parent)
+                if (item.hint !== undefined) said = item.hint
+            verify(said.indexOf("Send some to one of its public accounts") > 0, said)
+            verify(said.indexOf("Protocol page") > 0, said)
+        }
+
         // Finding 9.
         function test_nothing_is_called_safe_and_the_margin_is_named() {
             open()
@@ -861,6 +934,44 @@ Item {
                 check(app, app, data.width, next)
             }
         }
+        // What an action says while it runs and after it, with the amounts of a token that has 18
+        // decimals. 290 is what a 390 px window leaves the app.
+        function test_an_action_fits_data() {
+            const id = "878592aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa0000a466"
+            const step = function(name, status) { return { name: name, status: status, transactionId: status === "waiting" ? "" : id, feePaid: status === "done" ? "1312544" : "" } }
+            const flows = {
+                done: { kind: "open", state: "done", ownerId: "healthyOwner", steps: [step("open", "done"), step("mint", "done")] },
+                slow: { kind: "close", state: "running", ownerId: "healthyOwner", canStopWaiting: true, blocks: "0", steps: [step("repay", "pending"), step("close", "waiting")] },
+                unknown: { kind: "close", state: "unknown", error: "inclusion_timeout", ownerId: "healthyOwner", canStopWaiting: true, goesOn: true, mayBeIncluded: true, steps: [step("repay", "unknown"), step("close", "waiting")] },
+                failed: { kind: "close", state: "failed", error: "interrupted", ownerId: "healthyOwner", steps: [step("repay", "done"), step("close", "failed")] }
+            }
+            const rows = []
+            for (const width of [290, 390, 700, 1280])
+                for (const name in flows) rows.push({ tag: name + " at " + width, width: width, flow: flows[name] })
+            return rows
+        }
+        function test_an_action_fits(data) {
+            const large = JSON.parse(JSON.stringify(fake.positions))
+            for (const position of large) {
+                position.standing.collateralAmount = "600000000000000000000"
+                position.standing.debtText = "200000017999100809905.671462"
+                position.standing.debtAmount = "200000017999100809906"
+            }
+            fake.positions = large
+            open(data.width)
+            app.show("position", "healthyOwner")
+            fake.flow = data.flow
+            wait(100)
+            verify(shown("stableFlow") !== null)
+            check(app, app, data.width, data.tag)
+            const card = shown("stableFlow")
+            const edge = card.mapToItem(app, card.width, 0).x
+            for (const name of ["stableFlowTransaction", "stableFlowDismiss", "stableFlowStop", "stableFlowError"]) {
+                const item = findChild(card, name)
+                if (item && item.visible) verify(item.mapToItem(app, item.width, 0).x <= edge, name)
+            }
+        }
+
         // Basecamp's own bar takes about 100 px, so a 390 px window leaves the app 290. A
         // layout that never settles hangs here.
         function test_resizing_settles() {

@@ -15,9 +15,11 @@ step It ends, once
 timeout 1200000
 settled mint
 timeout 90000
+check stableFlow :: visible
+look done
 press stableManage
-expect stablePositionCard :: visible
+check stablePositionCard :: visible
 chain p.debt > 159n * U && p.debt < 161n * U
-expect stableDebt :: full.indexOf("16000") === 0 && full.split(".")[0].length === 21
+check stableDebt :: full.indexOf("16000") === 0 && full.split(".")[0].length === 21
+absent stableFlowError
 look once
-press stableFlowDismiss

@@ -50,12 +50,14 @@ Item {
         LogosText {
             id: valueText
             Layout.fillWidth: true
-            text: root.unit === "" ? root.value : root.value + " " + root.unit
+            readonly property string plain: root.unit === "" ? root.value : root.value + " " + root.unit
+            objectName: "stableValueText"
+            text: T.breakable(plain)
             color: root.valueColor
             font.pixelSize: Theme.typography.primaryText
             font.weight: root.strong ? Theme.typography.weightBold : Theme.typography.weightMedium
-            elide: Text.ElideRight
-            Accessible.name: root.label + ": " + text
+            wrapMode: Text.Wrap
+            Accessible.name: root.label + ": " + plain
         }
 
         LogosCopyButton {

@@ -2,11 +2,12 @@
 # be called a failure, and each is sent once.
 step The preview
 timeout 120000
-expect stablePositionCard :: visible
+check stablePositionCard :: visible
 remember
 press stableAction_close
-expectvisible stablePreview
-expect stableOperationSubmit :: enabled
+check stablePreview :: visible
+check stableOperationSubmit :: enabled === true
+top stablePreview
 look preview
 scrollto stableOperationSubmit
 look preview-end
@@ -19,9 +20,9 @@ look waiting
 step Three minutes into a slow block it still goes on, and says why
 timeout 900000
 expect stablecoinApp :: backend.flow.state === "running" && backend.flow.canStopWaiting === true
-expectvisible stableFlowSlow
-expectvisible stableFlowStop
-expectgone stableFlowError
+check stableFlowSlow :: visible
+check stableFlowStop :: visible
+absent stableFlowError
 look slow
 
 step The next step follows by itself
@@ -36,5 +37,5 @@ settled close
 timeout 60000
 chain p === null
 chain c - b.c === b.p.collateral && b.s - s >= b.p.debt && b.s - s < b.p.debt + b.p.debt / 1000n
-expect stableNoPosition :: title === "This position is closed"
+check stableNoPosition :: title === "This position is closed"
 look closed

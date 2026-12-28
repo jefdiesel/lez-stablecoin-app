@@ -11,10 +11,9 @@ TestCase {
             { tag: "zero", value: "0", shown: "0" },
             { tag: "three digits", value: "999", shown: "999" },
             { tag: "thousand", value: "1000", shown: "1,000" },
-            { tag: "twelve digits in full", value: "123456789012", shown: "123,456,789,012" },
-            { tag: "trillion", value: "1234567890123", shown: "1.234 trillion" },
-            { tag: "hundreds of trillions", value: "999999999999999", shown: "999.999 trillion" },
-            { tag: "cut, not rounded", value: "1999999999999999", shown: "1.999 × 10¹⁵" },
+            { tag: "600 of a token with 18 decimals", value: "600000000000000000000", shown: "600,000,000,000,000,000,000" },
+            { tag: "24 digits in full", value: "123456789012345678901234", shown: "123,456,789,012,345,678,901,234" },
+            { tag: "cut, not rounded", value: "1999999999999999999999999", shown: "1.999 × 10²⁴" },
             { tag: "largest u128", value: "340282366920938463463374607431768211455", shown: "3.402 × 10³⁸" }
         ]
     }
@@ -24,17 +23,18 @@ TestCase {
     function test_owed_amounts_are_never_cut_data() {
         return [
             { tag: "full", value: "1234567890123", shown: "1,234,567,890,123" },
-            { tag: "still full", value: "123456789012345678901", shown: "123,456,789,012,345,678,901" },
-            { tag: "rounded up", value: "1234000000000000000001", shown: "1.235 × 10²¹" },
-            { tag: "exact", value: "1234000000000000000000", shown: "1.234 × 10²¹" },
-            { tag: "into the next power", value: "9999000000000000000001", shown: "1.000 × 10²²" }
+            { tag: "still full", value: "123456789012345678901234", shown: "123,456,789,012,345,678,901,234" },
+            { tag: "rounded up", value: "1234000000000000000000001", shown: "1.235 × 10²⁴" },
+            { tag: "exact", value: "1234000000000000000000000", shown: "1.234 × 10²⁴" },
+            { tag: "into the next power", value: "9999000000000000000000001", shown: "1.000 × 10²⁵" }
         ]
     }
     function test_owed_amounts_are_never_cut(data) { compare(T.owed(data.value), data.shown) }
 
     function test_a_small_change_to_a_large_amount_shows() {
-        compare(T.pair("1234567890123456", "1234567890123457").join(" "), "1,234,567,890,123,456 1,234,567,890,123,457")
-        compare(T.pair("1234567890123456", "2234567890123456").join(" "), "1.234 × 10¹⁵ 2.234 × 10¹⁵")
+        compare(T.pair("1234567890123456789012345", "1234567890123456789012346").join(" "),
+                "1,234,567,890,123,456,789,012,345 1,234,567,890,123,456,789,012,346")
+        compare(T.pair("1234567890123456789012345", "2234567890123456789012345").join(" "), "1.234 × 10²⁴ 2.234 × 10²⁴")
     }
 
     // Past 2^53 a number would lose digits; text doesn't.
@@ -66,6 +66,24 @@ TestCase {
         ]
     }
     function test_typed_numbers(data) { compare(T.digitsOf(data.typed), data.digits) }
+
+    // A number has no place to break of its own, and a phone is narrower than 24 digits.
+    function test_long_amounts_in_a_sentence_can_wrap() {
+        const said = T.objection("deposit", { allowed: false, violation: "insufficient_collateral_balance", shortBy: "90559000000000000000000" })
+        verify(said.indexOf("90,\u200b559,\u200b000,") > 0, said)
+        verify(said.replace(/\u200b/g, "").indexOf("90,559,000,000,000,000,000,000.") > 0, said)
+        compare(T.breakable("Lock it, then mint"), "Lock it, then mint")
+    }
+
+    // Someone without a debt can't "repay everything".
+    function test_too_little_debt_says_what_to_do_here() {
+        const refused = { allowed: false, violation: "debt_below_minimum" }
+        verify(T.objection("open", refused).indexOf("leave the amount empty") > 0)
+        verify(T.objection("mint", refused).indexOf("Mint more") > 0)
+        verify(T.objection("repay", refused).indexOf("Press All") > 0)
+        for (const operation of ["open", "mint"])
+            verify(T.objection(operation, refused).indexOf("epay") < 0)
+    }
 
     function test_percentages() {
         compare(T.percent("150.00"), "150.00%")

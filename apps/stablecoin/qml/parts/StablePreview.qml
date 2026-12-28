@@ -54,7 +54,7 @@ ColumnLayout {
     }
     StableChange {
         objectName: "stablePreviewRatio"
-        label: qsTr("Ratio (minimum %1)").arg(T.percent(root.after.minimumRatioPercent))
+        label: qsTr("Ratio (minimum %1)").arg(T.percent(root.after.minimumRatioPercent || root.before.minimumRatioPercent))
         before: root.ratio(root.before)
         after: root.ratio(root.after)
         afterColor: root.tone

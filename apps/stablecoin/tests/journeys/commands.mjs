@@ -2,12 +2,17 @@
 // `chain` and `remember` ask the network itself, not the app.
 //
 //   press <sel>       wait until it is enabled, scroll it into view, click it
+//   check <sel> :: <js>   poll until the item is shown and this is true of it, scrolled into view
+//   top <sel>         scroll it to the top of the page
+//   absent <sel>      poll until the item isn't shown anywhere on the page, also below the fold
+//   type <sel> <text> scroll the field into view and set its text
 //   secret <sel>      type the text of the file $JOURNEY_SECRET
 //   remember          keep the balances and the position the page shows, as `b`
 //   chain <js>        poll until true. p: the position on the page, or null; c, s: what the
 //                     wallet holds of the collateral and of the stablecoin; b: remembered; U: 10^18
 //   look <name>       a screenshot, and app-audit.mjs on what it shows: nothing may run past the
-//                     right edge. $JOURNEY_AUDIT is that script, $JOURNEY_SIZE "<W> <H>".
+//                     right edge, and no text past the edge of its card or cut off with dots.
+//                     $JOURNEY_AUDIT is that script, $JOURNEY_SIZE "<W> <H>".
 //   settled <kind>    poll until the app says how the action ended, and that it is "done"
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -37,6 +42,23 @@ const REVEAL = `(function () {
   return true;
 }).call(this)`;
 
+const CARDS = `(function () {
+  var bad = [];
+  function walk(it, edge) {
+    if (!it.visible || it.opacity === 0) return;
+    var x = it.mapToItem(null, 0, 0).x;
+    if (it.title !== undefined && it.radius !== undefined && it.content !== undefined) edge = x + it.width;
+    if (it.contentWidth !== undefined && it.truncated !== undefined && typeof it.text === "string" && it.text !== "") {
+      if (it.contentWidth > it.width + 1) bad.push("wider than its place: " + it.text.slice(-60));
+      else if (x + it.contentWidth > edge - 8) bad.push("past its card: " + it.text.slice(0, 60));
+      if (it.truncated) bad.push("cut off: " + it.text.slice(0, 60));
+    }
+    for (var i = 0; i < it.children.length; i++) walk(it.children[i], edge);
+  }
+  walk(this, 1e9);
+  return JSON.stringify(bad);
+}).call(this)`;
+
 export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
   let b = null;
   const app = async (js) => JSON.parse(await evalOn(await need("stablecoinApp"), `JSON.stringify(${js})`));
@@ -62,6 +84,28 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       await sleep(300);
       await click(id);
     },
+    check: async (line) => {
+      const at = line.indexOf(" :: ");
+      const sel = line.slice(0, at), js = line.slice(at + 4);
+      await poll(line, async () => {
+        const id = await findShown(sel);
+        if (!id) return false;
+        const said = await evalOn(id, `(function(){ return (${js}) }).call(this)`);
+        if (said !== true) return false;
+        await evalOn(id, REVEAL);
+        await sleep(300);
+        return true;
+      });
+    },
+    top: async (sel) => { await evalOn(await need(sel), REVEAL.replace(/if \(y <[^;]*;/, "flick.contentY = Math.max(0, Math.min(y - 8, flick.contentHeight - flick.height));")); await sleep(300); },
+    absent: async (sel) => { await poll(`${sel} absent`, async () => !(await findShown(sel))); },
+    type: async (line) => {
+      const sel = line.slice(0, line.indexOf(" ")), text = line.slice(sel.length + 1);
+      let id;
+      await poll(`${sel} to show`, async () => (id = await findShown(sel)) !== null);
+      await evalOn(id, REVEAL);
+      await evalOn(id, `(function(){ this.text = ${JSON.stringify(text)}; return 1 }).call(this)`);
+    },
     secret: async (sel) => {
       const id = await need(sel);
       const text = readFileSync(process.env.JOURNEY_SECRET, "utf8").trim();
@@ -81,6 +125,8 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
     },
     look: async (name) => {
       await shot(name);
+      const bad = JSON.parse(await evalOn(await need("stablecoinApp"), CARDS));
+      if (bad.length) throw new Error(`${name}: ${bad.join("; ")}`);
       if (!process.env.JOURNEY_AUDIT) return;
       const report = JSON.parse(execFileSync(process.execPath, [process.env.JOURNEY_AUDIT, ...process.env.JOURNEY_SIZE.split(" "), "stablecoinApp"], { encoding: "utf8" }).split("\n")[0]);
       if (report.error) throw new Error(report.error);

@@ -8,9 +8,10 @@
 // It takes a picture before the click, while the transaction waits and at the end, and
 // writes each transaction with its block and what the network holds after it to
 // $STABLECOIN_E2E_OUTPUT/loan.json. It reads the network over its own RPC, not through
-// the app. Needs a wallet with the network fee, collateral, and a few more stablecoins
-// than the loan mints, for its fee; otherwise what positions.mjs needs. Amounts are in
-// base units, by default for tokens with 18 decimals.
+// the app; with STABLECOIN_ENGINE_ID set it keeps that account's state too. Needs a wallet
+// with the network fee, collateral, and a few more stablecoins than the loan mints, for its
+// fee; otherwise what positions.mjs needs. Amounts are in base units, by default for tokens
+// with 18 decimals.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -121,6 +122,8 @@ async function act(app, kind, amount, start) {
   if (kind === "open") record.owner = await backend(app, "ownerId");
   step.position = await positionOf(record.owner);
   step.after = await balances(app);
+  // As stored, for `spel inspect --type StablecoinState --data`: when the fee was last added.
+  if (process.env.STABLECOIN_ENGINE_ID) step.engine = (await stateOf(process.env.STABLECOIN_ENGINE_ID, stablecoin))?.toString("hex");
   step.time = new Date().toISOString();
   record.steps.push(step);
   save();

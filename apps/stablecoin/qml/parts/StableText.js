@@ -37,16 +37,13 @@ function group(value) {
 var SUPERSCRIPT = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]
 
 function scaled(digits, length) {
-    if (length <= 15) {
-        var head = length - 12
-        return digits.slice(0, head) + "." + digits.slice(head, head + 3) + qsTr(" trillion")
-    }
     var power = String(length - 1).split("").map(function(d) { return SUPERSCRIPT[Number(d)] })
     return digits[0] + "." + digits.slice(1, 4) + " × 10" + power.join("")
 }
 
-// Up to 12 digits in full, longer ones cut (not rounded) to at least four digits:
-// 1,234,567 · 1.234 trillion · 1.234 × 10¹⁸. The whole value is one copy away.
+// Up to 24 digits in full, because amounts beside each other must be easy to compare, and
+// a token with 18 decimals needs 19 for one of it. Longer ones are cut (not rounded) to four
+// digits: 1.234 × 10²⁵. The whole value is one copy away.
 function amount(value) {
     var text = clean(value)
     return isShortened(text) ? scaled(text, text.length) : group(text)
@@ -56,7 +53,7 @@ function amount(value) {
 // cut one would name less than it takes.
 function owed(value) {
     var text = clean(value)
-    if (!/^[0-9]{22,}$/.test(text))
+    if (!isShortened(text))
         return group(text)
     if (/^[0-9]{4}0*$/.test(text))
         return scaled(text, text.length)
@@ -72,8 +69,13 @@ function pair(before, after) {
     return a !== b && amount(a) === amount(b) ? [group(a), group(b)] : [amount(a), amount(b)]
 }
 
+// The same text, which may go on to the next line after a separator.
+function breakable(text) {
+    return clean(text).replace(/,(?=[0-9])/g, ",\u200b")
+}
+
 function isShortened(value) {
-    return /^[0-9]{13,}$/.test(clean(value))
+    return /^[0-9]{25,}$/.test(clean(value))
 }
 
 function percent(value) {
@@ -226,8 +228,12 @@ function objection(operation, preview) {
         return qsTr("The debt has grown past the amount the app had worked out. It takes a new one.")
     if (code === "debt_below_minimum" && operation === "repay")
         return qsTr("What is left of the debt must be at least the protocol's minimum debt, or nothing. Press All to repay everything, or use a smaller amount.")
+    if (code === "debt_below_minimum" && operation === "open")
+        return qsTr("A debt must be at least the protocol's minimum debt. Mint more, or leave the amount empty to only lock collateral.")
+    if (code === "debt_below_minimum" && operation === "mint")
+        return qsTr("A debt must be at least the protocol's minimum debt. Mint more.")
     return explain(code)
-        + (preview.shortBy && !isZero(preview.shortBy) ? " " + qsTr("You are short by %1.").arg(owed(preview.shortBy)) : "")
+        + (preview.shortBy && !isZero(preview.shortBy) ? " " + qsTr("You are short by %1.").arg(breakable(owed(preview.shortBy))) : "")
 }
 
 // The answer to a click that sent nothing.

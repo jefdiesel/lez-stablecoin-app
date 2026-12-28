@@ -1,13 +1,14 @@
 # A part of the debt.
 step The form gives a preview
 timeout 120000
-expect stablePositionCard :: visible
+check stablePositionCard :: visible
 remember
 press stableAction_repay
-expectvisible stableAmount
-set stableAmount 50000000000000000000
-expectvisible stablePreview
-expect stableOperationSubmit :: enabled
+check stableAmount :: visible
+type stableAmount 50000000000000000000
+check stablePreview :: visible
+check stableOperationSubmit :: enabled === true
+top stablePreview
 look preview
 scrollto stableOperationSubmit
 look preview-end
@@ -15,7 +16,7 @@ look preview-end
 step It is sent, and the wait is explained
 press stableOperationSubmit
 expect stablecoinApp :: backend.flow.kind === "repay" && backend.flow.steps[0].status === "pending"
-expectvisible stableFlow
+check stableFlow :: visible
 look waiting
 
 step The change is on the network and on the page
@@ -24,7 +25,7 @@ settled repay
 timeout 60000
 chain p.debt < b.p.debt - 49n * U && p.debt > b.p.debt - 51n * U && p.collateral === b.p.collateral
 chain b.s - s <= 50n * U && b.s - s > 50n * U - 10n && c === b.c
-expect stableDebt :: full.indexOf("1500000") === 0 && full.split(".")[0].length === 21
+check stableDebt :: full.indexOf("1500000") === 0 && full.split(".")[0].length === 21
 look done
 press stableFlowDismiss
-expectgone stableFlow
+absent stableFlow

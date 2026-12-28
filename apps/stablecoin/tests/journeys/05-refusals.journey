@@ -2,69 +2,69 @@
 # is sent, which the end checks. The amounts are in units of a token with 18 decimals.
 step Withdrawing below the minimum ratio
 timeout 60000
-expect stablePositionCard :: visible
+check stablePositionCard :: visible
 remember
 press stableAction_withdraw
-set stableAmount 500000000000000000000
-expect stableOperationError :: message.indexOf("below the minimum ratio") > 0
-expect stableOperationSubmit :: enabled === false
+type stableAmount 500000000000000000000
+check stableOperationError :: message.indexOf("below the minimum ratio") > 0
+check stableOperationSubmit :: enabled === false
 scrollto stableOperationError
 look ratio
 
 step Withdrawing more than is locked
-set stableAmount 560000000000000000001
-expect stableOperationError :: message.indexOf("more collateral than the position holds") > 0
-expect stableOperationSubmit :: enabled === false
+type stableAmount 560000000000000000001
+check stableOperationError :: message.indexOf("more collateral than the position holds") > 0
+check stableOperationSubmit :: enabled === false
 scrollto stableOperationError
 look locked
 press stableOperationCancel
 
 step Adding more collateral than the wallet has
 press stableAction_deposit
-set stableAmount 99999000000000000000000
-expect stableOperationError :: message.indexOf("short by") > 0
-expect stableOperationSubmit :: enabled === false
+type stableAmount 99999000000000000000000
+check stableOperationError :: message.indexOf("short by") > 0
+check stableOperationSubmit :: enabled === false
 scrollto stableOperationError
 look balance
 press stableOperationCancel
 
 step Minting too much
 press stableAction_mint
-set stableAmount 300000000000000000000
-expect stableOperationError :: message.indexOf("below the minimum ratio") > 0
-expect stableOperationSubmit :: enabled === false
+type stableAmount 300000000000000000000
+check stableOperationError :: message.indexOf("below the minimum ratio") > 0
+check stableOperationSubmit :: enabled === false
 scrollto stableOperationError
 look mint
 press stableOperationCancel
 
 step Repaying so much that less than the minimum debt is left
 press stableAction_repay
-set stableAmount 145000000000000000000
-expect stableOperationError :: message.indexOf("minimum debt, or nothing") > 0
-expect stableOperationSubmit :: enabled === false
+type stableAmount 145000000000000000000
+check stableOperationError :: message.indexOf("minimum debt, or nothing") > 0
+check stableOperationSubmit :: enabled === false
 scrollto stableOperationError
 look minimum-debt
 
 step A number that could mean two things
-set stableAmount 1,5
-expect stableOperationSubmit :: enabled === false
+type stableAmount 1,5
+check stableOperationSubmit :: enabled === false
 look number
 press stableOperationCancel
 
 step Opening with less than the minimum debt
 press stableBack
 press stableOpenPosition
-set stableOpenCollateral 100000000000000000000
-set stableOpenMint 5000000000000000000
-expect stableOpenError :: message.indexOf("at least the protocol's minimum debt") > 0
-expect stableOpenSubmit :: enabled === false
+type stableOpenCollateral 100000000000000000000
+type stableOpenMint 5000000000000000000
+check stableOpenError :: message.indexOf("at least the protocol's minimum debt") > 0
+check stableOpenSubmit :: enabled === false
 scrollto stableOpenError
 look open-minimum
 press stableOpenCancel
 
 step Nothing was sent
-expectvisible stablePositionRow
+check stablePositionRow :: visible
 press stableManage
-expect stablePositionCard :: visible
+check stablePositionCard :: visible
 chain p.collateral === b.p.collateral && p.debt === b.p.debt && c === b.c && s === b.s
 expect stablecoinApp :: !backend.flow.kind

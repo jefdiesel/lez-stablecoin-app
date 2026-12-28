@@ -154,8 +154,12 @@ Newest last. Each entry is what was decided and why.
     afterwards doesn't depend on that window (23).
 27. **A number that could mean two things is refused.** "1,5" is not 15. Commas are
     accepted only as complete groups of three digits.
-28. **Amounts owed are never shortened.** Debt, shortfalls and burns are shown in full.
-    Other amounts are shortened, except where a before and after would look the same.
+28. **Amounts are shown in full, up to 24 digits.** The token stores no decimals (16), and one
+    unit of a token with 18 of them is a number of 19 digits. "6.000 × 10²⁰" locked beside
+    200,000,000,000,000,000,000 owed can't be compared, and what was typed can't be checked
+    against it. Longer amounts are cut to four digits, amounts owed rounded up, except where a
+    before and after would look the same. On a phone a long amount goes on to the next line
+    after a separator; it is never cut off.
 29. **Not being able to read the notes is not the same as having none.** A note belongs to a
     wallet, a program and a network. While one of the three isn't known, or the notes can't be
     read, nothing can be sent and the app tries again. The address of the network is compared

@@ -1,13 +1,13 @@
 # The administrator has frozen the protocol. Repaying and adding collateral must stay possible.
 step The page says so, and which actions are off
 timeout 90000
-expect stablePositionCard :: visible
-expectvisible stableFrozenNotice
-expect stableAction_mint :: enabled === false
-expect stableAction_withdraw :: enabled === false
-expect stableAction_deposit :: enabled === true
-expect stableAction_repay :: enabled === true
-expect stableAction_close :: enabled === true
+check stablePositionCard :: visible
+check stableFrozenNotice :: visible
+check stableAction_mint :: enabled === false
+check stableAction_withdraw :: enabled === false
+check stableAction_deposit :: enabled === true
+check stableAction_repay :: enabled === true
+check stableAction_close :: enabled === true
 look frozen
 scrollto stableAction_mint
 look actions

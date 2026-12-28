@@ -110,6 +110,11 @@ StableCard {
                     visible: T.clean(row.modelData.transactionId) !== ""
                     spacing: Theme.spacing.tiny
                     LogosText {
+                        // As wide as its text, and wrapped where the card is narrower.
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        wrapMode: Text.Wrap
+                        objectName: "stableFlowTransaction"
                         text: qsTr("Transaction %1").arg(T.shortId(row.modelData.transactionId))
                             + (row.modelData.feePaid ? qsTr(" · fee %1").arg(T.owed(row.modelData.feePaid)) : "")
                         color: Theme.palette.textTertiary

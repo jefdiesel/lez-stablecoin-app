@@ -22,7 +22,7 @@ LogosFormField {
     function clear() { field.text = "" }
 
     Layout.fillWidth: true
-    help: invalid ? "" : hint
+    help: invalid ? "" : T.breakable(hint)
     error: invalid ? qsTr("Enter a whole number, like 1234567 or 1,234,567. There are no fractions of a unit.") : ""
 
     RowLayout {
