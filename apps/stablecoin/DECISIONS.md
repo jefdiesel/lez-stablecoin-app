@@ -30,7 +30,9 @@ Newest last. Each entry is what was decided and why.
    withdrawing: "Suggest" fills in what keeps the user's warning margin. A little more
    than the named limit may pass the check; more than that is blocked with an
    explanation: the program might take it now, but might refuse it on arrival and still
-   charge the network fee. On small positions all these are equal, because the fee of ten
+   charge the network fee. The limit is good at every moment of the ten minutes, not only at
+   both ends: debt is stored in whole normalized units, so the largest possible mint goes
+   up and down by a unit as the fee grows. On small positions all these are equal, because the fee of ten
    minutes is far below one unit.
 6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the
    minimum round down. Debt, the redemption price, the minimum ratio, the fee and the

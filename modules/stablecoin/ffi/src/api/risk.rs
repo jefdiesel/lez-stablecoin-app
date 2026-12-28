@@ -378,27 +378,72 @@ pub fn maximum_mint(
     }
 }
 
-/// The smallest mint that leaves the position at or above the minimum debt.
-/// At least 1, and `None` if no `u128` amount does.
+/// The largest mint the program accepts whenever it runs from `at` to `until`.
+///
+/// Not the smaller of the two maximums at the ends: a mint is rounded to whole units of
+/// normalized debt, so as the fee grows its maximum goes up and down by a unit. But the
+/// units a mint adds are most at `at`, and the room for them is least at one of the ends.
 ///
 /// # Errors
-/// If the accumulator overflows.
-pub fn minimum_mint(
+/// If the multipliers overflow.
+pub fn lasting_maximum_mint(
     engine: &Engine,
     holdings: Holdings,
     at: u64,
-) -> Result<Option<u128>, StablecoinApiError> {
-    let accumulator = U512::from(accumulator(engine, at)?);
-    let one = U512::from(FIXED_POINT_ONE);
-    let floor = U512::from(engine.parameters.minimum_debt_amount);
-    let needed = div_ceil(floor * one, accumulator);
-    let missing = needed.saturating_sub(U512::from(holdings.normalized_debt));
-    if missing <= U512::ONE {
-        return Ok(Some(1));
+    until: u64,
+) -> Result<Maximum, StablecoinApiError> {
+    let now = maximum_mint(engine, holdings, at)?;
+    let later = maximum_mint(engine, holdings, until)?;
+    if now.amount == 0 {
+        return Ok(now);
     }
-    // Smallest `a` with ceil(a / accumulator) >= missing.
-    let amount = (missing - U512::ONE) * accumulator / one + U512::ONE;
-    Ok(u128::try_from(amount).ok())
+    if later.amount == 0 {
+        return Ok(later);
+    }
+    let units = |mint: Maximum, at| {
+        let accumulator = accumulator(engine, at)?;
+        program("debt_pricing_arithmetic_error", || {
+            mul_div_ceil(mint.amount, FIXED_POINT_ONE, accumulator)
+        })
+    };
+    let (now_units, later_units) = (units(now, at)?, units(later, until)?);
+    let (room, limit) = if later_units < now_units {
+        (later_units, later.limit)
+    } else {
+        (now_units, now.limit)
+    };
+    let amount = narrow(
+        U512::from(room) * U512::from(accumulator(engine, at)?) / U512::from(FIXED_POINT_ONE),
+    );
+    if amount < lasting_minimum_mint(engine, holdings, at)? {
+        return Ok(Maximum {
+            amount: 0,
+            limit: Limit::DebtFloor,
+        });
+    }
+    Ok(Maximum { amount, limit })
+}
+
+/// A mint that leaves at least the minimum debt whenever it runs from `at` on: what is
+/// missing at `at`. The fee only makes it less. A unit less can pass at `at`, from rounding,
+/// and be too little a moment later. At least 1.
+///
+/// # Errors
+/// If the accumulator overflows.
+pub fn lasting_minimum_mint(
+    engine: &Engine,
+    holdings: Holdings,
+    at: u64,
+) -> Result<u128, StablecoinApiError> {
+    let owed = narrow(
+        U512::from(holdings.normalized_debt) * U512::from(accumulator(engine, at)?)
+            / U512::from(FIXED_POINT_ONE),
+    );
+    Ok(engine
+        .parameters
+        .minimum_debt_amount
+        .saturating_sub(owed)
+        .max(1))
 }
 
 /// What it costs to clear all of the debt at `at`: `ceil(debt x accumulator)`.

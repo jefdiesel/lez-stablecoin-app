@@ -22,8 +22,8 @@ use super::{
     projection::clock_timestamp,
     quote::MarketPriceOracle,
     risk::{
-        annualized, closing_step, div_ceil, maximum_mint, maximum_partial_repayment,
-        maximum_withdrawal, minimum_mint, outcome, payoff, prices, standing, time_to_minimum,
+        annualized, closing_step, div_ceil, lasting_maximum_mint, lasting_minimum_mint, maximum_mint, maximum_partial_repayment,
+        maximum_withdrawal, outcome, payoff, prices, standing, time_to_minimum,
         ClosingStep, Future, Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
         MAXIMUM_HORIZON_MILLISECONDS,
     },
@@ -236,27 +236,24 @@ fn action(reason: Option<&str>) -> Value {
     json!({"allowed": reason.is_none(), "reason": reason})
 }
 
-/// The exact maximum now, one that still passes after `lasting`, and one that then
-/// still leaves `warning_margin` above the minimum: the first two put the position at
-/// the minimum, and the fee takes it below soon after.
+/// The exact maximum now, one that passes at any time until `lasting` later, and one that
+/// then still leaves `warning_margin` above the minimum: the first two put the position at
+/// the minimum, and the fee takes it below soon after. `find` gives the largest amount that
+/// passes from one time until another.
 fn maximum(
     engine: &Engine,
     at: u64,
     lasting: u64,
     warning_margin: u128,
-    find: impl Fn(&Engine, u64) -> Result<Maximum, StablecoinApiError>,
+    find: impl Fn(&Engine, u64, u64) -> Result<Maximum, StablecoinApiError>,
 ) -> Result<Value, StablecoinApiError> {
-    let exact = find(engine, at)?;
-    let later = find(engine, at.saturating_add(lasting))?;
+    let until = at.saturating_add(lasting);
+    let exact = find(engine, at, at)?;
+    let suggested = find(engine, at, until)?;
     let mut stricter = engine.clone();
     let minimum = &mut stricter.parameters.minimum_collateralization_ratio;
     *minimum = minimum.saturating_add(warning_margin);
-    let with_margin = find(&stricter, at.saturating_add(lasting))?;
-    let suggested = if later.amount < exact.amount {
-        later
-    } else {
-        exact
-    };
+    let with_margin = find(&stricter, at, until)?;
     Ok(json!({
         "exact": exact.amount.to_string(),
         "suggested": suggested.amount.to_string(),
@@ -270,17 +267,23 @@ fn maximum(
     }))
 }
 
-/// The smallest mint accepted now and still after `lasting`: rounding can ask for a unit
-/// more once the fee has grown.
-fn lasting_minimum(
+/// The limits of a mint: [`maximum`], and the least that leaves the minimum debt.
+fn mint_limits(
     engine: &Engine,
     held: Holdings,
     at: u64,
     lasting: u64,
+    warning_margin: u128,
 ) -> Result<Value, StablecoinApiError> {
-    let now = minimum_mint(engine, held, at)?;
-    let later = minimum_mint(engine, held, at.saturating_add(lasting))?;
-    Ok(text(now.zip(later).map(|(now, later)| now.max(later))))
+    let mut mint = maximum(engine, at, lasting, warning_margin, |engine, at, until| {
+        if at == until {
+            maximum_mint(engine, held, at)
+        } else {
+            lasting_maximum_mint(engine, held, at, until)
+        }
+    })?;
+    mint["minimum"] = json!(lasting_minimum_mint(engine, held, at)?.to_string());
+    Ok(mint)
 }
 
 /// One position: how it stands, the largest withdraw and mint, what a full repayment
@@ -312,12 +315,16 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         parameters.minimum_collateralization_ratio,
         margin,
     )?;
-    let mut mint = maximum(&engine, now, lasting, margin, |engine, at| {
-        maximum_mint(engine, held, at)
-    })?;
-    mint["minimum"] = lasting_minimum(&engine, held, now, lasting)?;
-    let withdraw = maximum(&engine, now, lasting, margin, |engine, at| {
-        maximum_withdrawal(engine, held, at)
+    let mint = mint_limits(&engine, held, now, lasting, margin)?;
+    // What must stay only rises or only falls, so the ends decide.
+    let withdraw = maximum(&engine, now, lasting, margin, |engine, at, until| {
+        let now = maximum_withdrawal(engine, held, at)?;
+        let later = maximum_withdrawal(engine, held, until)?;
+        Ok(if later.amount < now.amount {
+            later
+        } else {
+            now
+        })
     })?;
     let has_debt = held.normalized_debt != 0;
     let frozen = parameters.is_frozen.then_some("protocol_frozen");
@@ -476,11 +483,7 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
             collateral,
             normalized_debt: 0,
         };
-        let mut mint = maximum(&engine, now, offer(allowance), margin, |engine, at| {
-            maximum_mint(engine, opened, at)
-        })?;
-        mint["minimum"] = lasting_minimum(&engine, opened, now, offer(allowance))?;
-        mint
+        mint_limits(&engine, opened, now, offer(allowance), margin)?
     } else {
         Value::Null
     };

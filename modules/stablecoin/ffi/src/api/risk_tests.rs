@@ -168,18 +168,19 @@ fn minting_respects_the_minimum_debt_on_both_sides() {
     e.fee.accumulated_rate_at_last_accrual = ONE * 4 / 3;
     e.parameters.minimum_debt_amount = 100;
     let h = held(1_000, 0);
-    let least = minimum_mint(&e, h, NOW).unwrap().unwrap();
+    let least = lasting_minimum_mint(&e, h, NOW).unwrap();
     assert_eq!(
         violation(&e, h, Operation::Mint { amount: least }, NOW),
         None
     );
-    let under = Operation::Mint { amount: least - 1 };
+    // One unit of normalized debt less.
+    let under = Operation::Mint { amount: least - 2 };
     assert_eq!(violation(&e, h, under, NOW), Some("debt_below_minimum"));
     // 149 of collateral supports 99 of debt, one less than allowed.
     let small = maximum_mint(&e, held(149, 0), NOW).unwrap();
     assert_eq!((small.amount, small.limit), (0, Limit::DebtFloor));
     // Once above the floor any top-up will do.
-    assert_eq!(minimum_mint(&e, held(1_000, 80), NOW).unwrap(), Some(1));
+    assert_eq!(lasting_minimum_mint(&e, held(1_000, 80), NOW).unwrap(), 1);
 }
 
 #[test]
@@ -569,7 +570,7 @@ fn an_exact_maximum_is_flagged_when_the_fee_will_break_it() {
 }
 
 // At the end of the ten minutes an offer lasts the position is still at or above minimum
-// plus margin, and one unit more would not be.
+// plus margin, and with one unit more, or for a mint the fee of that time, it would not be.
 #[test]
 fn the_maximum_with_margin_keeps_the_margin() {
     let e = protocol(ONE * 3 / 2, FEE, ONE);
@@ -601,7 +602,9 @@ fn the_maximum_with_margin_keeps_the_margin() {
                 .unwrap()
         };
         assert!(ratio(amount) >= U512::from(ONE * 17 / 10));
-        assert!(ratio(amount + 1) < U512::from(ONE * 17 / 10));
+        // A mint may run at the start and then bear the fee of the ten minutes.
+        let fee = if kind == "mint" { amount / 500_000 } else { 0 };
+        assert!(ratio(amount + fee + 1) < U512::from(ONE * 17 / 10));
     }
 }
 
@@ -1001,4 +1004,40 @@ fn the_limits_offered_for_an_opening_pass_at_later_reads() {
             }
         }
     }
+}
+
+// The largest mint goes up and down by a unit as the fee grows, so checking the first and
+// the last moment isn't enough. Seen on a local chain: 13,333,333 offered against
+// 20,000,000, and refused two minutes later.
+#[test]
+fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
+    let mut refused_between_the_ends = 0;
+    for step in 0..400_u128 {
+        // As if the fee had run for up to a day, in uneven steps.
+        let (mut e, _) = sized(1_000, ONE);
+        e.fee.accumulated_rate_at_last_accrual = ONE + step * 324_017_000_000_000_000_003;
+        for (collateral, debt) in [(20_000_000, 0), (40_000, 0), (3_000_017, 1_000_003)] {
+            let h = held(collateral, debt);
+            let until = NOW + 5 * DEFAULT_ALLOWANCE_MILLISECONDS;
+            let most = lasting_maximum_mint(&e, h, NOW, until).unwrap().amount;
+            let least = lasting_minimum_mint(&e, h, NOW).unwrap();
+            let ends = maximum_mint(&e, h, NOW)
+                .unwrap()
+                .amount
+                .min(maximum_mint(&e, h, until).unwrap().amount);
+            // Not needlessly low: at most the fee of the window and a unit.
+            assert!(most <= ends && ends - most <= 2 + collateral / 1_000_000);
+            let mut between = false;
+            for at in (NOW..=until).step_by(7_000) {
+                for amount in [most, least] {
+                    let o = outcome(&e, h, Operation::Mint { amount }, at).unwrap();
+                    assert_eq!(o.violation, None, "{amount} on {h:?} at {}", at - NOW);
+                }
+                between |= maximum_mint(&e, h, at).unwrap().amount < ends;
+            }
+            refused_between_the_ends += u32::from(between);
+        }
+    }
+    // The case this is about does occur here.
+    assert!(refused_between_the_ends > 0);
 }
