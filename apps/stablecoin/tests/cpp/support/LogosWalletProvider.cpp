@@ -4,6 +4,10 @@
 struct LogosWalletProvider::Impl {
 };
 
+// The tests set these.
+QString walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
+int walletAccountsCreated = 0;
+
 namespace {
 
 WalletSnapshot opened()
@@ -11,7 +15,7 @@ WalletSnapshot opened()
     WalletSnapshot snapshot;
     snapshot.accounts = { { QStringLiteral("payer"), QStringLiteral("99999999999"), true },
                           { QStringLiteral("me"), QStringLiteral("0"), true } };
-    snapshot.sequencerAddress = QStringLiteral("http://127.0.0.1:1");
+    snapshot.sequencerAddress = walletSequencerAddress;
     return snapshot;
 }
 
@@ -33,7 +37,7 @@ void LogosWalletProvider::clearSnapshot() {}
 WalletAccountCreation LogosWalletProvider::createAccount(bool)
 {
     WalletAccountCreation created;
-    created.accountId = QStringLiteral("fresh");
+    created.accountId = QStringLiteral("fresh%1").arg(++walletAccountsCreated);
     created.publicAccount = { created.accountId, QStringLiteral("ok"), QString() };
     created.snapshot = opened();
     return created;

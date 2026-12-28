@@ -18,8 +18,12 @@
 // A transaction can have been accepted although the wallet reported an error or nothing
 // at all. The flow is then "unknown", and stays so until the chain settles it: by a
 // receipt, or by the nonces of the accounts that signed. A transaction is good for one
-// nonce of each signer. While those haven't moved, it may still go through. Once one has,
-// it either did or never will.
+// nonce of each signer. While those haven't moved, it may still go through. Once one is
+// past it, it either did or never will.
+//
+// The wallet picks that nonce itself when it sends, and doesn't say which. So the nonces
+// are read before and again after it answered. The later ones count: they can't be lower
+// than the ones it picked, or a transaction that still waits would be declared dead.
 class OperationFlow : public QObject {
     Q_OBJECT
 
@@ -27,10 +31,11 @@ public:
     // `context` is the caller's own: what it needs to submit the steps, kept with the
     // record of a sent transaction.
     struct Calls {
-        // The signers' nonces now: { status, nonces }.
+        // The signers' nonces now, and the height of the chain: { status, nonces, block }.
         std::function<QVariantMap(const QVariantMap& context)> nonces;
         // Keeps the record of a transaction across restarts, or drops it when empty.
-        // Called before the transaction is sent; false stops it from being sent.
+        // Called before the transaction is sent; false stops it from being sent. The
+        // context's recordId tells one transaction's record from another's.
         std::function<bool(const QVariantMap& context, const QVariantMap& record)> save;
         // Submits the named step. Returns { status, transactionId } or an error;
         // submission_unknown when it may have been sent all the same.
@@ -47,6 +52,11 @@ public:
                const QVariantMap& context = {});
     // Goes on asking about a transaction an earlier run sent. Never sends anything.
     void restore(const QVariantMap& record);
+    // Whether restore() can use it.
+    static bool isRecord(const QVariantMap& record);
+    // Whether the transaction of a record can't be waiting any more, by its signers'
+    // nonces `now`. Completes a record whose nonces weren't read after it was sent.
+    static bool isPast(QVariantMap& record, const QVariantMap& now);
     // Forgets the flow without touching its record: another wallet is open, or none.
     void suspend();
     // Takes an ended flow off the screen. Does nothing while a transaction is open.
@@ -59,6 +69,9 @@ public:
     // counts as unknown. Tests shorten both.
     int pollMilliseconds = 2000;
     int patienceMilliseconds = 180000;
+    // How many blocks a nonce must have been past a transaction, still without a receipt,
+    // before the transaction counts as dead. State and receipts needn't appear together.
+    static constexpr int BLOCKS_TO_SETTLE = 3;
 
 signals:
     void changed();
@@ -75,6 +88,8 @@ private:
     void leaveOpen(const QString& error, const QString& reason = {});
     // The transaction is settled, or was never sent: the flow ends here.
     void fail(const QString& error, const QString& reason = {}, bool settledOnChain = false);
+    // Reads the nonces again after the wallet answered.
+    void readNoncesAfter();
     QVariantMap record() const;
     int elapsed() const;
 
@@ -90,9 +105,16 @@ private:
     QVariantMap m_context;
     // About the transaction of the current step.
     QString m_transactionId;
+    // The signers' nonces before it was sent.
+    QVariantMap m_before;
+    // And the highest it can have been sent with. Not known yet while `m_nonces` is empty.
     QVariantMap m_nonces;
     qint64 m_sentAt = 0;
-    int m_nonceMoved = 0;
+    // The height at which a nonce was first seen past it, or below the ones before it.
+    int m_pastSince = 0;
+    int m_belowSince = 0;
+    // The height at the last read.
+    int m_block = 0;
     bool m_noReceipts = false;
     // Changes with start, restore and suspend: a call that spans one is not for us any more.
     quint64 m_session = 0;

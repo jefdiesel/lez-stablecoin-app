@@ -757,6 +757,10 @@ fn a_second_preview_says_whether_it_still_means_the_same() {
     let mut raised = e.clone();
     raised.parameters.minimum_collateralization_ratio += 1;
     assert_eq!(again(raised, h, 0), true);
+    // Or the fee: the ratio is still the same, but not for long.
+    let mut dearer = e.clone();
+    dearer.parameters.stability_fee_per_millisecond += 1;
+    assert_eq!(again(dearer, h, 0), true);
     let mut jumped = e;
     jumped.redemption.redemption_price_at_last_update += ONE / 1_000;
     assert_eq!(again(jumped, h, 0), true);

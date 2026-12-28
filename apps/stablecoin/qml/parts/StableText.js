@@ -136,6 +136,12 @@ function explain(code, reason) {
         return qsTr("Something changed since you saw this: the position, the protocol's rules or the price. Nothing was sent. Look at the new numbers, then press the button again.")
     case "earlier_transaction":
         return qsTr("An earlier transaction you stopped waiting for has been settled since: it went through, or another one took its place. Nothing new was sent. Look at the position as it is now, then press the button again.")
+    case "earlier_waiting":
+        return qsTr("An earlier transaction you stopped waiting for can still go through. Nothing new was sent. Read the notice about it, then press the button again if you want to go on.")
+    case "records_unread":
+        return qsTr("The app can't tell yet whether an earlier transaction is still on its way, so it sends nothing. It needs the network's address, the program and its own notes on this device for that, and keeps trying.")
+    case "records_damaged":
+        return qsTr("The app's notes about sent transactions on this device are damaged. One may still be on its way. Compare your positions with what you last did, and wait a few minutes if you sent something recently. The damaged notes are kept when you go on.")
     case "trial_failed":
     case "would_revert":
         return qsTr("The wallet tried this out and the program refused it, so it wasn't sent and cost nothing.")
@@ -147,7 +153,7 @@ function explain(code, reason) {
     case "inclusion_timeout":
         return qsTr("No confirmation yet. The transaction was sent and may still go through. The app keeps checking, and sends nothing else until it knows.")
     case "restored":
-        return qsTr("This was sent before the app was closed or the wallet was locked. The app is checking what became of it, and sends nothing else until it knows.")
+        return qsTr("This was sent earlier, and the app has no result for it yet. It is checking what became of it, and sends nothing else until it knows.")
     case "receipt_unavailable":
         return qsTr("This wallet runs its own sequencer, which can't be asked whether a transaction succeeded. The app can only see when it is no longer waiting.")
     case "outcome_unreadable":
@@ -155,7 +161,7 @@ function explain(code, reason) {
     case "transaction_replaced":
         return qsTr("Another transaction from the same account went first, so this one can no longer go through. Check the position before you try again.")
     case "other_chain":
-        return qsTr("The network is not the one this transaction was sent to: the account is at an earlier state here. Nothing more can be found out about it.")
+        return qsTr("The account is at an earlier state here than when this was sent. Either the wallet is on another network now, or the network started over. The app keeps its note and keeps checking.")
     case "interrupted":
         return qsTr("That transaction went through. The steps after it were not sent, because the app was no longer waiting for them.")
     case "not_recorded":

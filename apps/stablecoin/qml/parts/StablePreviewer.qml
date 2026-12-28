@@ -73,7 +73,7 @@ QtObject {
 
     // What startOperation takes: the request, and what the user saw when they agreed.
     function agreed() {
-        return Object.assign({}, root.answered, { shown: root.preview })
+        return Object.assign({}, root.answered, { shown: root.preview, earlier: (root.backend.earlierTransactions || []).length })
     }
 
     // The answer startOperation gave instead of sending, in place of the one shown.

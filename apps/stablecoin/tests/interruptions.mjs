@@ -4,19 +4,22 @@
 // and nothing the user didn't agree to.
 //
 // Needs what positions.mjs needs, a chain of its own, and
-//   STABLECOIN_E2E_SIGNAL   a command called with STOP or CONT, and `sequencer` or
-//                           `backend` (the process of the module stablecoin_ui_backend)
+//   STABLECOIN_E2E_SIGNAL   a command called with STOP or CONT, and `sequencer`, `backend`
+//                           or `module` (the processes of stablecoin_ui_backend and
+//                           stablecoin_module). With HOLD it waits until the app has
+//                           written its note about a transaction, and stops the process then
 //   STABLECOIN_E2E_PAYER    a funded account of the wallet that isn't the app's fee payer
 //
 // The cases named "restart" are run by hand, one at a time, with the restart in between:
 //   interruptions.mjs "before a restart"; restart the app; interruptions.mjs "after a restart"
+//   interruptions.mjs "before a restart"; restart the app; interruptions.mjs "after a silent restart"
 
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import {
-  ACTION_TIMEOUT, backend, chainPosition, click, equal, evaluate, finish, openApp, openPosition, pageAgrees, run, shot,
-  showPosition, shown, test, type, waitShown, walletHome,
+  ACTION_TIMEOUT, backend, password, chainPosition, click, equal, evaluate, finish, openApp, openPosition, pageAgrees, run, shot,
+  showPosition, shown, test, TILE, type, waitShown, walletBin, walletHome,
 } from "./support.mjs";
 
 const signal = (what, target) => execFileSync(process.env.STABLECOIN_E2E_SIGNAL, [what, target], { stdio: "pipe" });
@@ -155,6 +158,39 @@ test("interruptions: the protocol is frozen in the block that takes the mint", a
   await dismiss(app);
 });
 
+test("interruptions: another client uses the same fee payer just before the wallet sends", async (app) => {
+  await position(app);
+  const before = chainPosition(owner);
+  const payer = await backend(app, "backend.feePayerId");
+  await readyToMint(app, owner, 1000);
+  // The app has read the nonces and written its note. The module hasn't sent anything yet.
+  const held = spawn(process.env.STABLECOIN_E2E_SIGNAL, ["HOLD", "module"], { stdio: "ignore", env: environment });
+  const isHeld = new Promise((done) => held.on("exit", done));
+  await sleep(1000);
+  await click(app, "stableOperationSubmit");
+  await isHeld;
+  let transfer = "";
+  try {
+    transfer = execFileSync(walletBin, ["auth-transfer", "send", "--from", `Public/${payer}`, "--to", `Public/${process.env.STABLECOIN_E2E_PAYER}`, "--amount", "1"], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LEE_WALLET_HOME_DIR: walletHome, LEE_WALLET_PASSWORD: password, RISC0_DEV_MODE: "1" },
+    });
+    equal(chainPosition(owner).normalizedDebt, before.normalizedDebt, "chain: the mint wasn't sent yet");
+  } finally {
+    signal("CONT", "module");
+  }
+  console.log(`    ${/Transaction is included in block [0-9]+/.exec(transfer)}: the other client's`);
+  const seen = [];
+  const flow = await flowUntil(app, (now) => {
+    const says = `${now.state} ${(now.steps || [{}])[0].status} ${now.error}`;
+    if (seen.at(-1) !== says) seen.push(says);
+    return now.state === "done" || now.state === "failed";
+  }, "the mint to end");
+  console.log(`    the app said: ${seen.join(" | ")}`);
+  await shot(app, "same-fee-payer");
+  equal(flow.state, "done", `app: state (${flow.error})`);
+  once(before, chainPosition(owner), 1000);
+});
+
 test("interruptions: the sequencer pauses after the submission", async (app) => {
   await position(app);
   const before = chainPosition(owner);
@@ -221,6 +257,33 @@ test("interruptions: after a restart, the mint is still known and blocks another
   await showPosition(app, owner);
   await pageAgrees(app, owner);
   console.log(`    owner ${owner} debt ${chainPosition(owner).normalizedDebt}`);
+});
+
+test("interruptions: after a silent restart, nothing is sent before the mint is known again", async (app) => {
+  // The module doesn't answer the app's first questions.
+  signal("STOP", "module");
+  try {
+    if ((await shown(app, "stablecoinApp")) === null) await click(app, TILE, 60000);
+    await waitShown(app, "stablecoinApp", 60000);
+    await click(app, "walletConnectButton", 60000);
+    await type(app, "unlockWalletPasswordField", password);
+    await click(app, "unlockWalletButton");
+    await app.waitFor(async () => {
+      const says = await backend(app, "backend.recordsError");
+      if (says !== "records_unread") throw new Error(says);
+    }, { timeout: 90000, interval: 200, description: "the app to say that it can't tell" });
+    equal((await backend(app, "backend.flow")).state, undefined, "app: a transaction nobody could have read");
+    await shot(app, "silent-restart");
+  } finally {
+    signal("CONT", "module");
+  }
+  const flow = await flowUntil(app, (now) => now.state === "unknown", "the mint to be remembered", 180000);
+  equal(flow.kind, "mint", "app: what is remembered");
+  equal(await backend(app, "backend.recordsError"), "", "app: the notes");
+  signal("CONT", "sequencer");
+  const settled = await flowUntil(app, (now) => now.state !== "unknown", "the mint to settle");
+  equal(settled.state, "done", "app: the mint");
+  equal(settled.steps[0].transactionId, flow.steps[0].transactionId, "app: the transaction");
 });
 
 run();

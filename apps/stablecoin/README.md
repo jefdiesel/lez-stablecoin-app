@@ -11,6 +11,20 @@ arithmetic, and `token_module`, which finds and creates token accounts.
 It manages positions on **public** owner accounts only. A position on a private
 account can't be reached by anyone else, so its debt could never be cleared.
 
+## What it keeps on the device
+
+In plain text, in the settings file `Logos/StablecoinUI` of the user's configuration folder:
+
+- the warning margin;
+- for each combination of wallet file, program and network, named by a hash of the three, a
+  note about the transaction that isn't settled yet and about those the user stopped waiting
+  for: which action, the position's account, the fee payer, the token accounts and amounts,
+  the transaction id, the signers' nonces and the time it was sent.
+
+The amounts and accounts are public on the chain, but the note links them to this device and
+wallet. No key or password is in it. A note is removed when its transaction is settled. Damaged
+notes are kept under a name that starts with `damaged-`.
+
 ## Layout
 
 | Path | What |

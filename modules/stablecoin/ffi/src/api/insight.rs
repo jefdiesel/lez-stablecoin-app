@@ -478,6 +478,7 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
         "staysClose": !lowers_ratio && close_to_minimum,
         "warningMarginPercent": percent(U512::from(margin)),
         "allowanceText": duration(allowance),
+        "feePerMillisecond": engine.parameters.stability_fee_per_millisecond.to_string(),
     });
     preview["changed"] = json!(request
         .shown
@@ -509,6 +510,7 @@ fn differs(shown: &Value, now: &Value) -> bool {
         "/needsWarning",
         "/staysClose",
         "/warningMarginPercent",
+        "/feePerMillisecond",
     ]
     .iter()
     .all(|path| text(shown, path) == text(now, path));

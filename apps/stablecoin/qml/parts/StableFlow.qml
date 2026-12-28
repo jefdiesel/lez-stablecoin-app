@@ -124,10 +124,15 @@ StableCard {
     LogosText {
         Layout.fillWidth: true
         objectName: "stableFlowStopHint"
-        visible: root.unknown && root.flow.canStopWaiting === true
+        visible: root.running || root.unknown
         wrapMode: Text.WordWrap
         color: Theme.palette.textSecondary
-        text: qsTr("You can stop waiting for it. It can still go through after that, and the app can't take it back. As long as it hasn't, a new transaction for this position competes with it and only one of the two counts. Before the next action the app checks whether it went through.")
+        text: root.running ? qsTr("If there is no confirmation three minutes after it was sent, you can stop waiting for it.")
+            : (root.flow.mayBeIncluded === true
+                ? qsTr("The account has moved on since it was sent, so it may have gone through already. Compare the position's numbers.") + " " : "")
+            + (root.flow.canStopWaiting === true ? qsTr("You can stop waiting for it.")
+                : qsTr("Three minutes after it was sent you can stop waiting for it."))
+            + " " + qsTr("It can still go through after that, and the app can't take it back. While it waits, the network refuses another transaction from the same position or fee payer, adding collateral included. If the network lost it, a new one goes through.")
     }
 
     LogosButtonRow {

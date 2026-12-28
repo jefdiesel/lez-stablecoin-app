@@ -1,6 +1,7 @@
 #ifndef STABLECOIN_UI_BACKEND_H
 #define STABLECOIN_UI_BACKEND_H
 
+#include <functional>
 #include <memory>
 
 #include <QObject>
@@ -62,6 +63,7 @@ public slots:
     QVariantMap startOperation(QVariantMap request) override;
     void dismissFlow() override;
     void stopWaiting() override;
+    void setRecordsAside() override;
 
 private:
     void syncWalletState();
@@ -71,13 +73,19 @@ private:
     void checkCaughtUp();
     void forgetAwaited();
     // Where records of sent transactions of this wallet, program and network are kept.
+    // Empty while one of the three isn't known.
     QString recordKey() const;
-    static QVariantMap savedRecords(const QString& key);
-    static bool saveRecords(const QString& key, const QVariantMap& records);
-    void restoreFlow();
-    // Whether a transaction the user stopped waiting for has been settled since.
-    // Empty when not, otherwise why the action must not start yet.
-    QString checkGivenUp(const QString& ownerId);
+    // Fills in `records`, or says why it can't: records_unread or records_damaged.
+    static QString savedRecords(const QString& key, QVariantMap& records);
+    // Changes them for all running copies of the app at once. False if nothing was written.
+    static bool changeRecords(const QString& key, const std::function<bool(QVariantMap&)>& change);
+    static bool saveRecord(const QVariantMap& context, const QVariantMap& record);
+    // Takes up a transaction that isn't settled. Until this has worked, nothing is sent:
+    // not knowing of one is not the same as there being none. Tries again by itself.
+    bool readRecords();
+    void showEarlier(const QVariantMap& records);
+    // Drops transactions the user stopped waiting for that can't go through any more.
+    bool checkEarlier();
     QVariantMap signerNonces(const QVariantMap& context);
     // The request with the risk settings every read takes.
     QVariantMap withSettings(QVariantMap request) const;
@@ -100,6 +108,9 @@ private:
     QVariantMap m_accountNonces;
     QTimer m_catchUpTimer;
     int m_catchUpTries = 0;
+    // recordKey() once the records under it were read.
+    QString m_recordKey;
+    QTimer m_recordsTimer;
     // The open wallet's storage, empty when none can be used.
     QString m_flowWallet;
     // Created for a new position but not used yet.

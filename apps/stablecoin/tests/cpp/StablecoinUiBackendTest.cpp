@@ -14,7 +14,22 @@
 
 // The real backend, wallet controller and settings on a small fake chain. Every case is
 // about money: what is sent, how often, and what the user is told about it.
+extern QString walletSequencerAddress;
+extern int walletAccountsCreated;
+
 namespace {
+
+// The notes about sent transactions, as they are on the device.
+QMap<QString, QString> notes()
+{
+    QSettings store(QStringLiteral("Logos"), QStringLiteral("StablecoinUI"));
+    store.sync();
+    QMap<QString, QString> found;
+    for (const QString& key : store.allKeys())
+        if (key.contains(QStringLiteral("transactions/")))
+            found[key] = store.value(key).toString();
+    return found;
+}
 
 const QString ME = QStringLiteral("me");
 
@@ -32,6 +47,8 @@ struct App {
         }
         if (auto* timer = backend->findChild<QTimer*>(QStringLiteral("catchUp")))
             timer->setInterval(20);
+        if (auto* timer = backend->findChild<QTimer*>(QStringLiteral("records")))
+            timer->setInterval(20);
         QTRY_VERIFY(backend->positionsLoaded());
     }
     QString state() const { return backend->flow().value(QStringLiteral("state")).toString(); }
@@ -48,6 +65,7 @@ struct App {
     QVariantMap agreed(const char* operation, int collateral, int stablecoin)
     {
         QVariantMap request = question(operation, collateral, stablecoin);
+        request[QStringLiteral("earlier")] = earlier();
         request[QStringLiteral("shown")]
             = backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
         return request;
@@ -61,6 +79,8 @@ struct App {
             = backend->previewOperation(first).value(QStringLiteral("preview")).toMap();
         return request;
     }
+    int earlier() const { return int(backend->property("earlierTransactions").toList().size()); }
+    QString recordsError() const { return backend->property("recordsError").toString(); }
     QString start(const QVariantMap& request)
     {
         const QVariantMap result = backend->startOperation(request);
@@ -84,6 +104,8 @@ private slots:
     {
         QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).clear();
         logos = std::make_unique<LogosModules>();
+        walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
+        walletAccountsCreated = 0;
         chain().positions[ME] = { 300, 100 };
         chain().nonces = { { ME, 7 }, { QStringLiteral("payer"), 3 } };
     }
@@ -250,7 +272,11 @@ private slots:
         App app(*logos);
         app.start(app.agreed("mint", 0, 50));
         QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        const QVariantMap unaware = app.agreed("mint", 0, 50);
         QVERIFY(QMetaObject::invokeMethod(app.backend.get(), "stopWaiting"));
+        // The old one can still go through: not without the user knowing.
+        QCOMPARE(app.start(unaware), QStringLiteral("earlier_waiting"));
+        QCOMPARE(app.earlier(), 1);
         QCOMPARE(app.start(app.agreed("mint", 0, 50)), QString());
         QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
         chain().includePending();
@@ -285,6 +311,183 @@ private slots:
         chain().sequencerDown = false;
         chain().includePending();
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 5000);
+    }
+
+    // Second review, A. Between the app's read of the nonces and the moment the wallet
+    // picks its own, another client's transaction with the same fee payer lands.
+    void anotherTransactionJustBeforeTheSendDoesNotMakeOursDead_data()
+    {
+        QTest::addColumn<bool>("answered");
+        QTest::newRow("with a transaction ID") << true;
+        QTest::newRow("without an answer") << false;
+    }
+    void anotherTransactionJustBeforeTheSendDoesNotMakeOursDead()
+    {
+        QFETCH(bool, answered);
+        chain().includeAtOnce = false;
+        chain().beforeSend = [&] { ++chain().nonces[QStringLiteral("payer")]; };
+        if (!answered)
+            chain().callError = "timeout";
+        App app(*logos);
+        app.start(app.agreed("mint", 0, 50));
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        QTest::qWait(700);
+        QVERIFY2(app.state() == QStringLiteral("unknown"), qPrintable(app.state() + QLatin1Char(' ') + app.error()));
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QStringLiteral("operation_unresolved"));
+        chain().includePending();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), answered ? QStringLiteral("done") : QStringLiteral("failed"), 5000);
+        QCOMPARE(chain().positions[ME].debt, 150);
+    }
+
+    void ourOwnInclusionWithALateReceiptIsNotAReplacement()
+    {
+        chain().includeAtOnce = false;
+        App app(*logos);
+        app.start(app.agreed("mint", 0, 50));
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        chain().blocksPass = false;
+        chain().receiptsLag = true;
+        chain().includePending();
+        QTest::qWait(300);
+        QVERIFY2(app.state() != QStringLiteral("failed"), qPrintable(app.error()));
+        chain().receiptsLag = false;
+        chain().blocksPass = true;
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 5000);
+    }
+
+    // Second review, B: not finding the note is not the same as there being none.
+    void aNoteThatCannotBeFoundAtOnceStillBlocks_data()
+    {
+        QTest::addColumn<int>("failures");
+        QTest::addColumn<QString>("address");
+        QTest::newRow("the module's first answer fails") << 1 << QStringLiteral("http://127.0.0.1:1");
+        QTest::newRow("the address is spelled differently") << 0 << QStringLiteral("HTTP://localhost:1/");
+        QTest::newRow("no address yet") << 0 << QString();
+    }
+    void aNoteThatCannotBeFoundAtOnceStillBlocks()
+    {
+        QFETCH(int, failures);
+        QFETCH(QString, address);
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            app.start(app.agreed("mint", 0, 50));
+            QTRY_COMPARE(chain().accepted.size(), 1);
+            QTRY_VERIFY(!app.backend->flow().value(QStringLiteral("steps")).toList().value(0).toMap()
+                            .value(QStringLiteral("transactionId")).toString().isEmpty());
+        }
+        const auto before = notes();
+        QCOMPARE(before.size(), 1);
+        chain().programInfoFailures = failures;
+        walletSequencerAddress = address;
+        App again(*logos);
+        const QString refused = again.start(again.agreed("mint", 0, 50));
+        QVERIFY2(refused == QStringLiteral("records_unread") || refused == QStringLiteral("operation_unresolved"),
+                 qPrintable(QStringLiteral("started: ") + refused));
+        QCOMPARE(chain().accepted.size(), 1);
+        if (address.isEmpty()) {
+            QCOMPARE(again.recordsError(), QStringLiteral("records_unread"));
+            QCOMPARE(notes(), before);
+            return;
+        }
+        QTRY_COMPARE(again.state(), QStringLiteral("unknown"));
+        QCOMPARE(again.recordsError(), QString());
+        chain().includePending();
+        QTRY_COMPARE_WITH_TIMEOUT(again.state(), QStringLiteral("done"), 5000);
+        QCOMPARE(chain().positions[ME].debt, 150);
+    }
+
+    void damagedNotesBlockUntilTheUserDecidesAndAreKept_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::newRow("cut off") << QStringLiteral("{\"open\":{\"kind\":");
+        QTest::newRow("empty") << QString();
+        QTest::newRow("no steps") << QStringLiteral("{\"open\":{\"kind\":\"mint\",\"ownerId\":\"me\"}}");
+    }
+    void damagedNotesBlockUntilTheUserDecidesAndAreKept()
+    {
+        QFETCH(QString, text);
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            app.start(app.agreed("mint", 0, 50));
+            QTRY_COMPARE(chain().accepted.size(), 1);
+            QTest::qWait(50);
+        }
+        QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).setValue(notes().firstKey(), text);
+        chain().includePending();
+        App again(*logos);
+        QCOMPARE(again.start(again.agreed("mint", 0, 50)), QStringLiteral("records_damaged"));
+        QCOMPARE(chain().accepted.size(), 1);
+        QCOMPARE(notes().first(), text);
+        QVERIFY(QMetaObject::invokeMethod(again.backend.get(), "setRecordsAside"));
+        QCOMPARE(again.recordsError(), QString());
+        QCOMPARE(notes().size(), 1);
+        QVERIFY(notes().firstKey().startsWith(QStringLiteral("damaged-")));
+        QCOMPARE(notes().first(), text);
+        QCOMPARE(again.start(again.agreed("mint", 0, 10)), QString());
+    }
+
+    void aSecondCopyOfTheAppSeesWhatTheFirstSent()
+    {
+        chain().includeAtOnce = false;
+        App first(*logos);
+        App second(*logos);
+        QCOMPARE(first.start(first.agreed("mint", 0, 50)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        QTest::qWait(50);
+        const auto before = notes();
+        QCOMPARE(second.start(second.agreed("mint", 0, 50)), QStringLiteral("operation_unresolved"));
+        QCOMPARE(second.state(), QStringLiteral("unknown"));
+        QCOMPARE(notes(), before);
+        chain().includePending();
+        QTRY_COMPARE_WITH_TIMEOUT(first.state(), QStringLiteral("done"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(second.state(), QStringLiteral("done"), 5000);
+        QVERIFY(notes().isEmpty());
+    }
+
+    // Second review, C.
+    void aTransactionGivenUpOnStaysInSightUntilItIsSettled()
+    {
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            app.start(app.agreed("mint", 0, 50));
+            QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+            QVERIFY(QMetaObject::invokeMethod(app.backend.get(), "stopWaiting"));
+            QCOMPARE(app.earlier(), 1);
+            app.backend->refreshProtocol();
+            QCOMPARE(app.earlier(), 1);
+        }
+        App again(*logos);
+        QTRY_COMPARE(again.earlier(), 1);
+        const QVariantMap shown = again.backend->property("earlierTransactions").toList().first().toMap();
+        QCOMPARE(shown.value(QStringLiteral("ownerId")).toString(), ME);
+        QCOMPARE(shown.value(QStringLiteral("transactionId")).toString(), QStringLiteral("tx0"));
+        chain().includePending();
+        again.backend->refreshProtocol();
+        QCOMPARE(again.earlier(), 0);
+    }
+
+    // Second review, E.
+    void anAccountWhoseOpeningWasRefusedIsUsedAgain()
+    {
+        App app(*logos);
+        const QString owner = app.backend->prepareOwner();
+        const auto open = [&] {
+            QVariantMap request = app.question("open", 300, 0);
+            request[QStringLiteral("ownerId")] = owner;
+            request[QStringLiteral("shown")]
+                = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
+            return app.start(request);
+        };
+        chain().refuseNext = QStringLiteral("would_revert");
+        QCOMPARE(open(), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("failed"));
+        QCOMPARE(app.backend->prepareOwner(), owner);
+        QCOMPARE(open(), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 5000);
+        QVERIFY(app.backend->prepareOwner() != owner);
     }
 
     // Finding 7: the last transaction is in every read, but the position looks the same.

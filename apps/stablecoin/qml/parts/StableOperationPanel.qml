@@ -61,12 +61,31 @@ StableCard {
         return ""
     }
 
+    // What closing may burn. It grows with the fee at every read, and a new amount means a
+    // new trial by the wallet: so it is kept while that runs, and for a while after.
+    property string closingAmount: ""
+    property string closingDebt: ""
+    property double closingSince: 0
+    function renewClosing(force) {
+        // Not `closing`, which may not have followed yet.
+        if (root.operation !== "close" || !root.position.repay)
+            return
+        const debt = T.clean(root.standing.normalizedDebtAmount)
+        const old = Date.now() - root.closingSince > 90000 && previewer.tested
+        if (!force && !old && debt === root.closingDebt)
+            return
+        root.closingDebt = debt
+        root.closingSince = Date.now()
+        root.closingAmount = root.owes ? T.clean(root.position.repay.fullWithAllowance) : ""
+    }
+    onPositionChanged: renewClosing(false)
+
     // Built from the inputs only, so a refresh in the background doesn't clear a preview.
     readonly property string requestKey: {
         if (operation === "" || blocker !== "" || !position.ownerId)
             return ""
-        const amount = closing ? (owes ? position.repay.fullWithAllowance : "") : field.amount
-        if (!closing && (amount === "" || T.isZero(amount)))
+        const amount = closing ? closingAmount : field.amount
+        if ((!closing || owes) && (amount === "" || T.isZero(amount)))
             return ""
         const request = { operation: operation, ownerId: position.ownerId }
         if (closing || operation === "repay" || operation === "mint")
@@ -77,22 +96,14 @@ StableCard {
             request.userCollateralHoldingId = collateralHolding.id
         if (!usesCollateral && stablecoinHolding)
             request.userStablecoinHoldingId = stablecoinHolding.id
-        return JSON.stringify(request)
-    }
-
-    function requestFor(key) {
-        if (key === "")
-            return null
-        const request = JSON.parse(key)
         // Closing is shown as its first step: the full repayment, or without debt the
         // withdrawal of all collateral.
-        if (root.closing)
-            request.preview = root.owes
-                ? { operation: "repay", ownerId: request.ownerId,
-                    stablecoinAmount: root.position.repay.fullWithAllowance,
+        if (closing)
+            request.preview = owes
+                ? { operation: "repay", ownerId: position.ownerId, stablecoinAmount: closingAmount,
                     userStablecoinHoldingId: request.userStablecoinHoldingId }
-                : { operation: "withdraw", ownerId: request.ownerId, collateralAmount: root.standing.collateralAmount }
-        return request
+                : { operation: "withdraw", ownerId: position.ownerId, collateralAmount: standing.collateralAmount }
+        return JSON.stringify(request)
     }
 
     function submit() {
@@ -108,6 +119,7 @@ StableCard {
             }
             if (result.preview)
                 previewer.replace(result.preview)
+            root.renewClosing(true)
             root.startError = T.explain(result.error, result.reason)
         }, function(error) {
             root.starting = false
@@ -115,7 +127,7 @@ StableCard {
         })
     }
 
-    onOperationChanged: { field.clear(); startError = "" }
+    onOperationChanged: { field.clear(); startError = ""; renewClosing(true) }
 
     objectName: "stableOperation"
     title: T.operationTitle(operation)
@@ -124,7 +136,7 @@ StableCard {
         id: previewer
         backend: root.backend
         runtime: root.runtime
-        request: root.requestFor(root.requestKey)
+        request: root.requestKey === "" ? null : JSON.parse(root.requestKey)
     }
 
     LogosText {
@@ -236,6 +248,12 @@ StableCard {
         message: qsTr("This helps, but the ratio stays inside your warning margin of %1 points.").arg(previewer.preview ? T.group(previewer.preview.warningMarginPercent) : "")
     }
 
+    StableEarlier {
+        Layout.fillWidth: true
+        backend: root.backend
+        ownerId: T.clean(root.position.ownerId)
+    }
+
     LogosButtonRow {
         Layout.fillWidth: true
         stackOnPhone: false
@@ -252,7 +270,7 @@ StableCard {
                 variant: LogosButton.Variant.Primary
                 text: T.operationTitle(root.operation)
                 // Not before the wallet has tried it out.
-                enabled: !root.busy && !root.starting && root.blocker === "" && previewer.ready
+                enabled: !root.busy && root.backend !== null && T.clean(root.backend.recordsError) === "" && !root.starting && root.blocker === "" && previewer.ready
                     && (root.closing || previewer.preview.changesNothing !== true)
                 onClicked: root.submit()
             }

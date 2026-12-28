@@ -15,10 +15,11 @@ Newest last. Each entry is what was decided and why.
    exception is drawing: a bar and a chart read percentages as floating point to
    place pixels, and the exact text is beside them.
 4. **The module uses the program's own arithmetic.** Previews, maximums and
-   projections call `stablecoin_core`. Maximums are first divided out and then
-   confirmed with the program's own health check, so rounding cannot make the module
-   offer an amount the program refuses at that snapshot. Another client or the
-   administrator can still change the state before the transaction lands.
+   projections call `stablecoin_core`. A maximum is divided out and rounded down.
+   Tests compare it with the program's own check, for that amount and one more. At
+   runtime it is not checked again by itself: the preview of the amount does that,
+   and after it the wallet's dry run. Another client or the administrator can still
+   change the state before the transaction lands.
 5. **The button suggests an amount with a margin; the limit is only named.** The exact
    maximum is true now and can be too much a moment later, because the fee accrues
    until the transaction lands. So the limit the app names is the one that still
@@ -103,25 +104,46 @@ Newest last. Each entry is what was decided and why.
 22. **"Unknown" is an outcome of its own.** The wallet can accept a transaction and still
     report an error, or nothing in time. Only errors that are certain to come before
     sending count as "not sent". Everything else is unknown, and no other action starts
-    until the chain settles it. The record is stored before the transaction is sent, so
-    it survives a restart of the app.
-23. **A receipt or the nonces settle an unknown transaction.** A transaction is valid for
-    one nonce of each signer, and transactions don't expire. With an id, the receipt
-    decides. A nonce that moved while no receipt for the id exists means that another
-    transaction took the place. Without an id, a moved nonce shows only that the
-    transaction isn't waiting any more; the app then says to compare the position.
-24. **Waiting can be stopped, with a warning.** A sequencer can lose its queue, and then
-    no nonce ever moves. After three minutes the user can stop waiting. The app keeps the
-    old transaction in mind: while its nonce is unused, each later action warns that the
-    old one may still go through.
-25. **The preview is redone at the click.** If the verdict, a warning or the maximum
-    changed, or a ratio moved by more than 1 part in 10,000, the new preview is shown and
-    nothing is sent. The tolerance is there because the fee moves the ratio every second.
-26. **Check and send are not atomic.** The wallet picks the nonce when it sends, and
-    `lez_core` has no way to name it. Another client's transaction that lands in the
-    moment between the last check and the send is not noticed. The program's own checks
-    still apply, and a repayment still can't burn more than was agreed to.
+    until the chain settles it. A note is stored before the transaction is sent, so it
+    survives a restart of the app.
+23. **A receipt settles a transaction; without one, the nonces of its signers do.** A
+    transaction is valid for one nonce of each signer and doesn't expire. The wallet picks
+    the nonces when it sends and doesn't report them, so the app reads them before and again
+    after the wallet answered, and keeps the later ones. Those can be too high, never too
+    low. Too high means that the app waits longer than it must; too low would declare a
+    transaction dead that still waits. Once a nonce is past them, the app waits for three
+    more blocks before it believes that no receipt will come, because state and receipts
+    needn't appear together. With an id the transaction was then replaced. Without one, the
+    app can only say that it isn't waiting any more. A nonce *lower* than before means
+    another network or one that started over: the app says so, and keeps the note.
+24. **Waiting can be stopped, with a warning that stays.** A sequencer can lose its queue,
+    and then no nonce ever moves. Three minutes after sending the user can stop waiting, and
+    the app says so from the start. Beside every later action it then names the old
+    transaction and says that it can still go through, until its nonce is used. An action
+    from a page that didn't show this is refused once. A rescue is not promised: LEZ
+    keeps one waiting transaction per account and nonce, the first it saw, so while the old
+    one waits the sequencer refuses a new one from the same position or fee payer.
+25. **The preview is redone at the click.** If the verdict, a warning, the amounts, the
+    minimum ratio or the stability fee changed, or the ratio moved by more than 1 part in
+    10,000, the new preview is shown and nothing is sent. The tolerance is there because the
+    fee moves the ratio all the time.
+26. **Check and send are not atomic.** Between the preview at the click and the moment the
+    wallet picks the nonce lie the module's reads and the wallet's simulation: up to
+    seconds, and more on a slow connection. `lez_core` has no way to name the nonce, so
+    another transaction of the same position that lands in that window is not noticed before
+    sending. What the wallet simulates is the state it sees, the program's own checks still
+    apply, and a repayment can't burn more than was agreed to. What the app concludes
+    afterwards doesn't depend on that window (23).
 27. **A number that could mean two things is refused.** "1,5" is not 15. Commas are
     accepted only as complete groups of three digits.
 28. **Amounts owed are never shortened.** Debt, shortfalls and burns are shown in full.
     Other amounts are shortened, except where a before and after would look the same.
+29. **Not being able to read the notes is not the same as having none.** A note belongs to a
+    wallet, a program and a network. While one of the three isn't known, or the notes can't be
+    read, nothing can be sent and the app tries again. The address of the network is compared
+    in one spelling. Damaged notes block until the user says that they checked their
+    positions; they are then kept under another name. A note that isn't settled is never
+    overwritten, and a lock keeps two running copies of the app apart.
+30. **The preview of a closing holds still.** The amount to burn grows with the fee, and each
+    new amount needs a new trial by the wallet. It is renewed when the debt changed otherwise,
+    after a refusal at the click, and at most every 90 seconds once the trial has answered.

@@ -32,6 +32,7 @@ struct FakeChain {
         QString step;
         QString owner;
         int nonce = 0;
+        int payerNonce = 0;
         int amount = 0;
         QString id;
     };
@@ -53,6 +54,16 @@ struct FakeChain {
     std::string callError;
     bool sequencerDown = false;
     bool receiptsUnavailable = false;
+    // Receipts stay "pending" although the state has moved on.
+    bool receiptsLag = false;
+    // The height, one higher at every question while blocks pass.
+    int block = 100;
+    bool blocksPass = true;
+    // Runs when the wallet is about to pick its nonces: what other clients do just then.
+    std::function<void()> beforeSend;
+    // The wallet refuses the next transaction with this, having sent nothing.
+    QString refuseNext;
+    int programInfoFailures = 0;
     // Reads show the chain as it was when this was set.
     bool readsAreOld = false;
     QMap<QString, Position> oldPositions;
@@ -106,10 +117,18 @@ struct FakeChain {
         };
         if (sequencerDown)
             return refuse(QStringLiteral("submission_unknown"));
+        if (beforeSend)
+            beforeSend();
+        if (!refuseNext.isEmpty()) {
+            const QString code = refuseNext;
+            refuseNext.clear();
+            return refuse(code);
+        }
+        const int payerNonce = nonces.value(QStringLiteral("payer"));
         for (const Sent& other : pending)
-            if (other.owner == owner && other.nonce == nonces.value(owner))
+            if ((other.owner == owner && other.nonce == nonces.value(owner)) || other.payerNonce == payerNonce)
                 return refuse(QStringLiteral("submission_unknown"));
-        const Sent sent { step, owner, nonces.value(owner), amount,
+        const Sent sent { step, owner, nonces.value(owner), payerNonce, amount,
                           QStringLiteral("tx%1").arg(accepted.size()) };
         accepted << sent;
         receipts[sent.id] = QStringLiteral("pending");
@@ -159,7 +178,14 @@ struct FakeStablecoinModule {
                  { QStringLiteral("status"), position.debt == 0 ? QStringLiteral("no_debt")
                        : ratio < chain->minimumRatio ? QStringLiteral("below_minimum") : QStringLiteral("healthy") } };
     }
-    QVariantMap programInfo() { return ok(QStringLiteral("programIdHex"), QStringLiteral("program")); }
+    QVariantMap programInfo()
+    {
+        if (chain->programInfoFailures > 0) {
+            --chain->programInfoFailures;
+            return {};
+        }
+        return ok(QStringLiteral("programIdHex"), QStringLiteral("program"));
+    }
     QVariantMap protocolState()
     {
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
@@ -219,6 +245,7 @@ struct FakeStablecoinModule {
     {
         if (chain->receiptsUnavailable) return failed(QStringLiteral("receipt_unavailable"));
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
+        if (chain->receiptsLag) return ok(QStringLiteral("transactionStatus"), QStringLiteral("pending"));
         return ok(QStringLiteral("transactionStatus"),
                   chain->receipts.value(request.value(QStringLiteral("transactionId")).toString(), QStringLiteral("pending")));
     }
@@ -275,13 +302,20 @@ struct FakeTokenModule {
 };
 
 struct FakeLezCore {
+    FakeChain* chain;
+    int get_current_block_height()
+    {
+        if (chain->sequencerDown)
+            return 0;
+        return chain->blocksPass ? ++chain->block : chain->block;
+    }
     QString account_id_to_base58(const QString& id) { return id; }
     QString account_id_from_base58(const QString& id) { return QStringLiteral("hex-") + id; }
 };
 
 struct LogosModules {
     FakeChain chain;
-    FakeLezCore lez_core;
+    FakeLezCore lez_core { &chain };
     FakeTokenModule token_module { &chain };
     FakeStablecoinModule stablecoin_module { &chain };
 };

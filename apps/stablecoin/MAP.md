@@ -56,7 +56,7 @@ actually tested is recorded in the README, not here.
 | 08 Risk display and warning | Healthy or not, no numbers | Ratio, minimum, margin; configurable warning margin and its default | **Yes.** Never the word "safe": the distance to the minimum is named instead |
 | 09 Errors, simulation, reverts | Named errors while a plan is built. The wallet simulates before it submits and refuses what would revert, but says only "FFI error 26" | The rule behind that number; an included revert; a transaction whose fate is unknown | **Part.** After an error 26 the module repeats the simulation, which names the rule. A dry run before the click covers the first step, the wallet's own simulation the later ones. A rule the program does not name stays a number. Receipts come from the sequencer; without a sequencer that gives them, the outcome is reported as unknown |
 | 10 Liquidated position | Nothing, and the program has no liquidation | All of it | **No** |
-| 11 Tests | Unit tests and a journey test against a wallet double | UI tests; tests against a sequencer | **Part.** Open, mint, repay in full and close, deposit, partial repayment and withdrawal, the limits, and interruptions: another client, an included revert, a paused sequencer, a restarted app. No recovery test |
+| 11 Tests | Unit tests and a journey test against a wallet double | UI tests; tests against a sequencer | **Part.** PENDING_RUN |
 
 ## Not in the demo, and what each needs
 

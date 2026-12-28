@@ -147,7 +147,7 @@ export function equal(actual, expected, what) {
 
 // ---- both ---
 
-const TILE = "sidebar.app.stablecoin_ui";
+export const TILE = "sidebar.app.stablecoin_ui";
 
 export async function openApp(app) {
   if ((await shown(app, "stablecoinApp")) === null) await click(app, TILE, 60000);

@@ -34,6 +34,9 @@ struct Signers {
     int nonce = 7;
     bool readable = true;
     bool writable = true;
+    // One higher at every read, while blocks pass.
+    int block = 1;
+    bool blocksPass = true;
     QVariantMap record;
 };
 
@@ -44,8 +47,11 @@ OperationFlow::Calls calls(std::function<QVariantMap(const QString&)> submit,
     if (!signers)
         signers = &still;
     return { [signers](const QVariantMap&) {
+                if (signers->blocksPass)
+                    ++signers->block;
                 return QVariantMap { { QStringLiteral("status"), signers->readable ? QStringLiteral("ok") : QStringLiteral("error") },
-                                     { QStringLiteral("nonces"), QVariantMap { { QStringLiteral("owner"), QString::number(signers->nonce) } } } };
+                                     { QStringLiteral("nonces"), QVariantMap { { QStringLiteral("owner"), QString::number(signers->nonce) } } },
+                                     { QStringLiteral("block"), signers->block } };
              },
              [signers](const QVariantMap&, const QVariantMap& record) {
                  if (signers->writable)
@@ -178,7 +184,7 @@ private slots:
         flow.pollMilliseconds = 5;
         flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
         QTRY_VERIFY(!atSend.isEmpty());
-        QCOMPARE(atSend.value(QStringLiteral("nonces")).toMap().value(QStringLiteral("owner")).toString(), QStringLiteral("7"));
+        QCOMPARE(atSend.value(QStringLiteral("before")).toMap().value(QStringLiteral("owner")).toString(), QStringLiteral("7"));
         QTRY_COMPARE(signers.record.value(QStringLiteral("transactionId")).toString(), QStringLiteral("mint"));
         outcome = QStringLiteral("applied");
         QTRY_COMPARE(state(flow), QStringLiteral("done"));
@@ -230,7 +236,8 @@ private slots:
         QTRY_COMPARE(state(flow), QStringLiteral("done"));
     }
 
-    void aLowerNonceIsAnotherChain()
+    // It says nothing about the transaction: the note stays, and so does the wait.
+    void aLowerNonceIsAnotherChainAndKeepsTheRecord()
     {
         Signers signers;
         OperationFlow flow(calls(unknownResult, [](const QString&) { return QVariantMap(); }, &signers));
@@ -238,7 +245,41 @@ private slots:
         flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
         QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
         signers.nonce = 2;
+        signers.blocksPass = false;
+        QTest::qWait(120);
+        QVERIFY(error(flow) != QStringLiteral("other_chain"));
+        signers.blocksPass = true;
         QTRY_COMPARE(error(flow), QStringLiteral("other_chain"));
+        QCOMPARE(state(flow), QStringLiteral("unknown"));
+        QVERIFY(!signers.record.isEmpty());
+        signers.nonce = 7;
+        QTRY_VERIFY(error(flow) != QStringLiteral("other_chain"));
+        signers.nonce = 8;
+        QTRY_COMPARE(error(flow), QStringLiteral("outcome_unreadable"));
+        QVERIFY(signers.record.isEmpty());
+    }
+
+    // The app died between sending and reading the nonces again.
+    void aRecordWithoutLaterNoncesTakesTheFirstItReads()
+    {
+        Signers signers;
+        {
+            OperationFlow flow(calls([&](const QString& step) { signers.readable = false; return ok(step); },
+                                     [](const QString&) { return receipt(QStringLiteral("pending")); }, &signers));
+            flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+            QTRY_VERIFY(!signers.record.value(QStringLiteral("transactionId")).toString().isEmpty());
+            QVERIFY(signers.record.value(QStringLiteral("nonces")).toMap().isEmpty());
+        }
+        signers.readable = true;
+        signers.nonce = 8;
+        OperationFlow flow(calls(unknownResult, [](const QString&) { return receipt(QStringLiteral("pending")); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.restore(signers.record);
+        QTest::qWait(300);
+        QCOMPARE(state(flow), QStringLiteral("unknown"));
+        QVERIFY(flow.value().value(QStringLiteral("mayBeIncluded")).toBool());
+        signers.nonce = 9;
+        QTRY_COMPARE(error(flow), QStringLiteral("transaction_replaced"));
     }
 
     // Whoever comes back later decides about the rest.

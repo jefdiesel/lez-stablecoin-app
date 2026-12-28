@@ -34,6 +34,10 @@ Item {
         property string behindOwnerId: ""
         property bool behindExpired: false
         property string holdingsError: ""
+        property string recordsError: ""
+        property var earlierTransactions: []
+        property int setAside: 0
+        function setRecordsAside() { ++setAside }
         property var unreadAccounts: []
         property string warningMarginPercent: "20"
         property var flow: ({})
@@ -126,6 +130,8 @@ Item {
             fake.behindOwnerId = ""
             fake.behindExpired = false
             fake.holdingsError = ""
+            fake.recordsError = ""
+            fake.earlierTransactions = []
             fake.refusal = null
             fake.projections = 0
             fake.stopped = 0
@@ -321,6 +327,55 @@ Item {
             compare(fake.started.operation, "close")
         }
 
+        // The fee raises the amount at every read. The wallet's trial can take longer.
+        function test_a_refresh_does_not_restart_the_trial_of_a_closing() {
+            open()
+            press("stableManage")
+            press("stableAction_close")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            const asked = fake.asked.length
+            const rows = fake.positions.map(function(row) { return Object.assign({}, row, { repay: { full: "1002", fullWithAllowance: "1003", allowanceText: "2 minutes" } }) })
+            fake.positions = rows
+            wait(500)
+            compare(fake.asked.length, asked)
+            verify(shown("stableOperationSubmit").enabled)
+            // Refused at the click, it asks with the amount of now.
+            fake.refusal = { status: "error", error: "preview_changed", preview: preview(true, "") }
+            press("stableOperationSubmit")
+            tryVerify(function() { return fake.asked.length > asked })
+            compare(fake.asked[fake.asked.length - 1].stablecoinAmount, "1003")
+        }
+
+        function test_an_earlier_transaction_is_named_beside_the_button() {
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            compare(shown("stableEarlierNotice"), null)
+            fake.earlierTransactions = [{ kind: "mint", ownerId: "riskyOwner", transactionId: "abcdefabcdefabcdefabcdef" }]
+            wait(30)
+            verify(shown("stableEarlierNotice").title.indexOf("this position can still go through") > 0)
+            shown("stableAmount").text = "10"
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            press("stableOperationSubmit")
+            compare(fake.started.earlier, 1)
+        }
+
+        function test_damaged_notes_switch_every_action_off_until_the_user_decides() {
+            fake.recordsError = "records_damaged"
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            shown("stableAmount").text = "10"
+            tryVerify(function() { return fake.asked.length > 0 })
+            wait(50)
+            verify(!shown("stableOperationSubmit").enabled)
+            verify(shown("stableRecordsNotice").message.indexOf("damaged") > 0)
+            press("stableRecordsAside")
+            compare(fake.setAside, 1)
+            fake.recordsError = ""
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+        }
+
         function test_closing_without_debt_previews_the_withdrawal() {
             const row = fake.position("healthyOwner", "no_debt", undefined)
             row.standing.normalizedDebtAmount = "0"
@@ -409,13 +464,18 @@ Item {
             verify(says.indexOf("othing after") < 0 && says.indexOf("changed nothing") < 0, says)
             compare(shown("stableFlowDismiss"), null)
             compare(shown("stableFlowStop"), null)
+            verify(shown("stableFlowStopHint").text.indexOf("Three minutes after it was sent you can stop") === 0)
             app.show("position", "riskyOwner")
             wait(50)
             for (const name of ["deposit", "repay", "mint", "withdraw", "close"])
                 verify(!shown("stableAction_" + name).enabled, name)
             fake.flow = Object.assign({}, fake.flow, { canStopWaiting: true })
             wait(50)
-            verify(shown("stableFlowStopHint").text.indexOf("only one of the two counts") > 0)
+            verify(shown("stableFlowStopHint").text.indexOf("refuses another transaction") > 0)
+            verify(shown("stableFlowStopHint").text.indexOf("may have gone through already") < 0)
+            fake.flow = Object.assign({}, fake.flow, { mayBeIncluded: true })
+            wait(50)
+            verify(shown("stableFlowStopHint").text.indexOf("may have gone through already") > 0)
             press("stableFlowStop")
             compare(fake.stopped, 1)
         }

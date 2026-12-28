@@ -180,6 +180,12 @@ ColumnLayout {
                         .arg(T.group(previewer.preview.after.marginPercent)).arg(T.group(previewer.preview.warningMarginPercent)) : ""
             }
 
+            StableEarlier {
+                Layout.fillWidth: true
+                backend: root.backend
+                ownerId: root.ownerId
+            }
+
             LogosButtonRow {
                 Layout.fillWidth: true
                 stackOnPhone: false
@@ -196,7 +202,7 @@ ColumnLayout {
                         variant: LogosButton.Variant.Primary
                         text: mint.amount === "" || T.isZero(mint.amount) ? qsTr("Lock collateral") : qsTr("Lock and mint")
                         // Not before the wallet has tried it out.
-                        enabled: !root.busy && !root.starting && previewer.ready
+                        enabled: !root.busy && root.backend !== null && T.clean(root.backend.recordsError) === "" && !root.starting && previewer.ready
                         onClicked: {
                             const owner = root.ownerId
                             root.startError = ""

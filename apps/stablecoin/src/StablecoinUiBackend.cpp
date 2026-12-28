@@ -1,11 +1,16 @@
 #include "StablecoinUiBackend.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -25,6 +30,7 @@ constexpr int CATCH_UP_TRIES = 10;
 // Longer than the module can take for one submission: a minute of reads at most, two
 // minutes for the wallet to simulate and send, and as long again to name a refusal.
 constexpr int SUBMIT_TIMEOUT_MILLISECONDS = 320000;
+constexpr int LOCK_MILLISECONDS = 5000;
 const QString DEFAULT_MARGIN = QStringLiteral("20");
 
 QString text(const QVariantMap& map, const char* key)
@@ -60,6 +66,28 @@ QString savedWarningMargin()
 {
     const QString saved = settings().value(QStringLiteral("warningMarginPercent")).toString();
     return isMargin(saved) ? saved : DEFAULT_MARGIN;
+}
+
+// One spelling for a sequencer's address, so that a record is found again.
+QString networkName(const QString& address)
+{
+    const QUrl url = QUrl::fromUserInput(address.trimmed());
+    QString host = url.host().toLower();
+    if (host.isEmpty())
+        return {};
+    if (host == QStringLiteral("localhost") || host == QStringLiteral("::1"))
+        host = QStringLiteral("127.0.0.1");
+    const QString scheme = url.scheme().toLower();
+    QString path = url.path();
+    while (path.endsWith(QLatin1Char('/')))
+        path.chop(1);
+    return QStringLiteral("%1://%2:%3%4").arg(scheme, host)
+        .arg(url.port(scheme == QStringLiteral("https") ? 443 : 80)).arg(path);
+}
+
+QString recordId(const QVariantMap& record)
+{
+    return text(record.value(QStringLiteral("context")).toMap(), "recordId");
 }
 
 // What a submission came to. The wallet, or the call to it, can fail after the
@@ -117,21 +145,22 @@ void StablecoinUiBackend::onContextReady()
             this, &StablecoinUiBackend::syncWalletState);
     m_flow = std::make_unique<OperationFlow>(OperationFlow::Calls {
         [this](const QVariantMap& context) { return signerNonces(context); },
-        [](const QVariantMap& context, const QVariantMap& record) {
-            const QString key = text(context, "recordKey");
-            QVariantMap records = savedRecords(key);
-            if (record.isEmpty())
-                records.remove(QStringLiteral("open"));
-            else
-                records[QStringLiteral("open")] = record;
-            return saveRecords(key, records);
-        },
+        &StablecoinUiBackend::saveRecord,
         [this](const QString& step, QVariantMap& request) { return submitStep(step, request); },
         [this](const QString& id) {
             return m_logos->stablecoin_module.transactionStatus({ { QStringLiteral("transactionId"), id } });
         } });
     m_flow->setParent(this);
-    connect(m_flow.get(), &OperationFlow::changed, this, [this] { setFlow(m_flow->value()); });
+    connect(m_flow.get(), &OperationFlow::changed, this, [this] {
+        const QVariantMap flow = m_flow->value();
+        setFlow(flow);
+        // An account whose opening was refused can still take the next one.
+        static const QStringList maybeUsed { QStringLiteral("outcome_unreadable"), QStringLiteral("transaction_replaced") };
+        if (text(flow, "kind") == QStringLiteral("open") && text(flow, "state") == QStringLiteral("failed")
+            && flow.value(QStringLiteral("current")).toInt() == 0 && !maybeUsed.contains(text(flow, "error"))
+            && text(flow.value(QStringLiteral("steps")).toList().value(0).toMap(), "status") == QStringLiteral("failed"))
+            m_unusedOwner = text(flow, "ownerId");
+    });
     connect(m_flow.get(), &OperationFlow::settled, this,
             [this](const QString& ownerId, const QVariantMap& nonces) {
         // Included or replaced, the transaction moved the owner's nonce past this one.
@@ -157,6 +186,11 @@ void StablecoinUiBackend::onContextReady()
     m_catchUpTimer.setInterval(CATCH_UP_MILLISECONDS);
     m_catchUpTimer.setSingleShot(true);
     connect(&m_catchUpTimer, &QTimer::timeout, this, &StablecoinUiBackend::refreshProtocol);
+    m_recordsTimer.setParent(this);
+    m_recordsTimer.setObjectName(QStringLiteral("records"));
+    m_recordsTimer.setInterval(CATCH_UP_MILLISECONDS);
+    m_recordsTimer.setSingleShot(true);
+    connect(&m_recordsTimer, &QTimer::timeout, this, &StablecoinUiBackend::readRecords);
     syncWalletState();
     m_walletController->start();
 }
@@ -270,8 +304,12 @@ void StablecoinUiBackend::syncWalletState()
         m_flowWallet = wallet;
         m_flow->suspend();
         forgetAwaited();
+        m_recordKey.clear();
+        m_recordsTimer.stop();
+        setRecordsError({});
+        setEarlierTransactions({});
         if (ready)
-            QTimer::singleShot(0, this, &StablecoinUiBackend::restoreFlow);
+            QTimer::singleShot(0, this, &StablecoinUiBackend::readRecords);
     }
     if (ready == m_wasReady && state.sessionRevision == m_shownSession)
         return;
@@ -306,23 +344,53 @@ void StablecoinUiBackend::forgetAwaited()
 
 QString StablecoinUiBackend::recordKey() const
 {
-    const QVariantMap program = m_logos->stablecoin_module.programInfo();
-    if (m_flowWallet.isEmpty() || text(program, "programIdHex").isEmpty())
+    const QString address = networkName(m_walletController->state().sequencerAddress);
+    if (m_flowWallet.isEmpty() || address.isEmpty())
         return {};
-    const QString chain = QStringList { m_flowWallet, text(program, "programIdHex"),
-                                        m_walletController->state().sequencerAddress }.join(QLatin1Char('\n'));
+    const QString file = QFileInfo(m_flowWallet).canonicalFilePath();
+    const QString wallet = file.isEmpty() ? QDir::cleanPath(m_flowWallet) : file;
+    const QString program = text(m_logos->stablecoin_module.programInfo(), "programIdHex");
+    if (program.isEmpty())
+        return {};
+    const QString chain = QStringList { wallet, program, address }.join(QLatin1Char('\n'));
     return QStringLiteral("transactions/")
         + QString::fromLatin1(QCryptographicHash::hash(chain.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
-QVariantMap StablecoinUiBackend::savedRecords(const QString& key)
+QString StablecoinUiBackend::savedRecords(const QString& key, QVariantMap& records)
 {
-    return QJsonDocument::fromJson(settings().value(key).toString().toUtf8()).object().toVariantMap();
+    QSettings store = settings();
+    store.sync();
+    if (store.status() != QSettings::NoError)
+        return QStringLiteral("records_unread");
+    records.clear();
+    if (!store.contains(key))
+        return {};
+    const QString damaged = QStringLiteral("records_damaged");
+    QJsonParseError error;
+    const QJsonDocument saved = QJsonDocument::fromJson(store.value(key).toString().toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError || !saved.isObject())
+        return damaged;
+    records = saved.object().toVariantMap();
+    if (records.contains(QStringLiteral("open"))
+        && !OperationFlow::isRecord(records.value(QStringLiteral("open")).toMap()))
+        return damaged;
+    for (const QVariant& entry : records.value(QStringLiteral("givenUp")).toList())
+        if (!OperationFlow::isRecord(entry.toMap()))
+            return damaged;
+    return {};
 }
 
-bool StablecoinUiBackend::saveRecords(const QString& key, const QVariantMap& records)
+bool StablecoinUiBackend::changeRecords(const QString& key, const std::function<bool(QVariantMap&)>& change)
 {
     if (key.isEmpty())
+        return false;
+    // Another copy of the app may be doing the same.
+    const QDir folder = QFileInfo(settings().fileName()).absoluteDir();
+    folder.mkpath(QStringLiteral("."));
+    QLockFile lock(folder.filePath(QStringLiteral("StablecoinUI.transactions.lock")));
+    QVariantMap records;
+    if (!lock.tryLock(LOCK_MILLISECONDS) || !savedRecords(key, records).isEmpty() || !change(records))
         return false;
     QSettings store = settings();
     if (records.isEmpty())
@@ -334,13 +402,64 @@ bool StablecoinUiBackend::saveRecords(const QString& key, const QVariantMap& rec
     return store.status() == QSettings::NoError;
 }
 
-void StablecoinUiBackend::restoreFlow()
+bool StablecoinUiBackend::saveRecord(const QVariantMap& context, const QVariantMap& record)
 {
-    if (m_flowWallet.isEmpty() || m_flow->isRunning() || m_flow->isUnknown())
-        return;
-    const QVariantMap open = savedRecords(recordKey()).value(QStringLiteral("open")).toMap();
-    if (!open.isEmpty())
+    const QString open = QStringLiteral("open");
+    return changeRecords(text(context, "recordKey"), [&](QVariantMap& records) {
+        const bool own = !records.contains(open)
+            || recordId(records.value(open).toMap()) == text(context, "recordId");
+        if (record.isEmpty()) {
+            if (own)
+                records.remove(open);
+            return true;
+        }
+        // One that isn't settled is never overwritten.
+        if (own)
+            records[open] = record;
+        return own;
+    });
+}
+
+bool StablecoinUiBackend::readRecords()
+{
+    const QString wallet = m_flowWallet;
+    if (wallet.isEmpty())
+        return false;
+    const QString key = recordKey();
+    // The module's answer lets other calls in.
+    if (wallet != m_flowWallet)
+        return false;
+    QVariantMap records;
+    const QString problem = key.isEmpty() ? QStringLiteral("records_unread") : savedRecords(key, records);
+    m_recordKey = problem.isEmpty() ? key : QString();
+    setRecordsError(problem);
+    if (!problem.isEmpty()) {
+        m_recordsTimer.start();
+        return false;
+    }
+    const QVariantMap open = records.value(QStringLiteral("open")).toMap();
+    if (!open.isEmpty() && !m_flow->isRunning() && !m_flow->isUnknown())
         m_flow->restore(open);
+    showEarlier(records);
+    return true;
+}
+
+void StablecoinUiBackend::setRecordsAside()
+{
+    if (recordsError() != QStringLiteral("records_damaged"))
+        return;
+    const QString key = recordKey();
+    if (key.isEmpty())
+        return;
+    QSettings store = settings();
+    store.setValue(QStringLiteral("damaged-%1-%2").arg(key).arg(QDateTime::currentMSecsSinceEpoch()),
+                   store.value(key));
+    store.sync();
+    if (store.status() != QSettings::NoError)
+        return;
+    store.remove(key);
+    store.sync();
+    readRecords();
 }
 
 QVariantMap StablecoinUiBackend::signerNonces(const QVariantMap& context)
@@ -350,41 +469,62 @@ QVariantMap StablecoinUiBackend::signerNonces(const QVariantMap& context)
     QVariantList ids { text(context, "ownerId") };
     if (const QString payer = text(context, "feePayerId"); !ids.contains(payer))
         ids << payer;
-    return m_logos->stablecoin_module.accountNonces({ { QStringLiteral("accountIds"), ids } });
+    QVariantMap result = m_logos->stablecoin_module.accountNonces({ { QStringLiteral("accountIds"), ids } });
+    result[QStringLiteral("block")] = m_logos->lez_core.get_current_block_height();
+    return result;
 }
 
-QString StablecoinUiBackend::checkGivenUp(const QString& ownerId)
+void StablecoinUiBackend::showEarlier(const QVariantMap& records)
 {
-    const QString key = recordKey();
-    QVariantMap records = savedRecords(key);
-    QVariantList kept;
-    QString result;
+    QVariantList shown;
     for (const QVariant& entry : records.value(QStringLiteral("givenUp")).toList()) {
         const QVariantMap record = entry.toMap();
-        if (text(record, "ownerId") != ownerId) {
-            kept << record;
-            continue;
-        }
+        shown << QVariantMap { { QStringLiteral("kind"), text(record, "kind") },
+                               { QStringLiteral("ownerId"), text(record, "ownerId") },
+                               { QStringLiteral("transactionId"), text(record, "transactionId") } };
+    }
+    setEarlierTransactions(shown);
+}
+
+bool StablecoinUiBackend::checkEarlier()
+{
+    const QString key = m_recordKey;
+    QVariantMap records;
+    if (key.isEmpty() || !savedRecords(key, records).isEmpty())
+        return false;
+    const QString givenUp = QStringLiteral("givenUp");
+    const QVariantList entries = records.value(givenUp).toList();
+    if (entries.isEmpty()) {
+        showEarlier(records);
+        return true;
+    }
+    // By record: true if it can't be waiting any more, or the record completed.
+    QVariantMap checked;
+    for (const QVariant& entry : entries) {
+        QVariantMap record = entry.toMap();
         const QVariantMap now = signerNonces(record.value(QStringLiteral("context")).toMap());
         if (text(now, "status") != QStringLiteral("ok"))
-            return QStringLiteral("account_read_failed");
-        const QVariantMap nonces = record.value(QStringLiteral("nonces")).toMap();
-        const bool settled = std::any_of(nonces.keyBegin(), nonces.keyEnd(), [&](const QString& id) {
-            return nonces.value(id) != now.value(QStringLiteral("nonces")).toMap().value(id);
-        });
-        if (settled)
-            result = QStringLiteral("earlier_transaction");
-        else
-            kept << record;
+            return false;
+        const bool past = OperationFlow::isPast(record, now.value(QStringLiteral("nonces")).toMap());
+        checked[recordId(record)] = past ? QVariant(true) : QVariant(record);
     }
-    if (result.isEmpty())
-        return {};
-    if (kept.isEmpty())
-        records.remove(QStringLiteral("givenUp"));
-    else
-        records[QStringLiteral("givenUp")] = kept;
-    saveRecords(key, records);
-    return result;
+    const bool saved = changeRecords(key, [&](QVariantMap& current) {
+        QVariantList kept;
+        for (const QVariant& entry : current.value(givenUp).toList()) {
+            const QVariant found = checked.value(recordId(entry.toMap()), entry);
+            if (found.typeId() != QMetaType::Bool)
+                kept << found;
+        }
+        if (kept.isEmpty())
+            current.remove(givenUp);
+        else
+            current[givenUp] = kept;
+        records = current;
+        return true;
+    });
+    if (saved && key == m_recordKey)
+        showEarlier(records);
+    return saved;
 }
 
 void StablecoinUiBackend::stopWaiting()
@@ -392,12 +532,16 @@ void StablecoinUiBackend::stopWaiting()
     const QVariantMap record = m_flow->stopWaiting();
     if (record.isEmpty())
         return;
-    const QString key = text(record.value(QStringLiteral("context")).toMap(), "recordKey");
-    QVariantMap records = savedRecords(key);
-    records.remove(QStringLiteral("open"));
-    records[QStringLiteral("givenUp")]
-        = records.value(QStringLiteral("givenUp")).toList() << QVariant(record);
-    saveRecords(key, records);
+    const QString open = QStringLiteral("open");
+    const QString givenUp = QStringLiteral("givenUp");
+    changeRecords(text(record.value(QStringLiteral("context")).toMap(), "recordKey"), [&](QVariantMap& records) {
+        if (recordId(records.value(open).toMap()) == recordId(record))
+            records.remove(open);
+        records[givenUp] = records.value(givenUp).toList() << QVariant(record);
+        return true;
+    });
+    // Shows it as an earlier one, or takes it up again if it couldn't be written down.
+    readRecords();
     refreshProtocol();
 }
 
@@ -428,7 +572,8 @@ void StablecoinUiBackend::refreshProtocol()
         setProtocol(state.value(QStringLiteral("protocol")).toMap());
     const QVariantMap listed = m_logos->stablecoin_module.positions(withSettings({}));
     setPositionsError(text(listed, "error"));
-    if (text(listed, "status") == QStringLiteral("ok")) {
+    const bool read = text(listed, "status") == QStringLiteral("ok");
+    if (read) {
         setPositions(listed.value(QStringLiteral("positions")).toList());
         // The module names them in hex; everything else here is base58.
         QVariantList unread;
@@ -436,10 +581,13 @@ void StablecoinUiBackend::refreshProtocol()
             unread << m_logos->lez_core.account_id_to_base58(account.toString());
         setUnreadAccounts(unread);
         m_accountNonces = listed.value(QStringLiteral("accountNonces")).toMap();
-        setPositionsLoaded(true);
     }
     checkCaughtUp();
+    checkEarlier();
     readHoldings();
+    // Last: until the token accounts are read, an empty list isn't "no tokens".
+    if (read && m_walletController->state().canSubmit())
+        setPositionsLoaded(true);
 }
 
 void StablecoinUiBackend::checkCaughtUp()
@@ -507,6 +655,9 @@ QString StablecoinUiBackend::prepareOwner()
     // protocol could never clear its debt.
     // The wallet names a new account in hex. Positions are listed in base58, and the view
     // matches the two.
+    for (const QVariant& position : positions())
+        if (text(position.toMap(), "ownerId") == m_unusedOwner)
+            m_unusedOwner.clear();
     if (m_unusedOwner.isEmpty()) {
         const QString created = m_walletController->createAccount(true);
         if (!created.isEmpty())
@@ -641,14 +792,25 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     const QString owner = text(request, "ownerId");
     if (owner.isEmpty())
         return errorResult(QStringLiteral("bad_request"));
+    // Again now: another copy of the app may have sent something since.
+    if (!readRecords())
+        return errorResult(recordsError().isEmpty() ? QStringLiteral("wallet_unavailable") : recordsError());
+    if (m_flow->isRunning() || m_flow->isUnknown())
+        return errorResult(QStringLiteral("operation_unresolved"));
 
     // The user agreed to what the preview showed. Ask again now: somebody else may have
     // changed the position, or the administrator the rules.
     const QVariantMap shown = request.take(QStringLiteral("shown")).toMap();
+    const int told = request.take(QStringLiteral("earlier")).toInt();
     QVariantMap question = request.take(QStringLiteral("preview")).toMap();
     if (question.isEmpty())
         question = request;
-    const QString earlier = checkGivenUp(owner);
+    // Neither may it be started without knowing of one that can still go through.
+    if (!checkEarlier())
+        return errorResult(QStringLiteral("account_read_failed"));
+    const int waiting = int(earlierTransactions().size());
+    const QString earlier = waiting > told ? QStringLiteral("earlier_waiting")
+        : waiting < told ? QStringLiteral("earlier_transaction") : QString();
     question[QStringLiteral("shown")] = shown;
     const QVariantMap answer = previewOperation(question);
     if (text(answer, "status") != QStringLiteral("ok"))
@@ -677,9 +839,9 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     request = withSettings(request);
     request.remove(QStringLiteral("dryRun"));
     request[QStringLiteral("feePayerId")] = m_walletController->state().feePayerId;
-    request[QStringLiteral("recordKey")] = recordKey();
+    request[QStringLiteral("recordKey")] = m_recordKey;
     // The reads above let other calls in.
-    if (m_flow->isRunning() || m_flow->isUnknown() || m_flowWallet.isEmpty())
+    if (m_flow->isRunning() || m_flow->isUnknown() || m_recordKey.isEmpty())
         return errorResult(QStringLiteral("operation_running"));
     if (owner == m_unusedOwner)
         m_unusedOwner.clear();
