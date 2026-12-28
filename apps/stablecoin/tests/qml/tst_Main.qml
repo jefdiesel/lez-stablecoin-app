@@ -87,7 +87,15 @@ Item {
         function module(name) { return backendReady ? fake : null }
         function model(name, model) { return null }
         function isViewModuleReady(name) { return backendReady }
-        function watch(result, success, failure) { success(result) }
+        // While `holding`, answers wait here instead of arriving at once.
+        property bool holding: false
+        property var held: []
+        function watch(result, success, failure) {
+            if (holding)
+                held.push(function() { success(result) })
+            else
+                success(result)
+        }
     }
 
     Component {
@@ -103,6 +111,7 @@ Item {
 
         function init() {
             logos.backendReady = true
+            logos.holding = false
             fake.isWalletOpen = true
             fake.flow = {}
             fake.asked = []
@@ -306,6 +315,42 @@ Item {
             press("stableOpenSubmit")
             compare(fake.started.ownerId, "newOwner")
             compare(fake.started.stablecoinAmount, "1500")
+        }
+
+        function mintHint() {
+            let item = shown("stableOpenMint")
+            while (item && item.hint === undefined)
+                item = item.parent
+            return item.hint
+        }
+
+        // The limit for one amount must not show beside another, not even when its answer
+        // arrives late.
+        function test_a_late_answer_does_not_bring_back_an_old_limit() {
+            const limited = function(most) {
+                const answer = { status: "ok", preview: preview(true, "") }
+                answer.preview.mint.suggested = most
+                return answer
+            }
+            open()
+            press("stableOpenPosition")
+            fake.answer = limited("39999")
+            shown("stableOpenCollateral").text = "60000"
+            tryVerify(function() { return mintHint().indexOf("39,999") >= 0 })
+
+            shown("stableOpenCollateral").text = "60001"
+            compare(mintHint().indexOf("39,999"), -1)
+            logos.held = []
+            logos.holding = true
+            tryVerify(function() { return logos.held.length > 0 })
+            const late = logos.held[0]
+            shown("stableOpenCollateral").text = "40000"
+            late()
+            compare(mintHint().indexOf("39,999"), -1)
+
+            logos.holding = false
+            fake.answer = limited("26666")
+            tryVerify(function() { return mintHint().indexOf("26,666") >= 0 })
         }
 
         function test_frozen_stops_new_positions_and_says_so() {

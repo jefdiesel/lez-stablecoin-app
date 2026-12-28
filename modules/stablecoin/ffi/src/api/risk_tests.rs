@@ -531,6 +531,22 @@ fn the_maximum_with_margin_keeps_the_margin() {
     }
 }
 
+// A mint that keeps the margin but falls short of the minimum debt is not suggested.
+#[test]
+fn nothing_is_suggested_below_the_minimum_debt() {
+    let mut e = protocol(ONE * 3 / 2, ONE, ONE);
+    e.parameters.minimum_debt_amount = 1_000;
+    // 1,600 supports 1,066 at 150% and 941 at 170%.
+    let limits = [
+        overview(e.clone(), held(1_600, 0))["mint"].clone(),
+        preview(e, held(0, 0), "open", (1_600, 0))["mint"].clone(),
+    ];
+    for limit in limits {
+        assert_eq!(limit["suggested"], "1066");
+        assert_eq!(limit["withMargin"], "0");
+    }
+}
+
 fn overview(e: Engine, h: Holdings) -> Value {
     position_overview(PositionOverviewRequest {
         stablecoin_program_id: account_id_hex(PROGRAM),
