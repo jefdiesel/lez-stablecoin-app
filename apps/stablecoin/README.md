@@ -53,9 +53,11 @@ scripts/test-apps.sh stablecoin    # C++ sequence tests and QML tests
 ```
 
 `tests/positions.mjs` drives the running app through the QML inspector against that local
-chain: open, mint, open with a mint, a refused mint, a full repayment that is short, and
-repay in full and close. After each step it reads the chain with the `wallet` command,
-not through the app. Start a Basecamp with the inspector, with `basecamp.env`, then:
+chain: open, mint, open with a mint, deposit, repay a part, withdraw, a refused mint, a
+full repayment that is short, and repay in full and close. After each operation it compares
+the page with the chain, read with the `wallet` command and not through the app. Then it
+submits the limits the app names, and sends one unit more straight to the program with
+`tests/local-direct.sh`, which must refuse it. It expects a fresh chain. Start a Basecamp with the inspector, with `basecamp.env`, then:
 
 ```bash
 nix build .#test-framework -o result-mcp

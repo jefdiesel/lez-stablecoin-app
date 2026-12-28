@@ -24,13 +24,14 @@ Newest last. Each entry is what was decided and why.
    holds two minutes from now. A position at that limit falls below the minimum within
    minutes to hours from the fee alone, so there is no "Max" for minting and
    withdrawing: "Suggest" fills in what keeps the user's warning margin. An amount
-   between the named limit and the exact one is blocked with an explanation: the program would take it now, but
-   might refuse it on arrival and still charge the network fee. On small positions
-   the two are equal, because the fee of two minutes is far below one unit.
+   between the named limit and the exact one is blocked with an explanation: the
+   program would take it now, but might refuse it on arrival and still charge the
+   network fee. On small positions the two are equal, because the fee of two minutes
+   is far below one unit.
 6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the
    minimum round down. Debt, the redemption price, the minimum ratio, the fee and the
-   redemption rate round up. So the app never shows a position as safer than it is. Shortened amounts are cut, not
-   rounded, and the copy button gives the whole value.
+   redemption rate round up. So the app never shows a position as safer than it is.
+   Shortened amounts are cut, not rounded, and the copy button gives the whole value.
 7. **The warning margin is in percentage points above the minimum,** 20 by default,
    set on the Protocol page and stored on the device. An operation warns only when it
    lowers the ratio into that margin: adding collateral never asks for caution.

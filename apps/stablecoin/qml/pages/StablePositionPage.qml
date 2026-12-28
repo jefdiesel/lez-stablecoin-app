@@ -160,7 +160,7 @@ ColumnLayout {
                     full: T.clean(root.standing.redemptionPriceAtMinimumText)
                 }
                 StableValue {
-                    visible: root.standing.status !== "no_debt"
+                    visible: root.standing.status !== "no_debt" && root.standing.status !== "below_minimum"
                     label: qsTr("Rise that would take")
                     value: T.percent(root.standing.redemptionPriceRisePercent)
                 }

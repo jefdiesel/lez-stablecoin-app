@@ -44,12 +44,12 @@ actually tested is recorded in the README, not here.
 | 03 List of positions | Reads one position when given its owner; health as yes or no | Finding positions; ratio and margin as numbers; the private path | **Part.** Public accounts of the open wallet |
 | 04 Recovery from seed | Nothing | All of it | **No** |
 | 05 Protocol state | Parameters, accumulator, redemption price and rate, frozen flag; market price inside the rate quote | Annualised rate and fee; feed age while the feed is fresh; explanations | **Yes** |
-| 06 Preview | Nothing. Plans are built without telling the caller the result | Preview for each operation; price at the minimum; fee estimate; the snapshot it is for | **Yes,** if the wallet's dry run returns the fee as its source suggests |
+| 06 Preview | Nothing. Plans are built without telling the caller the result | Preview for each operation; price at the minimum; fee estimate; the snapshot it is for | **Yes.** The fee is for the first transaction of a sequence. None is shown when that first one creates the stablecoin holding |
 | 07 Projection | Current state at the clock account's time only | Projection over a horizon; time until the minimum | **Yes** |
 | 08 Risk display and warning | Healthy or not, no numbers | Ratio, minimum, margin; configurable warning margin and its default | **Yes** |
 | 09 Errors, simulation, reverts | Named errors while a plan is built. The wallet simulates before it submits | The wallet's reason is dropped (`wallet_submission_failed`); nothing reports an included revert | **Part.** Reason passed through; receipts read from the sequencer; view re-read after each step |
 | 10 Liquidated position | Nothing, and the program has no liquidation | All of it | **No** |
-| 11 Tests | Unit tests and a journey test against a wallet double | UI tests; tests against a sequencer | **Part.** Open, mint, repay in full and close. No recovery test |
+| 11 Tests | Unit tests and a journey test against a wallet double | UI tests; tests against a sequencer | **Part.** Open, mint, repay in full and close. Also deposit, partial repayment and withdrawal, and the limits. No recovery test |
 
 ## Not in the demo, and what each needs
 
