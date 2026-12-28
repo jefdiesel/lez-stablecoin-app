@@ -449,6 +449,61 @@ Item {
             const says = T.explain("outcome_unreadable", "")
             verify(says.indexOf("probably") > 0 && says.indexOf("may still go through") > 0, says)
         }
+        // Seen live: the payer was known again and named two lines above, the refusal stayed.
+        function test_an_unread_payer_is_no_longer_reported_once_it_is_read_data() {
+            return [{ tag: "open", opening: true }, { tag: "mint", opening: false }]
+        }
+        function test_an_unread_payer_is_no_longer_reported_once_it_is_read(data) {
+            fake.answer = { status: "ok", preview: preview(true, "") }
+            open()
+            const submit = data.opening ? "stableOpenSubmit" : "stableOperationSubmit"
+            const error = data.opening ? "stableOpenError" : "stableOperationError"
+            if (data.opening) {
+                press("stableOpenPosition")
+                shown("stableOpenCollateral").text = "3000"
+            } else {
+                press("stableManage")
+                press("stableAction_mint")
+                shown("stableAmount").text = "100"
+            }
+            tryVerify(function() { return shown(submit).enabled })
+            fake.feePayerId = ""
+            fake.refusal = { status: "error", error: "fee_payer_unread" }
+            press(submit)
+            verify(shown(error).message.indexOf("didn't answer") > 0)
+            fake.feePayerId = "payer"
+            tryVerify(function() { return shown(error) === null })
+            // Any other refusal says something the payer doesn't change.
+            fake.refusal = { status: "error", error: "wallet_unavailable" }
+            press(submit)
+            verify(shown(error) !== null)
+            fake.feePayerId = "another"
+            wait(50)
+            verify(shown(error) !== null)
+            fake.feePayerId = "payer"
+        }
+
+        // A refusal has no numbers for afterwards.
+        function test_a_refusal_without_an_outcome_breaks_nothing_data() {
+            return [{ tag: "open", opening: true }, { tag: "withdraw", opening: false }]
+        }
+        function test_a_refusal_without_an_outcome_breaks_nothing(data) {
+            failOnWarning(/TypeError/)
+            const refused = Object.assign(preview(false, "insufficient_locked_collateral"), { needsWarning: false })
+            delete refused.after
+            fake.answer = { status: "ok", preview: refused }
+            open()
+            if (data.opening) {
+                press("stableOpenPosition")
+                shown("stableOpenCollateral").text = "3000"
+            } else {
+                press("stableManage")
+                press("stableAction_withdraw")
+                shown("stableAmount").text = "9000"
+            }
+            tryVerify(function() { return shown(data.opening ? "stableOpenError" : "stableOperationError") !== null })
+        }
+
         function test_the_advice_goes_the_right_way_data() {
             return [{ tag: "a repayment that will be too small", operation: "repay", code: "repayment_too_small", says: "little more" },
                     { tag: "a mint", operation: "mint", code: "position_undercollateralized", says: "little less" },

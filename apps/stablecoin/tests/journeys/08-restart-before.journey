@@ -6,6 +6,8 @@ check stablePositionCard :: visible
 press stableAction_mint
 type stableAmount 10000000000000000000
 check stableOperationSubmit :: enabled === true
+# The chain has just been restarted, and a balance the app could not read is asked for again.
+expect stablecoinApp :: backend.feePayerId !== ""
 press stableOperationSubmit
 expect stablecoinApp :: backend.flow.kind === "mint" && backend.flow.steps[0].status === "pending" && backend.flow.steps[0].transactionId.length > 40
 look sent

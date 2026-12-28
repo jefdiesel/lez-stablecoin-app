@@ -28,6 +28,19 @@ ColumnLayout {
     readonly property var stablecoinHolding: backend && backend.stablecoinHoldings.length > 0 ? backend.stablecoinHoldings[0] : null
     property string ownerId: ""
     property string startError: ""
+
+    // The refusal was that nobody had read who pays the fee. It is out of date once that is known.
+    property bool payerUnread: false
+    Connections {
+        target: root.backend
+        function onFeePayerIdChanged() {
+            if (!root.payerUnread || T.clean(root.backend.feePayerId) === "")
+                return
+            root.payerUnread = false
+            root.startError = ""
+        }
+    }
+
     property bool preparing: false
     property bool starting: false
     // Minting then would make a second account for a stablecoin the user may already hold.
@@ -184,7 +197,7 @@ ColumnLayout {
                 shown: previewer.preview !== null && previewer.preview.allowed && previewer.preview.needsWarning === true
                 severity: LogosNotice.Warning
                 title: qsTr("This leaves little margin")
-                message: previewer.preview && previewer.preview.after.marginPercent
+                message: previewer.preview && previewer.preview.after && previewer.preview.after.marginPercent
                     ? qsTr("The ratio would be %1 points above the minimum, inside your warning margin of %2. The fee and the redemption price can use that up without you doing anything.")
                         .arg(T.group(previewer.preview.after.marginPercent)).arg(T.group(previewer.preview.warningMarginPercent)) : ""
             }
@@ -215,6 +228,7 @@ ColumnLayout {
                         onClicked: {
                             const owner = root.ownerId
                             root.startError = ""
+                            root.payerUnread = false
                             root.starting = true
                             root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
                                 root.starting = false
@@ -225,6 +239,7 @@ ColumnLayout {
                                 if (result.preview)
                                     previewer.replace(result.preview)
                                 root.startError = T.refusal("open", result)
+                                root.payerUnread = T.clean(result.error) === "fee_payer_unread"
                             }, function(error) {
                                 root.starting = false
                                 root.startError = String(error)

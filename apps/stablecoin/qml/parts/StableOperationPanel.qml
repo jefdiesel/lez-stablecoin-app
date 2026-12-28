@@ -30,6 +30,19 @@ StableCard {
     // A transaction on its way, or one nobody knows the outcome of.
     readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
     property string startError: ""
+
+    // The refusal was that nobody had read who pays the fee. It is out of date once that is known.
+    property bool payerUnread: false
+    Connections {
+        target: root.backend
+        function onFeePayerIdChanged() {
+            if (!root.payerUnread || T.clean(root.backend.feePayerId) === "")
+                return
+            root.payerUnread = false
+            root.startError = ""
+        }
+    }
+
     // The refusal was about the amount to close with, and the app takes a new one itself.
     property bool renewing: false
     readonly property string unreadHoldings: backend && T.clean(backend.holdingsError) !== ""
@@ -120,6 +133,7 @@ StableCard {
         if (root.starting)
             return
         root.startError = ""
+        root.payerUnread = false
         root.renewing = false
         root.starting = true
         root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
@@ -134,6 +148,7 @@ StableCard {
             // And once more with the next read: this one can be from before the click.
             root.closingSince = 0
             root.startError = T.refusal(root.operation, result)
+            root.payerUnread = T.clean(result.error) === "fee_payer_unread"
             root.renewing = root.closing && result.preview !== undefined
                 && (result.preview.allowed !== true || T.clean(result.preview.violationLater) !== "")
         }, function(error) {
@@ -142,7 +157,7 @@ StableCard {
         })
     }
 
-    onOperationChanged: { field.clear(); startError = ""; renewing = false; renewClosing(true) }
+    onOperationChanged: { field.clear(); startError = ""; payerUnread = false; renewing = false; renewClosing(true) }
 
     objectName: "stableOperation"
     title: T.operationTitle(operation)
@@ -254,7 +269,7 @@ StableCard {
         shown: previewer.preview !== null && previewer.preview.allowed && previewer.preview.needsWarning === true
         severity: LogosNotice.Warning
         title: qsTr("This leaves little margin")
-        message: previewer.preview && previewer.preview.after.marginPercent
+        message: previewer.preview && previewer.preview.after && previewer.preview.after.marginPercent
             ? qsTr("The ratio would be %1 points above the minimum, inside your warning margin of %2. The fee and the redemption price can use that up without you doing anything.")
                 .arg(T.group(previewer.preview.after.marginPercent)).arg(T.group(previewer.preview.warningMarginPercent)) : ""
     }
