@@ -23,7 +23,7 @@ LogosFormField {
 
     Layout.fillWidth: true
     help: invalid ? "" : hint
-    error: invalid ? qsTr("Enter a whole number, digits only.") : ""
+    error: invalid ? qsTr("Enter a whole number, like 1234567 or 1,234,567. There are no fractions of a unit.") : ""
 
     RowLayout {
         spacing: Theme.spacing.small

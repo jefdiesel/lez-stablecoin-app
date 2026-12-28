@@ -69,7 +69,9 @@ ColumnLayout {
         shown: root.connected && root.backend.behindOwnerId !== ""
         severity: LogosNotice.Warning
         title: qsTr("The list doesn't show your last transaction yet")
-        message: qsTr("It went through. Your positions are being read again.")
+        message: root.connected && root.backend.behindExpired === true
+            ? qsTr("It is settled, but every read since then is from before it. The app keeps trying.")
+            : qsTr("It is settled. Your positions are being read again.")
     }
     LogosNotice {
         Layout.fillWidth: true
@@ -139,7 +141,7 @@ ColumnLayout {
         rightActions: [
             LogosButton {
                 objectName: "stableOpenFirst"
-                visible: root.connected && root.backend.positionsLoaded && root.backend.behindOwnerId === ""
+                visible: root.connected && root.backend.positionsLoaded && (root.backend.behindOwnerId === "" || root.backend.behindExpired === true)
                 variant: LogosButton.Variant.Primary
                 text: qsTr("Open a position")
                 enabled: root.openAction !== null && root.openAction.allowed === true

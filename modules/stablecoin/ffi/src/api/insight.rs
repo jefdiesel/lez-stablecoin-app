@@ -27,8 +27,8 @@ use super::{
         ClosingStep, Future, Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
         MAXIMUM_HORIZON_MILLISECONDS,
     },
-    OperationPreviewRequest, PositionOverviewRequest, PositionProjectionRequest,
-    ProtocolStateRequest, StablecoinApiError, StablecoinResult,
+    ClosingStepRequest, OperationPreviewRequest, PositionOverviewRequest,
+    PositionProjectionRequest, ProtocolStateRequest, StablecoinApiError, StablecoinResult,
 };
 use crate::AccountRead;
 
@@ -174,8 +174,21 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         now.saturating_sub(updated)
             >= stablecoin_core::math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS
     };
+    // Changes whenever something a projection depends on does.
+    let revision = [
+        parameters.minimum_collateralization_ratio,
+        parameters.stability_fee_per_millisecond,
+        engine.fee.accumulated_rate_at_last_accrual,
+        engine.redemption.redemption_rate_per_millisecond,
+        engine.redemption.redemption_price_at_last_update,
+        u128::from(engine.redemption.last_updated_at),
+    ]
+    .map(|value| value.to_string())
+    .join("/");
     Ok(json!({
         "snapshot": snapshot(now),
+        "programId": program.to_string(),
+        "revision": revision,
         "isFrozen": parameters.is_frozen,
         "redemptionPrice": prices.redemption_price.to_string(),
         "redemptionPriceText": decimal_up(prices.redemption_price),
@@ -239,6 +252,8 @@ fn maximum(
         "withMargin": with_margin.amount.min(suggested.amount).to_string(),
         "marginPercent": percent(U512::from(warning_margin)),
         "limit": suggested.limit.code(),
+        // Whether the fee alone takes a position at the limit below the minimum.
+        "feeErodesLimit": engine.parameters.stability_fee_per_millisecond > FIXED_POINT_ONE,
         "allowanceMilliseconds": allowance.to_string(),
         "allowanceText": duration(allowance),
     }))
@@ -403,7 +418,13 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
         Some(_) => None,
         None => {
             let later = outcome(&engine, before, operation, now.saturating_add(allowance))?;
-            later.violation.or_else(|| too_small(&later))
+            // The fee can make a repayment cost more than the holding has by then.
+            let unpaid = balance_needed(&request, &engine, operation, later.burned)?
+                .filter(|balance| balance.needed > balance.amount);
+            later
+                .violation
+                .or_else(|| too_small(&later))
+                .or(unpaid.map(|balance| balance.error))
         }
     };
     let minimum = engine.parameters.minimum_collateralization_ratio;
@@ -438,7 +459,7 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
     } else {
         Value::Null
     };
-    Ok(json!({
+    let mut preview = json!({
         "mint": mint,
         "operation": request.operation,
         "snapshot": snapshot(now),
@@ -453,9 +474,54 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
             && result.after.is_some_and(|after| after.normalized_debt == 0),
         "shortBy": text(short),
         "needsWarning": lowers_ratio && close_to_minimum,
+        // A deposit or repayment that helps, and still leaves less than the margin.
+        "staysClose": !lowers_ratio && close_to_minimum,
         "warningMarginPercent": percent(U512::from(margin)),
         "allowanceText": duration(allowance),
-    }))
+    });
+    preview["changed"] = json!(request
+        .shown
+        .as_ref()
+        .is_some_and(|shown| differs(shown, &preview)));
+    Ok(preview)
+}
+
+/// Whether a preview says something else than the one the user was `shown`. The ratio
+/// moves with every millisecond of fee, so only a change of more than a ten thousandth
+/// of it counts. Everything else must be the same.
+fn differs(shown: &Value, now: &Value) -> bool {
+    let text = |preview: &Value, path: &str| match preview.pointer(path) {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    };
+    let same = [
+        "/operation",
+        "/before/collateralAmount",
+        "/before/normalizedDebtAmount",
+        "/after/collateralAmount",
+        "/after/status",
+        "/after/minimumRatio",
+        "/allowed",
+        "/violation",
+        "/violationLater",
+        "/clearsDebt",
+        "/needsWarning",
+        "/staysClose",
+        "/warningMarginPercent",
+    ]
+    .iter()
+    .all(|path| text(shown, path) == text(now, path));
+    let ratio = |preview| {
+        let ratio = text(preview, "/after/ratio");
+        (!ratio.is_empty()).then(|| U512::from_str_radix(&ratio, 10).unwrap_or(U512::MAX))
+    };
+    let same_ratio = match (ratio(shown), ratio(now)) {
+        (None, None) => true,
+        (Some(shown), Some(now)) => shown.abs_diff(now) <= now / U512::from(10_000_u32),
+        _ => false,
+    };
+    !(same && same_ratio)
 }
 
 fn balance_needed(
@@ -563,21 +629,42 @@ pub fn position_projection(request: PositionProjectionRequest) -> StablecoinResu
 /// The next transaction of "repay in full and close": `repay`, `withdraw` or `close`,
 /// with its amount.
 ///
+/// `isExpected` is false when this isn't the step the caller expects, or when clearing
+/// the debt already costs more than the `maximumBurn` the user agreed to. Somebody else
+/// changed the position then, and nothing may be sent for it. A repayment never
+/// authorizes more than `maximumBurn`.
+///
 /// # Errors
 /// If there is no position, an account cannot be read, or the cost overflows.
-pub fn next_closing_step(request: PositionOverviewRequest) -> StablecoinResult {
+pub fn next_closing_step(request: ClosingStepRequest) -> StablecoinResult {
     let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let owner = parse_account_id(&request.owner_id)?;
     let held = holdings(&validated_position(program, owner, &request.position)?);
     let engine = engine(program, &request.engine)?;
     let now = clock_timestamp(&request.clock)?;
     let allowance = allowance(request.allowance_milliseconds.as_ref())?;
-    let (step, amount) = match closing_step(&engine, held, now, allowance)? {
-        ClosingStep::Repay { maximum } => ("repay", maximum),
-        ClosingStep::Withdraw { amount } => ("withdraw", amount),
-        ClosingStep::Close => ("close", 0),
+    let agreed = optional(request.maximum_burn.as_ref(), u128::MAX, parse_u128)?;
+    let (step, amount, affordable) = match closing_step(&engine, held, now, allowance)? {
+        ClosingStep::Repay { maximum } => {
+            let cost = payoff(&engine, held, now)?;
+            (
+                "repay",
+                maximum.min(agreed),
+                cost.is_some_and(|cost| cost <= agreed),
+            )
+        }
+        ClosingStep::Withdraw { amount } => ("withdraw", amount, true),
+        ClosingStep::Close => ("close", 0, true),
     };
-    Ok(json!({"step": step, "amount": amount.to_string()}))
+    let expected = request
+        .expected_step
+        .as_deref()
+        .is_none_or(|expected| expected == step);
+    Ok(json!({
+        "step": step,
+        "amount": amount.to_string(),
+        "isExpected": expected && affordable,
+    }))
 }
 
 /// Whether an account's state at the stablecoin program is a position, for finding

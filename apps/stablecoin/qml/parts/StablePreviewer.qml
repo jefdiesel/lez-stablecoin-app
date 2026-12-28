@@ -20,6 +20,10 @@ QtObject {
     property bool estimating: false
     // The request that `preview` answers. Only that one may be submitted.
     property var answered: null
+    // Set once the wallet has answered as well, whatever it said.
+    property bool tested: false
+    readonly property bool ready: answered !== null && tested && preview !== null
+        && preview.allowed === true && !preview.violationLater
     readonly property bool loading: request !== null && answered === null && error === ""
 
     property int serial: 0
@@ -35,6 +39,7 @@ QtObject {
         root.fee = ""
         root.feeNote = ""
         root.estimating = false
+        root.tested = false
         if (root.request && root.backend && root.runtime)
             delay.restart()
         else
@@ -66,12 +71,31 @@ QtObject {
         }
     }
 
+    // What startOperation takes: the request, and what the user saw when they agreed.
+    function agreed() {
+        return Object.assign({}, root.answered, { shown: root.preview })
+    }
+
+    // The answer startOperation gave instead of sending, in place of the one shown.
+    function replace(preview) {
+        const asked = root.request
+        ++root.serial
+        root.preview = preview
+        root.answered = asked
+        root.error = ""
+        root.reason = ""
+        root.tested = false
+        if (preview.allowed)
+            root.askFee(asked, root.serial)
+    }
+
     function askFee(asked, serial) {
         root.estimating = true
         root.runtime.watch(root.backend.estimateFee(asked), function(result) {
             if (serial !== root.serial)
                 return
             root.estimating = false
+            root.tested = true
             if (result.status !== "ok") {
                 root.feeNote = result.error === "estimate_unavailable"
                     ? qsTr("The first transaction gives your account a stablecoin balance. Its fee can't be estimated.")
@@ -89,8 +113,11 @@ QtObject {
             if (root.fee !== "" && result.transactions !== "1")
                 root.feeNote = qsTr("The fee is for the first of %1 transactions; the others have fees of their own.").arg(result.transactions)
         }, function() {
-            if (serial === root.serial)
-                root.estimating = false
+            if (serial !== root.serial)
+                return
+            root.estimating = false
+            root.tested = true
+            root.feeNote = qsTr("The wallet didn't answer, so the fee is unknown.")
         })
     }
 }

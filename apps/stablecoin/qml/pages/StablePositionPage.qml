@@ -31,9 +31,13 @@ ColumnLayout {
 
     readonly property var standing: position ? position.standing : ({})
     readonly property var actions: position ? position.actions : ({})
-    readonly property bool busy: backend && backend.flow.state === "running"
+    // A transaction on its way, or one nobody knows the outcome of.
+    readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
     // Its last transaction was applied, but the numbers here don't show it yet.
     readonly property bool behind: backend !== null && ownerId !== "" && backend.behindOwnerId === ownerId
+    // Reading has gone on long enough. Say so, and stop standing in the way: every action
+    // is checked against the chain again before it is sent.
+    readonly property bool waiting: behind && backend.behindExpired !== true
     readonly property bool unread: backend !== null
         && (backend.positionsError !== "" || Array.from(backend.unreadAccounts).indexOf(ownerId) >= 0)
     // Missing from the list is not proof of a close. A confirmed close that a later read
@@ -75,15 +79,17 @@ ColumnLayout {
         Layout.preferredHeight: 260
         visible: root.position === null
         objectName: "stableNoPosition"
-        kind: root.busy || root.behind && !root.unread ? LogosStateView.Loading
+        kind: root.busy || root.waiting && !root.unread ? LogosStateView.Loading
             : root.unread ? LogosStateView.Error : LogosStateView.Empty
         title: root.busy ? qsTr("Waiting for the network")
              : root.unread ? qsTr("This position couldn't be read")
-             : root.behind ? qsTr("Waiting for the chain")
+             : root.waiting ? qsTr("Waiting for the chain")
+             : root.behind ? qsTr("The network doesn't show your last transaction")
              : root.closed ? qsTr("This position is closed") : qsTr("No position on this account")
         message: root.busy ? qsTr("The position appears here once its transaction is confirmed.")
                : root.unread ? qsTr("That says nothing about the position itself. The app keeps trying.")
-               : root.behind ? qsTr("The transaction went through. The position is being read again.")
+               : root.waiting ? qsTr("The transaction is settled. The position is being read again.")
+               : root.behind ? qsTr("It is settled, but every read since then is from before it. The app keeps trying.")
                : root.closed ? qsTr("Nothing is locked or owed any more.")
                : qsTr("This account holds no position. The app looks again every 30 seconds.")
     }
@@ -93,9 +99,10 @@ ColumnLayout {
         Layout.fillWidth: true
         shown: root.position !== null && (root.behind || root.unread)
         severity: LogosNotice.Warning
-        title: root.behind ? qsTr("These numbers are from before your last transaction") : qsTr("These numbers may be old")
+        title: root.waiting ? qsTr("These numbers are from before your last transaction") : qsTr("These numbers may be old")
         message: root.unread ? qsTr("The position couldn't be read just now. The app keeps trying.")
-                             : qsTr("It went through. The position is being read again.")
+            : root.waiting ? qsTr("The position is being read again.")
+            : qsTr("The app can't confirm that they include your last transaction. It keeps trying. Anything you do now is checked against the network first.")
     }
 
     GridLayout {
@@ -144,7 +151,7 @@ ColumnLayout {
                     objectName: "stablePayoff"
                     visible: root.standing.status !== "no_debt"
                     label: qsTr("To clear it now, in whole units")
-                    value: T.amount(root.standing.debtAmount)
+                    value: T.owed(root.standing.debtAmount)
                     full: T.clean(root.standing.debtAmount)
                 }
                 StableValue {
@@ -198,7 +205,7 @@ ColumnLayout {
                                 required property string modelData
                                 objectName: "stableAction_" + modelData
                                 text: T.operationTitle(modelData)
-                                enabled: !root.busy && !root.behind && root.actions[modelData] !== undefined && root.actions[modelData].allowed === true
+                                enabled: !root.busy && !root.waiting && root.actions[modelData] !== undefined && root.actions[modelData].allowed === true
                                 onClicked: root.choose(modelData)
                             }
                         }
@@ -240,7 +247,8 @@ ColumnLayout {
             backend: root.backend
             runtime: root.runtime
             ownerId: root.position ? T.clean(root.position.ownerId) : ""
-            revision: T.clean(root.standing.collateralAmount) + "/" + T.clean(root.standing.normalizedDebtAmount)
+            revision: [root.standing.collateralAmount, root.standing.normalizedDebtAmount,
+                root.backend ? root.backend.protocol.revision : ""].map(T.clean).join("/")
         }
     }
 }

@@ -56,7 +56,7 @@ pub use program::program_info;
 pub use projection::current_global_state;
 pub use quote::redemption_rate_update_quote;
 pub use request::{
-    AccrueStabilityFeePlanRequest, AdminPlanContext, ClosePositionPlanRequest,
+    AccrueStabilityFeePlanRequest, AdminPlanContext, ClosePositionPlanRequest, ClosingStepRequest,
     CurrentGlobalStateRequest, DecodePositionRequest, DecodeProtocolParametersRequest,
     DecodeRedemptionPriceStateRequest, DecodeStabilityFeeAccumulatorRequest,
     DepositCollateralPlanRequest, FreezeAuthorityPlanRequest, GenerateDebtPlanRequest,

@@ -14,13 +14,27 @@
 // three and "repay in full and close" up to three. The next one is sent only after the
 // sequencer's receipt says the last was applied. An included transaction that reverted
 // ends the flow as a failure: its fee was charged and nothing else changed.
+//
+// A transaction can have been accepted although the wallet reported an error or nothing
+// at all. The flow is then "unknown", and stays so until the chain settles it: by a
+// receipt, or by the nonces of the accounts that signed. A transaction is good for one
+// nonce of each signer. While those haven't moved, it may still go through. Once one has,
+// it either did or never will.
 class OperationFlow : public QObject {
     Q_OBJECT
 
 public:
+    // `context` is the caller's own: what it needs to submit the steps, kept with the
+    // record of a sent transaction.
     struct Calls {
-        // Submits the named step. Returns { status, transactionId } or an error.
-        std::function<QVariantMap(const QString& step)> submit;
+        // The signers' nonces now: { status, nonces }.
+        std::function<QVariantMap(const QVariantMap& context)> nonces;
+        // Keeps the record of a transaction across restarts, or drops it when empty.
+        // Called before the transaction is sent; false stops it from being sent.
+        std::function<bool(const QVariantMap& context, const QVariantMap& record)> save;
+        // Submits the named step. Returns { status, transactionId } or an error;
+        // submission_unknown when it may have been sent all the same.
+        std::function<QVariantMap(const QString& step, QVariantMap& context)> submit;
         // stablecoin_module.transactionStatus()
         std::function<QVariantMap(const QString& transactionId)> receipt;
     };
@@ -28,24 +42,41 @@ public:
     explicit OperationFlow(Calls calls, QObject* parent = nullptr);
 
     bool isRunning() const { return m_state == QStringLiteral("running"); }
-    void start(const QString& kind, const QString& ownerId, const QStringList& steps);
+    bool isUnknown() const { return m_state == QStringLiteral("unknown"); }
+    void start(const QString& kind, const QString& ownerId, const QStringList& steps,
+               const QVariantMap& context = {});
+    // Goes on asking about a transaction an earlier run sent. Never sends anything.
+    void restore(const QVariantMap& record);
+    // Forgets the flow without touching its record: another wallet is open, or none.
+    void suspend();
+    // Takes an ended flow off the screen. Does nothing while a transaction is open.
     void clear();
+    // Stops waiting for an unknown transaction, once that is allowed. Returns its record.
+    QVariantMap stopWaiting();
     QVariantMap value() const;
 
-    // How often to ask for a receipt, and when to stop waiting. Tests shorten both.
+    // How often to ask for a receipt, and how long until an unconfirmed transaction
+    // counts as unknown. Tests shorten both.
     int pollMilliseconds = 2000;
     int patienceMilliseconds = 180000;
 
 signals:
     void changed();
-    // A step was applied, or the flow is ending: chain state may have changed. Comes
-    // before the changed() that shows it. `applied` is that step's name, empty when none was.
-    void settled(const QString& applied);
+    // Chain state may have changed. Comes before the changed() that shows it. `nonces`
+    // are the signers' from before the transaction that settled; empty when none did.
+    void settled(const QString& ownerId, const QVariantMap& nonces);
 
 private:
     void submitCurrent();
     void poll();
-    void fail(const QString& error, const QString& reason = {});
+    void applied(const QString& feePaid);
+    void setStep(const char* key, const QString& value);
+    // The transaction can still go through: keep asking, send nothing.
+    void leaveOpen(const QString& error, const QString& reason = {});
+    // The transaction is settled, or was never sent: the flow ends here.
+    void fail(const QString& error, const QString& reason = {}, bool settledOnChain = false);
+    QVariantMap record() const;
+    int elapsed() const;
 
     Calls m_calls;
     QTimer m_timer;
@@ -56,7 +87,15 @@ private:
     QString m_reason;
     QVariantList m_steps;
     int m_current = 0;
-    int m_waited = 0;
+    QVariantMap m_context;
+    // About the transaction of the current step.
+    QString m_transactionId;
+    QVariantMap m_nonces;
+    qint64 m_sentAt = 0;
+    int m_nonceMoved = 0;
+    bool m_noReceipts = false;
+    // Changes with start, restore and suspend: a call that spans one is not for us any more.
+    quint64 m_session = 0;
 };
 
 #endif // STABLECOIN_OPERATION_FLOW_H

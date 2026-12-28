@@ -38,15 +38,14 @@ Item {
         page.contentY = 0
     }
 
+    // Closing continues like any other action: with a preview of what is left.
     function closeAgain() {
-        const flow = root.backend.flow
-        const collateral = root.backend.collateralHoldings
-        const stablecoin = root.backend.stablecoinHoldings
-        root.runtime.watch(root.backend.startOperation({
-            operation: "close", ownerId: flow.ownerId,
-            userCollateralHoldingId: collateral.length > 0 ? collateral[0].id : "",
-            userStablecoinHoldingId: stablecoin.length > 0 ? stablecoin[0].id : ""
-        }), function() {}, function() {})
+        const owner = root.backend.flow.ownerId
+        root.runtime.watch(root.backend.dismissFlow(), function() {}, function() {})
+        bar.currentIndex = 0
+        root.show("position", owner)
+        if (root.position)
+            positionPage.choose("close")
     }
 
     Rectangle {
@@ -100,6 +99,7 @@ Item {
             flow: root.backend ? root.backend.flow : ({})
             onDismissed: root.runtime.watch(root.backend.dismissFlow(), function() {}, function() {})
             onResumeRequested: root.closeAgain()
+            onStopRequested: root.runtime.watch(root.backend.stopWaiting(), function() {}, function() {})
         }
 
         StablePositionsPage {
@@ -124,6 +124,7 @@ Item {
             onStarted: function(ownerId) { root.show("position", ownerId) }
         }
         StablePositionPage {
+            id: positionPage
             Layout.fillWidth: true
             visible: bar.currentIndex === 0 && root.view === "position"
             windowClass: page.windowClass

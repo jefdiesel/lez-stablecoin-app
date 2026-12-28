@@ -19,7 +19,7 @@ pub use api::{
     set_minimum_collateralization_ratio_plan, set_stability_fee_per_millisecond_plan,
     set_timing_parameters_plan, unfreeze_plan, update_redemption_rate_plan,
     withdraw_collateral_plan, AccrueStabilityFeePlanRequest, AdminPlanContext,
-    ClosePositionPlanRequest, CurrentGlobalStateRequest, DecodePositionRequest,
+    ClosePositionPlanRequest, ClosingStepRequest, CurrentGlobalStateRequest, DecodePositionRequest,
     DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
     DecodeStabilityFeeAccumulatorRequest, DepositCollateralPlanRequest, FreezeAuthorityPlanRequest,
     GenerateDebtPlanRequest, InitializeProgramPlanRequest, OpenPositionPlanRequest,

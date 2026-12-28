@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -30,6 +31,13 @@ using json = nlohmann::json;
 constexpr char STABLECOIN_PROGRAM_BIN_ENV[] = "STABLECOIN_PROGRAM_BIN";
 constexpr char STABLECOIN_PROGRAM_ID_ENV[] = "STABLECOIN_PROGRAM_ID";
 std::mutex programInfoMutex;
+
+// The wallet simulates and proves before it sends, which can take longer than the
+// 20 seconds a call gets by default.
+constexpr int SEND_TIMEOUT_MILLISECONDS = 120000;
+// A submission whose reads took longer than this is not sent. Its caller may have given
+// up on it, and must not learn later that it went out after all.
+constexpr std::chrono::seconds READ_DEADLINE{60};
 
 bool stablecoinDebug() {
     static const bool enabled = std::getenv("STABLECOIN_DEBUG") != nullptr;
@@ -334,6 +342,7 @@ LogosMap StablecoinModuleImpl::programInfo() {
 LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                                       std::initializer_list<Read> reads,
                                       const char* result_key, bool submit) {
+    const auto started = std::chrono::steady_clock::now();
     return guarded([&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
@@ -457,7 +466,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
         if (submit) {
             const auto dry = input.find("dryRun");
             const bool dry_run = dry != input.end() && dry->is_boolean() && dry->get<bool>();
-            return submitPlan(result.value, program, payer, dry_run);
+            return submitPlan(result.value, program, payer, dry_run, started + READ_DEADLINE);
         }
         auto response = publicOk();
         if (result_key) response[result_key] = result.value;
@@ -467,7 +476,8 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
 }
 
 LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& program,
-                                          const std::string& payer, bool dry_run) {
+                                          const std::string& payer, bool dry_run,
+                                          std::chrono::steady_clock::time_point deadline) {
     const auto accounts = plan.at("accountIds").get<std::vector<std::string>>();
     const auto programs = plan.at("actorProgramIds").get<std::vector<std::string>>();
     const auto grants = plan.at("signingRequirements").get<std::vector<bool>>();
@@ -483,28 +493,36 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
     }
     std::string error;
     if (!requireWalletSigners(signers, error)) return publicError(error);
-    logos::CallError call_error;
-    const auto reply = modules().lez_core.send_generic_public_transaction(
-        accounts, root, grants, bytes, payer, programs, "", dry_run, &call_error);
-    if (!call_error.ok()) return publicError("wallet_submission_failed");
-    const json outcome = json::parse(reply, nullptr, false);
-    auto failure = publicError("wallet_submission_failed");
-    // The wallet simulates before it sends. Its reason is the only place the program's
-    // own message can surface, so pass it on.
-    if (outcome.is_object()) failure["reason"] = jsonString(outcome, "error");
-    if (dry_run) {
-        const auto success = outcome.is_object() ? outcome.find("success") : outcome.end();
-        if (success == outcome.end() || *success != true || !outcome.contains("dry_run")
-            || !outcome.at("dry_run").is_object()) return failure;
-        const auto& report = outcome.at("dry_run");
-        const auto reverted = jsonString(report, "revert_reason");
-        return {{"status", "ok"}, {"error", ""}, {"dryRun", true},
-                {"estimatedFee", jsonString(report, "fee_at_head")},
-                {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};
-    }
+    if (std::chrono::steady_clock::now() > deadline) return publicError("account_read_failed");
+
+    std::string reply;
+    const auto send = [&](bool dry) -> LogosMap {
+        logos::CallError call_error;
+        reply = modules().lez_core.send_generic_public_transaction(
+            accounts, root, grants, bytes, payer, programs, "", dry, &call_error,
+            SEND_TIMEOUT_MILLISECONDS);
+        if (call_error.ok()) return publicOk();
+        STABLECOIN_TRACE("lez_core submission transport failure: " << call_error.code);
+        // Only a wallet that was never reached can't have sent anything.
+        auto failure = publicError(dry || call_error.code == "object_unavailable"
+                                       ? "wallet_submission_failed" : "submission_unknown");
+        failure["reason"] = call_error.message;
+        return failure;
+    };
+    if (const auto failure = send(dry_run); failure.at("status") != "ok") return failure;
+    if (dry_run) return stablecoin_module::detail::dryRunResult(reply);
     const auto hash = stablecoin_module::detail::transactionId(reply);
-    if (hash.empty()) return failure;
-    return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
+    if (!hash.empty()) return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
+
+    auto failure = stablecoin_module::detail::submissionFailure(reply);
+    if (failure.at("error") != "would_revert") return failure;
+    // The wallet simulated it, saw it revert and didn't send it, but reports only a
+    // number. A dry run of the same transaction names the rule.
+    if (send(true).at("status") == "ok") {
+        const auto trial = stablecoin_module::detail::dryRunResult(reply);
+        failure["reason"] = trial.value("revertReason", "");
+    }
+    return failure;
 }
 
 LogosMap StablecoinModuleImpl::protocolParameters() {
@@ -677,8 +695,11 @@ LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
         // One engine and one clock for the whole list, so the rows are comparable.
         query["engine"] = readPublicAccount(info.at("engineIdHex"));
         query["clock"] = readPublicAccount(info.at("clockIdHex"));
+        if (query["engine"].at("status") != "ok" || query["clock"].at("status") != "ok")
+            return publicError("account_read_failed");
         json found = json::array();
         json unread = json::array();
+        json nonces = json::object();
         for (const auto& account : accounts) {
             if (!account.is_object() || account.value("is_public", false) != true) continue;
             const auto owner = normalizeAccountId(jsonString(account, "account_id"));
@@ -691,15 +712,43 @@ LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
                 unread.push_back(owner);
                 continue;
             }
+            // From the same read as the position: whoever waits for a transaction of
+            // this account can tell whether the row already includes it.
+            nonces[owner] = query["position"].at("account").at("nonce");
             if (!holds.value.at("holdsPosition").get<bool>()) continue;
             const auto overview = callStablecoin(stablecoin_position_overview, query);
-            if (!overview.ok)
-                return publicError(stablecoin_module::detail::stableFfiError(overview.error));
+            if (!overview.ok) {
+                // One position that can't be shown must not hide the others.
+                STABLECOIN_TRACE("position overview failure: " << overview.error);
+                unread.push_back(owner);
+                nonces.erase(owner);
+                continue;
+            }
             found.push_back(overview.value);
         }
         auto result = publicOk();
         result["positions"] = std::move(found);
         result["unreadAccounts"] = std::move(unread);
+        result["accountNonces"] = std::move(nonces);
+        return result;
+    });
+}
+
+LogosMap StablecoinModuleImpl::accountNonces(const LogosMap& request) {
+    return guarded([&]() -> LogosMap {
+        const auto ids = request.is_object() ? request.find("accountIds") : request.end();
+        if (!request.is_object() || ids == request.end() || !ids->is_array())
+            return publicError("bad_request");
+        json nonces = json::object();
+        for (const auto& id : *ids) {
+            const auto account = id.is_string() ? normalizeAccountId(id.get<std::string>()) : "";
+            if (account.empty()) return publicError("invalid_account_id");
+            const auto read = readPublicAccount(account);
+            if (read.at("status") != "ok") return publicError("account_read_failed");
+            nonces[id.get<std::string>()] = read.at("account").at("nonce");
+        }
+        auto result = publicOk();
+        result["nonces"] = std::move(nonces);
         return result;
     });
 }
@@ -711,6 +760,11 @@ LogosMap StablecoinModuleImpl::repayAndCloseStep(const LogosMap& request) {
         return {{"status", "ok"}, {"error", ""}, {"step", "done"}};
     if (next.value("status", "") != "ok") return next;
     const std::string step = next.at("step");
+    if (next.at("isExpected") != true) {
+        auto changed = publicError("position_changed");
+        changed["step"] = step;
+        return changed;
+    }
     json submission = request;
     submission["amount"] = next.at("amount");
     auto result = step == "repay"      ? repayDebt(submission)

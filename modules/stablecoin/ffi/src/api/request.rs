@@ -362,6 +362,22 @@ pub struct OperationPreviewRequest {
     pub clock: AccountRead,
     pub warning_margin: Option<Value>,
     pub allowance_milliseconds: Option<Value>,
+    /// The preview the user was shown, to learn whether this one says something else.
+    pub shown: Option<Value>,
+}
+
+/// `expected_step` is `repay`, `withdraw` or `close`.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosingStepRequest {
+    pub stablecoin_program_id: String,
+    pub owner_id: String,
+    pub position: AccountRead,
+    pub engine: AccountRead,
+    pub clock: AccountRead,
+    pub allowance_milliseconds: Option<Value>,
+    pub expected_step: Option<String>,
+    pub maximum_burn: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

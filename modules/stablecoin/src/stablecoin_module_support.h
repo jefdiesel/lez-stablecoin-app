@@ -35,4 +35,12 @@ std::string stableFfiError(const std::string& error);
 // malformed/failed wallet response.
 std::string transactionId(const std::string& raw_response);
 
+// Why the wallet returned no transaction hash. submission_unknown when the transaction
+// may have been accepted all the same, would_revert when the wallet's own simulation
+// stopped it, fee_payer_short or wallet_submission_failed when it was not sent.
+nlohmann::json submissionFailure(const std::string& raw_response);
+
+// The fee and the program's verdict from a dry run, or an error.
+nlohmann::json dryRunResult(const std::string& raw_response);
+
 }  // namespace stablecoin_module::detail

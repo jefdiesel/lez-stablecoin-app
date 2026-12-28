@@ -17,7 +17,7 @@ StableCard {
     property var projection: null
     property string error: ""
     property int request: 0
-    // Changes when the position does.
+    // Changes when the position does, or anything in the protocol the ratio depends on.
     property string revision: ""
 
     readonly property var horizons: [
@@ -75,7 +75,7 @@ StableCard {
             if (p.end.status === "no_debt") return qsTr("Without debt the ratio can't fall.")
             if (p.timeToMinimumMilliseconds === "0") return qsTr("This position is below the minimum now.")
             if (!p.timeToMinimumMilliseconds) return qsTr("It would not reach the minimum in the next %1.").arg(p.searchedText)
-            return qsTr("It would reach the minimum in about %1, on %2.").arg(p.timeToMinimumText).arg(p.minimumReachedAt.text)
+            return qsTr("It could reach the minimum in about %1, on %2.").arg(p.timeToMinimumText).arg(p.minimumReachedAt.text)
         }
     }
 
@@ -151,9 +151,11 @@ StableCard {
 
     LogosText {
         Layout.fillWidth: true
+        objectName: "stableProjectionAssumption"
         wrapMode: Text.WordWrap
         color: Theme.palette.textTertiary
         font.pixelSize: Theme.typography.secondaryText
-        text: qsTr("Assumes the stability fee and the redemption rate stay as they are and the protocol is updated at least once a week. The redemption rate does change, so treat this as a guide.")
+        text: (root.projection && root.projection.snapshot ? qsTr("Calculated for %1.").arg(root.projection.snapshot.text) + " " : "")
+            + qsTr("Assumes the minimum, the stability fee and the redemption rate stay as they are. The redemption price needs a working price feed to go on moving after a week. A rising price is counted as rising all the time, a falling one as stopping after that week, whichever is worse for you. Rates do change, so treat this as a guide.")
     }
 }

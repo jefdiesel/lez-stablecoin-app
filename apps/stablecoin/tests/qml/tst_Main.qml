@@ -32,6 +32,8 @@ Item {
         property string positionsError: ""
         property bool positionsLoaded: true
         property string behindOwnerId: ""
+        property bool behindExpired: false
+        property string holdingsError: ""
         property var unreadAccounts: []
         property string warningMarginPercent: "20"
         property var flow: ({})
@@ -43,6 +45,10 @@ Item {
         property var asked: []
         property var started: null
         property var answer: null
+        // What startOperation says; null for yes.
+        property var refusal: null
+        property int projections: 0
+        property int stopped: 0
 
         function standing(status, ratio) {
             return { status: status, collateralAmount: "3000", normalizedDebtAmount: "1000", debt: "1", debtText: "1000.000001", debtAmount: "1001", ratioPercent: ratio,
@@ -57,7 +63,7 @@ Item {
                 repay: { full: "1001", fullWithAllowance: "1002", allowanceText: "2 minutes" } }
         }
         function state(frozen, feed) {
-            return { snapshot: { text: "2026-01-01 00:00 UTC" }, isFrozen: frozen, redemptionPriceText: "1", minimumRatioPercent: "150.00",
+            return { snapshot: { text: "2026-01-01 00:00 UTC" }, programId: "cccccccccccccccccccc", revision: "1/2/3", isFrozen: frozen, redemptionPriceText: "1", minimumRatioPercent: "150.00",
                 stabilityFeePerYearPercent: "4.84", redemptionRatePerYearPercent: "0.00", minimumDebtAmount: "1000",
                 remainingUnderCeiling: "1000000", collateralDefinitionId: "aaaaaaaaaaaaaaaaaaaa", stablecoinDefinitionId: "bbbbbbbbbbbbbbbbbbbb",
                 priceFeed: { status: feed, marketPriceText: "1", ageText: "2 days", maximumAgeText: "1 day" },
@@ -69,10 +75,12 @@ Item {
         property var estimate: null
         function estimateFee(request) { return estimate }
         function projectPosition(owner, horizon) {
-            return { status: "ok", projection: { points: [{ ratioPercent: "200.00" }, { ratioPercent: "190.00" }], end: standing("healthy", "190.00"),
+            ++projections
+            return { status: "ok", projection: { snapshot: { text: "2026-01-01 00:0" + projections + " UTC" }, points: [{ ratioPercent: "200.00" }, { ratioPercent: "190.00" }], end: standing("healthy", "190.00"),
                 horizonText: "30 days", searchedText: "10 years", timeToMinimumMilliseconds: null, reachesMinimumWithinHorizon: false } }
         }
-        function startOperation(request) { started = request; return { status: "ok", error: "" } }
+        function startOperation(request) { started = request; return refusal || { status: "ok", error: "" } }
+        function stopWaiting() { ++stopped; flow = {} }
         function setWarningMargin(points) { return false }
         function refreshProtocol() {}
         function dismissFlow() { flow = {} }
@@ -116,6 +124,13 @@ Item {
             fake.flow = {}
             fake.asked = []
             fake.behindOwnerId = ""
+            fake.behindExpired = false
+            fake.holdingsError = ""
+            fake.refusal = null
+            fake.projections = 0
+            fake.stopped = 0
+            fake.collateralHoldings = [{ id: "collateralHolding", balance: "5000000" }]
+            fake.stablecoinHoldings = [{ id: "stablecoinHolding", balance: "1000" }]
             fake.positionsError = ""
             fake.unreadAccounts = []
             fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "1", wouldRevert: false }
@@ -306,6 +321,199 @@ Item {
             compare(fake.started.operation, "close")
         }
 
+        function test_closing_without_debt_previews_the_withdrawal() {
+            const row = fake.position("healthyOwner", "no_debt", undefined)
+            row.standing.normalizedDebtAmount = "0"
+            fake.positions = [row]
+            open()
+            press("stableManage")
+            press("stableAction_close")
+            verify(!shown("stableOperationSubmit").enabled)
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            compare(fake.asked[0].operation, "withdraw")
+            compare(fake.asked[0].collateralAmount, "3000")
+            verify(shown("stablePreviewFee"))
+        }
+
+        // Finding 2: anything the ratio depends on, not only the position's own numbers.
+        function test_the_projection_follows_the_protocol() {
+            open()
+            app.show("position", "healthyOwner")
+            wait(50)
+            const loaded = fake.projections
+            verify(shown("stableProjectionAssumption").text.indexOf("Calculated for 2026-01-01 00:0" + loaded) >= 0)
+            const raised = fake.state(false, "fresh")
+            raised.minimumRatioPercent = "180.00"
+            raised.revision = "9/2/3"
+            fake.protocol = raised
+            wait(50)
+            compare(fake.projections, loaded + 1)
+            verify(shown("stableProjectionAssumption").text.indexOf("00:0" + (loaded + 1)) > 0)
+            // The same rules read again are no reason to ask.
+            fake.protocol = Object.assign({}, raised)
+            wait(50)
+            compare(fake.projections, loaded + 1)
+        }
+
+        // Finding 3.
+        function test_a_preview_that_no_longer_holds_is_shown_again_data() { return [{ tag: "mint" }, { tag: "open" }] }
+        function test_a_preview_that_no_longer_holds_is_shown_again(data) {
+            open()
+            const opening = data.tag === "open"
+            const submit = opening ? "stableOpenSubmit" : "stableOperationSubmit"
+            if (opening) {
+                press("stableOpenPosition")
+                shown("stableOpenCollateral").text = "3000"
+            } else {
+                press("stableManage")
+                press("stableAction_mint")
+                shown("stableAmount").text = "100"
+            }
+            tryVerify(function() { return shown(submit).enabled })
+            const other = Object.assign(preview(true, ""), { after: fake.standing("healthy", "210.00") })
+            fake.refusal = { status: "error", error: "preview_changed", preview: other }
+            press(submit)
+            compare(fake.started.shown.after.ratioPercent, "250.00")
+            compare(shown("stablePreviewRatio").after, "210.00%")
+            verify(shown(opening ? "stableOpenError" : "stableOperationError").message.indexOf("Something changed") >= 0)
+            // The next press agrees to the new one.
+            fake.refusal = null
+            press(submit)
+            compare(fake.started.shown.after.ratioPercent, "210.00")
+        }
+
+        // The wallet's own trial may still refuse it.
+        function test_nothing_can_be_sent_before_the_wallet_tried_it() {
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            logos.held = []
+            logos.holding = true
+            shown("stableAmount").text = "100"
+            tryVerify(function() { return logos.held.length === 1 })
+            logos.held[0]()
+            tryCompare(logos.held, "length", 2)
+            verify(shown("stablePreview"))
+            verify(!shown("stableOperationSubmit").enabled)
+            logos.held[1]()
+            verify(shown("stableOperationSubmit").enabled)
+        }
+
+        // Findings 5 and 6.
+        function test_an_unsettled_transaction_blocks_every_action_and_says_why() {
+            fake.flow = { kind: "mint", ownerId: "riskyOwner", state: "unknown", error: "inclusion_timeout", reason: "", canStopWaiting: false,
+                steps: [{ name: "open", status: "done" }, { name: "mint", status: "unknown", transactionId: "abc" }] }
+            open()
+            const says = shown("stableFlowError").message
+            verify(says.indexOf("may still go through") > 0, says)
+            verify(says.indexOf("othing after") < 0 && says.indexOf("changed nothing") < 0, says)
+            compare(shown("stableFlowDismiss"), null)
+            compare(shown("stableFlowStop"), null)
+            app.show("position", "riskyOwner")
+            wait(50)
+            for (const name of ["deposit", "repay", "mint", "withdraw", "close"])
+                verify(!shown("stableAction_" + name).enabled, name)
+            fake.flow = Object.assign({}, fake.flow, { canStopWaiting: true })
+            wait(50)
+            verify(shown("stableFlowStopHint").text.indexOf("only one of the two counts") > 0)
+            press("stableFlowStop")
+            compare(fake.stopped, 1)
+        }
+
+        // Finding 7.
+        function test_a_read_that_stays_old_stops_blocking() {
+            open()
+            app.show("position", "healthyOwner")
+            fake.behindOwnerId = "healthyOwner"
+            wait(50)
+            verify(!shown("stableAction_deposit").enabled)
+            fake.behindExpired = true
+            wait(50)
+            verify(shown("stableAction_deposit").enabled)
+            verify(shown("stableOldNumbers").message.indexOf("can't confirm") > 0)
+        }
+
+        // Finding 8.
+        function test_unread_token_accounts_are_not_called_missing() {
+            fake.collateralHoldings = []
+            fake.holdingsError = "backend_error"
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            verify(shown("stableOperationError").message.indexOf("couldn't be read") > 0)
+            press("stableOperationCancel")
+            fake.holdingsError = ""
+            press("stableAction_deposit")
+            verify(shown("stableOperationError").message.indexOf("has no account") > 0)
+        }
+
+        // Finding 9.
+        function test_nothing_is_called_safe_and_the_margin_is_named() {
+            open()
+            const texts = []
+            const collect = function(item) {
+                if (!item.visible) return
+                if (typeof item.text === "string") texts.push(item.text)
+                for (const child of item.children) collect(child)
+            }
+            collect(app)
+            const all = texts.join("|")
+            verify(!/\bSafe\b/.test(all), all)
+            verify(all.indexOf("10.00 points above minimum") >= 0, all)
+        }
+
+        function test_the_risks_name_what_the_administrator_can_do_and_what_closing_costs() {
+            fake.positions = []
+            open()
+            verify(shown("stableRiskClosing").text.indexOf("more stablecoins than you minted") > 0)
+        }
+
+        // Finding 10.
+        function test_a_paused_price_needs_a_price_feed() {
+            fake.protocol = Object.assign(fake.state(false, "stale"), { isRedemptionPricePaused: true, isFeePaused: false })
+            open()
+            compare(shown("stablePausedNotice").title, "The redemption price has paused")
+            verify(shown("stablePausedNotice").message.indexOf("usable market price") > 0)
+            verify(shown("stableStaleNotice").message.indexOf("seven days") > 0)
+        }
+
+        // Finding 13.
+        function test_a_preview_names_accounts_program_and_network() {
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            shown("stableAmount").text = "100"
+            tryVerify(function() { return shown("stablePreview") !== null })
+            compare(shown("stablePreviewProgram").full, "cccccccccccccccccccc")
+            compare(shown("stablePreviewNetwork").full, "http://127.0.0.1:3040")
+            compare(shown("stablePreviewCollateralAccount").full, "collateralHolding")
+            compare(shown("stablePreviewFeePayer").full, "payer")
+            compare(shown("stablePreviewStablecoinAccount"), null)
+        }
+
+        function test_a_deposit_that_stays_inside_the_margin_says_so() {
+            fake.answer = { status: "ok", preview: Object.assign(preview(true, ""), { staysClose: true, after: fake.standing("warning", "160.00") }) }
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            shown("stableAmount").text = "1"
+            tryVerify(function() { return shown("stableOperationStaysClose") !== null })
+            verify(shown("stableOperationSubmit").enabled)
+        }
+
+        function test_the_fee_is_blamed_only_when_there_is_one() {
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            let field = shown("stableAmount")
+            while (field.hint === undefined) field = field.parent
+            compare(field.hint.indexOf("fee"), -1)
+            const row = fake.position("riskyOwner", "warning", "160.00")
+            row.mint = Object.assign({}, row.mint, { feeErodesLimit: true })
+            fake.positions = [row]
+            verify(field.hint.indexOf("fee alone soon takes") > 0)
+        }
+
         function test_opening_uses_a_new_account() {
             open()
             press("stableOpenPosition")
@@ -368,11 +576,14 @@ Item {
         }
 
         function test_a_failed_close_can_be_continued() {
-            fake.flow = { kind: "close", ownerId: "riskyOwner", state: "failed", error: "inclusion_timeout", reason: "",
+            fake.flow = { kind: "close", ownerId: "riskyOwner", state: "failed", error: "position_changed", reason: "",
                 steps: [{ name: "repay", status: "done" }, { name: "withdraw", status: "failed" }, { name: "close", status: "waiting" }] }
             open()
-            verify(shown("stableFlowError").message.indexOf("may still go through") > 0)
             press("stableFlowResume")
+            // Not at once: first it shows what is left to repay.
+            compare(fake.started, null)
+            tryVerify(function() { return shown("stableOperationSubmit") && shown("stableOperationSubmit").enabled })
+            press("stableOperationSubmit")
             compare(fake.started.operation, "close")
             compare(fake.started.ownerId, "riskyOwner")
         }

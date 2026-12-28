@@ -20,6 +20,23 @@ TestCase {
     }
     function test_amounts(data) { compare(T.amount(data.value), data.shown) }
 
+    // Naming less than is owed would leave the user short.
+    function test_owed_amounts_are_never_cut_data() {
+        return [
+            { tag: "full", value: "1234567890123", shown: "1,234,567,890,123" },
+            { tag: "still full", value: "123456789012345678901", shown: "123,456,789,012,345,678,901" },
+            { tag: "rounded up", value: "1234000000000000000001", shown: "1.235 × 10²¹" },
+            { tag: "exact", value: "1234000000000000000000", shown: "1.234 × 10²¹" },
+            { tag: "into the next power", value: "9999000000000000000001", shown: "1.000 × 10²²" }
+        ]
+    }
+    function test_owed_amounts_are_never_cut(data) { compare(T.owed(data.value), data.shown) }
+
+    function test_a_small_change_to_a_large_amount_shows() {
+        compare(T.pair("1234567890123456", "1234567890123457").join(" "), "1,234,567,890,123,456 1,234,567,890,123,457")
+        compare(T.pair("1234567890123456", "2234567890123456").join(" "), "1.234 × 10¹⁵ 2.234 × 10¹⁵")
+    }
+
     // Past 2^53 a number would lose digits; text doesn't.
     function test_large_values_keep_every_digit() {
         compare(T.group("9007199254740993"), "9,007,199,254,740,993")
@@ -30,6 +47,15 @@ TestCase {
         return [
             { tag: "commas", typed: "1,234", digits: "1234" },
             { tag: "spaces", typed: " 1 234 ", digits: "1234" },
+            { tag: "two groups", typed: "1,234,567", digits: "1234567" },
+            { tag: "decimal comma", typed: "1,5", digits: "" },
+            { tag: "less than one", typed: "0,5", digits: "" },
+            { tag: "a zero in front of a group", typed: "0,500", digits: "" },
+            { tag: "short group", typed: "1,23", digits: "" },
+            { tag: "long group", typed: "1,2345", digits: "" },
+            { tag: "mixed separators", typed: "1,234 567", digits: "" },
+            { tag: "dot as a separator", typed: "1.234", digits: "" },
+            { tag: "separator at the end", typed: "1,234,", digits: "" },
             { tag: "leading zeros", typed: "007", digits: "7" },
             { tag: "zero", typed: "0", digits: "0" },
             { tag: "decimal point", typed: "1.5", digits: "" },
@@ -61,7 +87,10 @@ TestCase {
         for (const code of ["protocol_frozen", "position_undercollateralized", "debt_below_minimum", "debt_ceiling_exceeded",
                             "withdraw_amount_exceeds_collateral", "insufficient_collateral_balance", "insufficient_stablecoin_balance",
                             "redemption_price_zero", "no_debt", "no_collateral", "transaction_reverted", "inclusion_timeout",
-                            "wallet_submission_failed", "fee_payer_required"])
+                            "wallet_submission_failed", "fee_payer_required", "fee_payer_short", "repayment_too_small", "would_revert",
+                            "preview_changed", "earlier_transaction", "submission_unknown", "restored", "receipt_unavailable",
+                            "outcome_unreadable", "transaction_replaced", "other_chain", "interrupted", "not_recorded",
+                            "position_changed", "operation_unresolved"])
             verify(T.explain(code, "").indexOf("Something went wrong") < 0, code)
         verify(T.explain("wallet_submission_failed", "nonce too low").indexOf("nonce too low") > 0)
         compare(T.explain("", ""), "")

@@ -56,11 +56,17 @@ class StablecoinUiBackend
     // The account whose last applied transaction the listed positions don't show yet,
     // because reading them failed or returned the state before it. Empty when current.
     PROP(QString behindOwnerId READONLY)
+    // Reading went on for a while without getting past that transaction: the app can't
+    // tell whether the listed numbers include it, and nothing waits for it any longer.
+    PROP(bool behindExpired READONLY)
     // The wallet's public token holdings, largest first: { id, balance }.
     PROP(QVariantList collateralHoldings READONLY)
     PROP(QVariantList stablecoinHoldings READONLY)
-    // The running or last user action: { kind, ownerId, state, steps, error, reason }.
-    // state is running, done or failed; each step is { name, status, transactionId, feePaid }.
+    // Set when the holdings could not be read; they are then old, or missing.
+    PROP(QString holdingsError READONLY)
+    // The running or last user action: { kind, ownerId, state, steps, error, reason,
+    // canStopWaiting }. state is running, done, failed, or unknown: a transaction that
+    // may or may not go through. Each step is { name, status, transactionId, feePaid }.
     PROP(QVariantMap flow READONLY)
     // Warn when the ratio is within this many percentage points of the minimum.
     PROP(QString warningMarginPercent READONLY)
@@ -77,6 +83,13 @@ class StablecoinUiBackend
     SLOT(QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds))
     // Starts the action; progress is in `flow`. operation may also be "close": repay
     // in full, withdraw everything and close, continuing from whatever is left.
+    // The request must carry `shown`, the preview the user agreed to, and `preview`, the
+    // question it answered if that isn't the request itself. The preview is made again
+    // first. If it says something else now, nothing is sent and the error is
+    // preview_changed, with the new one as `preview`.
     SLOT(QVariantMap startOperation(QVariantMap request))
     SLOT(void dismissFlow())
+    // Gives up on an unknown transaction, when flow.canStopWaiting says so. It is still
+    // checked before the next action on the same position.
+    SLOT(void stopWaiting())
 }

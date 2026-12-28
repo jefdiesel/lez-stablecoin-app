@@ -48,7 +48,7 @@ ColumnLayout {
         title: root.feed.status === "stale" ? qsTr("The price feed is out of date") : qsTr("There is no usable market price")
         message: (root.feed.status === "stale"
             ? qsTr("The last market price is %1 old and the limit is %2. ").arg(root.feed.ageText).arg(root.feed.maximumAgeText) : "")
-            + qsTr("Until a new price arrives, the redemption rate can't be adjusted and keeps its current value. Everything you can do with a position still works.")
+            + qsTr("Until a new price arrives, the redemption rate keeps its current value, and the redemption price stops moving seven days after its last update. Everything you can do with a position still works.")
     }
     LogosNotice {
         id: paused
@@ -56,7 +56,11 @@ ColumnLayout {
         Layout.fillWidth: true
         shown: root.protocol.isFeePaused === true || root.protocol.isRedemptionPricePaused === true
         severity: LogosNotice.Info
-        title: qsTr("The protocol hasn't been updated for a week")
-        message: qsTr("The stability fee or the redemption price has paused. Both start moving again with the next update, which anyone can send.")
+        title: root.protocol.isRedemptionPricePaused !== true ? qsTr("The stability fee has paused")
+            : root.protocol.isFeePaused !== true ? qsTr("The redemption price has paused")
+            : qsTr("The stability fee and the redemption price have paused")
+        message: qsTr("Each stops seven days after its last update.")
+            + (root.protocol.isFeePaused === true ? " " + qsTr("The fee is charged again as soon as anyone sends an update.") : "")
+            + (root.protocol.isRedemptionPricePaused === true ? " " + qsTr("The redemption price moves again only with an update that finds a usable market price.") : "")
     }
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <set>
 #include <string>
@@ -200,6 +201,51 @@ std::string transactionId(const std::string& raw_response) {
     if (success == reply.end() || !success->is_boolean() || !success->get<bool>()) return {};
     std::string transaction_id = lowercase(jsonString(reply, "tx_hash"));
     return isHexLength(transaction_id, 64) ? transaction_id : std::string();
+}
+
+nlohmann::json submissionFailure(const std::string& raw_response) {
+    const json reply = json::parse(raw_response, nullptr, false);
+    json failure = {{"status", "error"}, {"error", "submission_unknown"}};
+    if (!reply.is_object()) return failure;
+    const std::string reason = jsonString(reply, "error");
+    failure["reason"] = reason;
+    const auto success = reply.find("success");
+    if (success == reply.end() || !success->is_boolean() || success->get<bool>()) return failure;
+    static const std::string prefix = "wallet FFI error ";
+    const auto at = reason.find(prefix);
+    if (at == std::string::npos) {
+        // lez_core's own refusals come before it calls the wallet.
+        failure["error"] = "wallet_submission_failed";
+        return failure;
+    }
+    const auto code = std::atoi(reason.c_str() + at + prefix.size());
+    // FfiOperationError in LEZ. A network, query, runtime, storage or internal error can
+    // come after the sequencer accepted the transaction, so those stay unknown. These
+    // are raised before it is sent.
+    static const std::set<int> before_sending = {1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 15,
+                                                 18, 19, 20, 21, 22, 25};
+    if (code == 26) failure["error"] = "would_revert";
+    else if (code == 12 || code == 21) failure["error"] = "fee_payer_short";
+    else if (before_sending.count(code) != 0) failure["error"] = "wallet_submission_failed";
+    if (code == 26) failure["reason"] = "";
+    return failure;
+}
+
+nlohmann::json dryRunResult(const std::string& raw_response) {
+    const json reply = json::parse(raw_response, nullptr, false);
+    const auto success = reply.is_object() ? reply.find("success") : reply.end();
+    if (success == reply.end() || *success != true || !reply.contains("dry_run")
+        || !reply.at("dry_run").is_object()) {
+        json failure = submissionFailure(raw_response);
+        // Nothing was going to be sent.
+        if (failure.at("error") == "submission_unknown") failure["error"] = "wallet_submission_failed";
+        return failure;
+    }
+    const auto& report = reply.at("dry_run");
+    const auto reverted = jsonString(report, "revert_reason");
+    return {{"status", "ok"}, {"error", ""}, {"dryRun", true},
+            {"estimatedFee", jsonString(report, "fee_at_head")},
+            {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};
 }
 
 }  // namespace stablecoin_module::detail

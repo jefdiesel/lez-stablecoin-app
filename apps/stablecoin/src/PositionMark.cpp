@@ -1,22 +1,11 @@
 #include "PositionMark.h"
 
-#include <QVariantMap>
-
-QString positionMark(const QVariantList& positions, const QVariantList& unreadAccounts,
-                     const QString& ownerId)
+bool isLarger(const QString& a, const QString& b)
 {
-    for (const QVariant& entry : positions) {
-        const QVariantMap position = entry.toMap();
-        if (position.value(QStringLiteral("ownerId")).toString() != ownerId)
-            continue;
-        const QVariantMap standing = position.value(QStringLiteral("standing")).toMap();
-        return standing.value(QStringLiteral("collateralAmount")).toString() + QLatin1Char('/')
-            + standing.value(QStringLiteral("normalizedDebtAmount")).toString();
-    }
-    return unreadAccounts.contains(ownerId) ? QString() : QStringLiteral("absent");
+    return a.size() != b.size() ? a.size() > b.size() : a > b;
 }
 
-bool isBehind(const QString& before, const QString& now)
+bool isBehind(const QString& nonceSignedAt, const QString& nonceRead)
 {
-    return now.isEmpty() || now == before;
+    return !isLarger(nonceRead, nonceSignedAt);
 }

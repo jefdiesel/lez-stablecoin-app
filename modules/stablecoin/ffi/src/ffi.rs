@@ -6,8 +6,8 @@ use std::{
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::{
-    self, AccrueStabilityFeePlanRequest, CurrentGlobalStateRequest, DecodePositionRequest,
-    DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
+    self, AccrueStabilityFeePlanRequest, ClosingStepRequest, CurrentGlobalStateRequest,
+    DecodePositionRequest, DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
     DecodeStabilityFeeAccumulatorRequest, DepositCollateralPlanRequest,
     InitializeProgramPlanRequest, OpenPositionPlanRequest, OperationPreviewRequest,
     PositionAddressesRequest, PositionInfoRequest, PositionOverviewRequest,
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn stablecoin_position_projection(
 /// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn stablecoin_next_closing_step(request_json: *const c_char) -> *mut c_char {
     // SAFETY: Forwarded from this function's caller contract.
-    unsafe { call::<PositionOverviewRequest>(request_json, api::next_closing_step) }
+    unsafe { call::<ClosingStepRequest>(request_json, api::next_closing_step) }
 }
 
 #[unsafe(no_mangle)]

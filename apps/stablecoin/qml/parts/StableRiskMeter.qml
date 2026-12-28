@@ -37,7 +37,7 @@ ColumnLayout {
 
         LogosBadge {
             visible: root.hasDebt
-            text: T.statusTitle(root.status)
+            text: T.statusTitle(root.standing)
             color: root.tone
         }
     }

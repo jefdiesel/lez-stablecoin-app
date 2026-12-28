@@ -29,6 +29,8 @@ ColumnLayout {
     property string ownerId: ""
     property string startError: ""
     property bool preparing: false
+    property bool starting: false
+    readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
 
     function reset() {
         collateral.clear()
@@ -107,7 +109,9 @@ ColumnLayout {
                 fieldName: "stableOpenCollateral"
                 label: qsTr("Collateral to lock, in units")
                 hint: root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
-                                             : qsTr("This wallet holds none of the collateral token.")
+                    : root.backend && T.clean(root.backend.holdingsError) !== ""
+                        ? qsTr("Your token accounts couldn't be read, so the app doesn't know what you have. It keeps trying.")
+                        : qsTr("This wallet holds none of the collateral token.")
                 maximum: root.collateralHolding ? root.collateralHolding.balance : ""
                 onAmountChanged: {
                     // The limit was for the amount before.
@@ -122,10 +126,10 @@ ColumnLayout {
                 maximum: limit.value ? limit.value.withMargin : ""
                 label: qsTr("Stablecoins to mint, in units (optional)")
                 hint: limit.value && collateral.amount !== "" && T.isZero(limit.value.suggested)
-                    ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.amount(limit.value.minimum))
+                    ? qsTr("Nothing can be minted against this amount. The smallest debt allowed is %1.").arg(T.owed(limit.value.minimum))
                     : limit.value && collateral.amount !== ""
-                    ? qsTr("At least %1, at most %2 for this collateral. At the most, the fee alone soon takes the position below the minimum.")
-                        .arg(T.amount(limit.value.minimum)).arg(T.amount(limit.value.suggested))
+                    ? qsTr("At least %1, at most %2 for this collateral.").arg(T.owed(limit.value.minimum)).arg(T.amount(limit.value.suggested))
+                        + (limit.value.feeErodesLimit === true ? " " + qsTr("At the most, the fee alone soon takes the position below the minimum.") : "")
                         + (T.isZero(limit.value.withMargin) ? "" : " " + qsTr("%1 keeps your warning margin of %2 points.")
                             .arg(T.amount(limit.value.withMargin)).arg(T.group(limit.value.marginPercent)))
                     : qsTr("Leave it empty to only lock collateral. You can mint later.")
@@ -142,6 +146,8 @@ ColumnLayout {
                 objectName: "stablePreview"
                 visible: previewer.preview !== null
                 preview: previewer.preview
+                request: previewer.answered
+                backend: root.backend
                 fee: previewer.fee
                 feeNote: previewer.feeNote
                 estimating: previewer.estimating
@@ -160,7 +166,7 @@ ColumnLayout {
                         return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(p.allowanceText)
                     if (!p || p.allowed) return ""
                     return T.explain(p.violation || p.violationLater)
-                        + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.amount(p.shortBy)) : "")
+                        + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.owed(p.shortBy)) : "")
                 }
             }
             LogosNotice {
@@ -189,14 +195,25 @@ ColumnLayout {
                         objectName: "stableOpenSubmit"
                         variant: LogosButton.Variant.Primary
                         text: mint.amount === "" || T.isZero(mint.amount) ? qsTr("Lock collateral") : qsTr("Lock and mint")
-                        enabled: previewer.answered !== null && previewer.preview.allowed === true && !previewer.preview.violationLater && root.backend.flow.state !== "running"
+                        // Not before the wallet has tried it out.
+                        enabled: !root.busy && !root.starting && previewer.ready
                         onClicked: {
                             const owner = root.ownerId
                             root.startError = ""
-                            root.runtime.watch(root.backend.startOperation(previewer.answered), function(result) {
-                                if (result.status === "ok") root.started(owner)
-                                else root.startError = T.explain(result.error, result.reason)
-                            }, function(error) { root.startError = String(error) })
+                            root.starting = true
+                            root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
+                                root.starting = false
+                                if (result.status === "ok") {
+                                    root.started(owner)
+                                    return
+                                }
+                                if (result.preview)
+                                    previewer.replace(result.preview)
+                                root.startError = T.explain(result.error, result.reason)
+                            }, function(error) {
+                                root.starting = false
+                                root.startError = String(error)
+                            })
                         }
                     }
                 ]

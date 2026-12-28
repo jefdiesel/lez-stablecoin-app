@@ -61,20 +61,31 @@ public slots:
     QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds) override;
     QVariantMap startOperation(QVariantMap request) override;
     void dismissFlow() override;
+    void stopWaiting() override;
 
 private:
     void syncWalletState();
     void readHoldings();
-    // The flow's position as last read.
-    QString currentMark() const;
-    // Whether the positions show the flow's last applied transaction; if not, reads again soon.
+    // Whether the positions were read after the last settled transaction; if not, reads
+    // again soon, and after a while says it can't tell and stops standing in the way.
     void checkCaughtUp();
+    void forgetAwaited();
+    // Where records of sent transactions of this wallet, program and network are kept.
+    QString recordKey() const;
+    static QVariantMap savedRecords(const QString& key);
+    static bool saveRecords(const QString& key, const QVariantMap& records);
+    void restoreFlow();
+    // Whether a transaction the user stopped waiting for has been settled since.
+    // Empty when not, otherwise why the action must not start yet.
+    QString checkGivenUp(const QString& ownerId);
+    QVariantMap signerNonces(const QVariantMap& context);
     // The request with the risk settings every read takes.
     QVariantMap withSettings(QVariantMap request) const;
     // Why nothing can be submitted, or empty.
     QString submitBlocker() const;
     QStringList stepsFor(const QVariantMap& request) const;
-    QVariantMap submitStep(const QString& step);
+    // Sends one step, or tries it out if the request says dryRun.
+    QVariantMap submitStep(const QString& step, QVariantMap& request);
 
     // modules(), shared with the wallet provider. Set in onContextReady().
     LogosModules* m_logos = nullptr;
@@ -82,13 +93,15 @@ private:
     std::unique_ptr<WalletController> m_walletController;
     std::unique_ptr<OperationFlow> m_flow;
     QTimer m_refreshTimer;
-    // The request the running flow was started with, and its fee payer.
-    QVariantMap m_request;
-    // The flow's position before its last applied transaction, while that is awaited.
+    // The account and nonce of the last settled transaction, until a read is past it.
     QString m_awaitedOwner;
-    QString m_markBefore;
+    QString m_awaitedNonce;
+    // The nonce each account had when its position was last read, by hex id.
+    QVariantMap m_accountNonces;
     QTimer m_catchUpTimer;
     int m_catchUpTries = 0;
+    // The open wallet's storage, empty when none can be used.
+    QString m_flowWallet;
     // Created for a new position but not used yet.
     QString m_unusedOwner;
     quint64 m_shownSession = 0;

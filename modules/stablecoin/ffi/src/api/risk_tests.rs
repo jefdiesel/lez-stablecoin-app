@@ -357,7 +357,11 @@ fn a_falling_price_is_not_trusted_past_its_window() {
         standing(h, prices(&chain, until).unwrap(), minimum).unwrap()
     };
     assert!(on_chain(NOW + time - 1).is_healthy && !on_chain(NOW + time).is_healthy);
-    assert!((260 * DAY..272 * DAY).contains(&time), "{} days", time / DAY);
+    assert!(
+        (260 * DAY..272 * DAY).contains(&time),
+        "{} days",
+        time / DAY
+    );
     for days in [1, 6, 8, 100, 300] {
         let p = Future::new(&e, NOW).advance_to(NOW + days * DAY).unwrap();
         assert_eq!(standing(h, p, minimum).unwrap(), on_chain(NOW + days * DAY));
@@ -449,7 +453,16 @@ fn position(h: Holdings) -> AccountRead {
 }
 
 fn preview(e: Engine, h: Holdings, operation: &str, amounts: (u128, u128)) -> Value {
-    operation_preview(OperationPreviewRequest {
+    operation_preview(preview_request(e, h, operation, amounts)).unwrap()
+}
+
+fn preview_request(
+    e: Engine,
+    h: Holdings,
+    operation: &str,
+    amounts: (u128, u128),
+) -> OperationPreviewRequest {
+    OperationPreviewRequest {
         stablecoin_program_id: account_id_hex(PROGRAM),
         owner_id: account_id_hex(id(7)),
         operation: operation.into(),
@@ -468,8 +481,8 @@ fn preview(e: Engine, h: Holdings, operation: &str, amounts: (u128, u128)) -> Va
         clock: clock(NOW),
         warning_margin: None,
         allowance_milliseconds: None,
-    })
-    .unwrap()
+        shown: None,
+    }
 }
 
 #[test]
@@ -603,7 +616,10 @@ fn a_repayment_that_removes_no_debt_is_refused() {
         (&p["allowed"], &p["violation"]),
         (&json!(false), &json!("repayment_too_small"))
     );
-    assert_eq!(preview(e, held(30_000, 10_000), "repay", (0, 2))["allowed"], true);
+    assert_eq!(
+        preview(e, held(30_000, 10_000), "repay", (0, 2))["allowed"],
+        true
+    );
 }
 
 // A mint that keeps the margin but falls short of the minimum debt is not suggested.
@@ -718,4 +734,113 @@ fn protocol_state_reports_the_age_of_the_feed_whether_or_not_it_is_stale() {
     assert_eq!(state(51)["priceFeed"]["status"], "stale");
     // A stale feed stops rate updates, not borrowers.
     assert_eq!(state(51)["actions"]["open"]["allowed"], true);
+}
+
+#[test]
+fn a_second_preview_says_whether_it_still_means_the_same() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let h = held(3_000_000, 1_000_000);
+    let shown = preview(e.clone(), h, "mint", (0, 100_000));
+    assert_eq!(shown["changed"], false);
+    let again = |e: Engine, h, later: u64| {
+        let mut request = preview_request(e, h, "mint", (0, 100_000));
+        request.clock = clock(NOW + later);
+        request.shown = Some(shown.clone());
+        operation_preview(request).unwrap()["changed"].clone()
+    };
+    // The fee of an hour doesn't make it another question.
+    assert_eq!(again(e.clone(), h, 3_600_000), false);
+    // Somebody minted, repaid or withdrew in the meantime.
+    assert_eq!(again(e.clone(), held(3_000_000, 1_000_001), 0), true);
+    assert_eq!(again(e.clone(), held(2_999_999, 1_000_000), 0), true);
+    // The administrator raised the minimum, or the redemption price jumped.
+    let mut raised = e.clone();
+    raised.parameters.minimum_collateralization_ratio += 1;
+    assert_eq!(again(raised, h, 0), true);
+    let mut jumped = e;
+    jumped.redemption.redemption_price_at_last_update += ONE / 1_000;
+    assert_eq!(again(jumped, h, 0), true);
+}
+
+#[test]
+fn a_balance_the_fee_outgrows_is_not_enough() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let h = held(30_000_000_000_000, 10_000_000_000_000);
+    let cost = payoff(&e, h, NOW).unwrap().unwrap();
+    let pay = |balance: u128| {
+        let mut request = preview_request(e.clone(), h, "repay", (0, cost * 2));
+        request.user_stablecoin_holding_id = Some(account_id_hex(id(8)));
+        request.user_stablecoin_holding = Some(read(
+            Actor::new(id(8), TOKEN),
+            token_core::TokenState::Holding(token_core::TokenHolding {
+                definition_id: e.parameters.stablecoin_definition_id,
+                balance,
+            })
+            .encode(),
+        ));
+        operation_preview(request).unwrap()
+    };
+    assert_eq!(
+        pay(cost - 1)["violation"],
+        "insufficient_stablecoin_balance"
+    );
+    let exact = pay(cost);
+    assert_eq!(exact["violation"], Value::Null);
+    assert_eq!(exact["violationLater"], "insufficient_stablecoin_balance");
+    assert_eq!(pay(cost + cost / 1_000)["violationLater"], Value::Null);
+}
+
+#[test]
+fn closing_stops_when_it_is_not_what_the_user_agreed_to() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let next = |h, step: &str, burn: Option<u128>| {
+        next_closing_step(ClosingStepRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            owner_id: account_id_hex(id(7)),
+            position: position(h),
+            engine: engine_read(e.clone()),
+            clock: clock(NOW),
+            allowance_milliseconds: None,
+            expected_step: Some(step.into()),
+            maximum_burn: burn.map(|burn| json!(burn.to_string())),
+        })
+        .unwrap()
+    };
+    let h = held(30_000_000, 10_000_000);
+    let cost = payoff(&e, h, NOW).unwrap().unwrap();
+    let agreed = next(h, "repay", Some(cost));
+    assert_eq!(
+        (&agreed["isExpected"], &agreed["amount"]),
+        (&json!(true), &json!(cost.to_string()))
+    );
+    // Another client added one unit of debt.
+    assert_eq!(
+        next(held(30_000_000, 10_000_001), "repay", Some(cost))["isExpected"],
+        false
+    );
+    // It did so after the repayment, when only the collateral was left to take.
+    assert_eq!(
+        next(held(30_000_000, 5), "withdraw", Some(cost))["isExpected"],
+        false
+    );
+    assert_eq!(
+        next(held(30_000_000, 0), "withdraw", Some(cost))["isExpected"],
+        true
+    );
+    assert_eq!(
+        next(held(0, 0), "withdraw", Some(cost))["isExpected"],
+        false
+    );
+}
+
+#[test]
+fn a_deposit_inside_the_margin_says_it_stays_there() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let close = preview(e.clone(), held(1_550_000, 1_000_000), "deposit", (1_000, 0));
+    assert_eq!(
+        (&close["staysClose"], &close["needsWarning"]),
+        (&json!(true), &json!(false))
+    );
+    let far = preview(e, held(1_550_000, 1_000_000), "deposit", (1_000_000, 0));
+    assert_eq!(far["staysClose"], false);
 }

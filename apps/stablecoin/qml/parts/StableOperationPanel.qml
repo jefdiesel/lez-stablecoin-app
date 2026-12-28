@@ -19,20 +19,25 @@ StableCard {
     signal canceled()
     signal started()
 
+    property bool starting: false
+
     readonly property bool usesCollateral: operation === "deposit" || operation === "withdraw"
     readonly property bool closing: operation === "close"
     readonly property var standing: position.standing || ({})
     readonly property var collateralHolding: backend && backend.collateralHoldings.length > 0 ? backend.collateralHoldings[0] : null
     readonly property var stablecoinHolding: backend && backend.stablecoinHoldings.length > 0 ? backend.stablecoinHoldings[0] : null
     readonly property bool owes: !T.isZero(standing.normalizedDebtAmount)
-    readonly property bool busy: backend && backend.flow.state === "running"
+    // A transaction on its way, or one nobody knows the outcome of.
+    readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
     property string startError: ""
+    readonly property string unreadHoldings: backend && T.clean(backend.holdingsError) !== ""
+        ? qsTr("Your token accounts couldn't be read, so the app doesn't know what you can use. It keeps trying.") : ""
 
     readonly property string blocker: {
         if ((operation === "deposit" || operation === "withdraw" || (closing && !T.isZero(standing.collateralAmount))) && !collateralHolding)
-            return qsTr("This wallet has no account that holds the collateral token, so there is nowhere to move it from or to.")
+            return unreadHoldings !== "" ? unreadHoldings : qsTr("This wallet has no account that holds the collateral token, so there is nowhere to move it from or to.")
         if ((operation === "repay" || (closing && owes)) && !stablecoinHolding)
-            return qsTr("This wallet has no account that holds this stablecoin, so there is nothing to repay with.")
+            return unreadHoldings !== "" ? unreadHoldings : qsTr("This wallet has no account that holds this stablecoin, so there is nothing to repay with.")
         return ""
     }
 
@@ -49,8 +54,9 @@ StableCard {
             return (T.isZero(limits.withMargin)
                     ? qsTr("Any amount leaves less than your warning margin of %1 points.").arg(T.group(limits.marginPercent))
                     : qsTr("Suggest fills in %1, which keeps your warning margin of %2 points.").arg(T.amount(limits.withMargin)).arg(T.group(limits.marginPercent)))
-                + " " + qsTr("The limit is %1. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested))
-        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee of the next %3; only what you owe is taken.").arg(T.amount(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.allowanceText) : ""
+                + " " + qsTr("The limit is %1.").arg(T.amount(limits.suggested))
+                + (limits.feeErodesLimit === true ? " " + qsTr("At the limit the fee alone soon takes the position below the minimum.") : "")
+        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee of the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.allowanceText) : ""
         }
         return ""
     }
@@ -60,7 +66,7 @@ StableCard {
         if (operation === "" || blocker !== "" || !position.ownerId)
             return ""
         const amount = closing ? (owes ? position.repay.fullWithAllowance : "") : field.amount
-        if (closing ? !owes : (amount === "" || T.isZero(amount)))
+        if (!closing && (amount === "" || T.isZero(amount)))
             return ""
         const request = { operation: operation, ownerId: position.ownerId }
         if (closing || operation === "repay" || operation === "mint")
@@ -78,25 +84,35 @@ StableCard {
         if (key === "")
             return null
         const request = JSON.parse(key)
-        // Closing is shown as its first step, the full repayment.
+        // Closing is shown as its first step: the full repayment, or without debt the
+        // withdrawal of all collateral.
         if (root.closing)
-            request.preview = { operation: "repay", ownerId: request.ownerId,
-                stablecoinAmount: root.position.repay.fullWithAllowance,
-                userStablecoinHoldingId: request.userStablecoinHoldingId }
+            request.preview = root.owes
+                ? { operation: "repay", ownerId: request.ownerId,
+                    stablecoinAmount: root.position.repay.fullWithAllowance,
+                    userStablecoinHoldingId: request.userStablecoinHoldingId }
+                : { operation: "withdraw", ownerId: request.ownerId, collateralAmount: root.standing.collateralAmount }
         return request
     }
 
     function submit() {
-        const request = root.closing
-            ? { operation: "close", ownerId: root.position.ownerId,
-                userCollateralHoldingId: root.collateralHolding ? root.collateralHolding.id : "",
-                userStablecoinHoldingId: root.stablecoinHolding ? root.stablecoinHolding.id : "" }
-            : previewer.answered
+        if (root.starting)
+            return
         root.startError = ""
-        root.runtime.watch(root.backend.startOperation(request), function(result) {
-            if (result.status === "ok") root.started()
-            else root.startError = T.explain(result.error, result.reason)
-        }, function(error) { root.startError = String(error) })
+        root.starting = true
+        root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
+            root.starting = false
+            if (result.status === "ok") {
+                root.started()
+                return
+            }
+            if (result.preview)
+                previewer.replace(result.preview)
+            root.startError = T.explain(result.error, result.reason)
+        }, function(error) {
+            root.starting = false
+            root.startError = String(error)
+        })
     }
 
     onOperationChanged: { field.clear(); startError = "" }
@@ -150,7 +166,7 @@ StableCard {
     StableValue {
         visible: root.closing && root.owes
         label: qsTr("Stablecoins you repay, about")
-        value: root.position.repay ? T.amount(root.position.repay.full) : ""
+        value: root.position.repay ? T.owed(root.position.repay.full) : ""
         full: root.position.repay ? T.clean(root.position.repay.full) : ""
     }
     StableValue {
@@ -173,6 +189,8 @@ StableCard {
         objectName: "stablePreview"
         visible: previewer.preview !== null
         preview: previewer.preview
+        request: previewer.answered
+        backend: root.backend
         fee: previewer.fee
         feeNote: previewer.feeNote
         estimating: previewer.estimating
@@ -188,11 +206,13 @@ StableCard {
             if (root.startError !== "") return root.startError
             if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
             const p = previewer.preview
+            if (p && p.allowed && p.violationLater === "insufficient_stablecoin_balance")
+                return qsTr("You have just enough now, but the fee would outgrow it within %1, before the transaction is sure to land. Repay part of the debt, or get a few more stablecoins.").arg(p.allowanceText)
             if (p && p.allowed && p.violationLater)
                 return qsTr("This is within the limit now, but the fee or the redemption price would break it within %1, before the transaction is sure to land. Use a little less.").arg(p.allowanceText)
             if (!p || p.allowed) return ""
             return T.explain(p.violation || p.violationLater)
-                + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.amount(p.shortBy)) : "")
+                + (p.shortBy && !T.isZero(p.shortBy) ? " " + qsTr("You are short by %1.").arg(T.owed(p.shortBy)) : "")
         }
     }
     LogosNotice {
@@ -204,6 +224,16 @@ StableCard {
         message: previewer.preview && previewer.preview.after.marginPercent
             ? qsTr("The ratio would be %1 points above the minimum, inside your warning margin of %2. The fee and the redemption price can use that up without you doing anything.")
                 .arg(T.group(previewer.preview.after.marginPercent)).arg(T.group(previewer.preview.warningMarginPercent)) : ""
+    }
+
+    LogosNotice {
+        objectName: "stableOperationStaysClose"
+        Layout.fillWidth: true
+        shown: previewer.preview !== null && previewer.preview.allowed && previewer.preview.staysClose === true
+        severity: LogosNotice.Warning
+        title: previewer.preview && previewer.preview.after && previewer.preview.after.status === "below_minimum"
+            ? qsTr("Still below the minimum") : qsTr("Still close to the minimum")
+        message: qsTr("This helps, but the ratio stays inside your warning margin of %1 points.").arg(previewer.preview ? T.group(previewer.preview.warningMarginPercent) : "")
     }
 
     LogosButtonRow {
@@ -221,8 +251,9 @@ StableCard {
                 objectName: "stableOperationSubmit"
                 variant: LogosButton.Variant.Primary
                 text: T.operationTitle(root.operation)
-                enabled: !root.busy && root.blocker === ""
-                    && (root.closing && !root.owes || previewer.answered !== null && previewer.preview.allowed === true && !previewer.preview.violationLater && previewer.preview.changesNothing !== true)
+                // Not before the wallet has tried it out.
+                enabled: !root.busy && !root.starting && root.blocker === "" && previewer.ready
+                    && (root.closing || previewer.preview.changesNothing !== true)
                 onClicked: root.submit()
             }
         ]

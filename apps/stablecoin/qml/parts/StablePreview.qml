@@ -14,6 +14,19 @@ ColumnLayout {
     property string fee: ""
     property string feeNote: ""
     property bool estimating: false
+    // The question, and the backend it goes to: whose accounts, which program and network.
+    property var request: null
+    property var backend: null
+
+    readonly property var protocol: backend ? backend.protocol : ({})
+    readonly property var collateral: T.pair(before.collateralAmount, after.collateralAmount)
+
+    component Detail: StableValue {
+        property string account
+        visible: account !== ""
+        value: T.shortId(account)
+        full: account
+    }
 
     readonly property var before: preview && preview.before ? preview.before : ({})
     readonly property var after: preview && preview.after ? preview.after : ({})
@@ -31,8 +44,8 @@ ColumnLayout {
 
     StableChange {
         label: qsTr("Collateral locked")
-        before: T.amount(root.before.collateralAmount)
-        after: T.amount(root.after.collateralAmount)
+        before: root.collateral[0]
+        after: root.collateral[1]
     }
     StableChange {
         label: qsTr("Debt, fee included")
@@ -60,8 +73,34 @@ ColumnLayout {
     }
     StableChange {
         objectName: "stablePreviewFee"
-        label: qsTr("Network fee, estimated")
-        after: root.estimating ? qsTr("estimating") : root.fee === "" ? qsTr("not available") : T.amount(root.fee)
+        label: qsTr("Network fee, estimated, in the network's own token")
+        after: root.estimating ? qsTr("estimating") : root.fee === "" ? qsTr("not available") : T.owed(root.fee)
+    }
+    Detail {
+        objectName: "stablePreviewFeePayer"
+        label: qsTr("Network fee paid by")
+        account: root.backend ? T.clean(root.backend.feePayerId) : ""
+    }
+    Detail {
+        objectName: "stablePreviewCollateralAccount"
+        label: qsTr("Collateral account")
+        account: root.request ? T.clean(root.request.userCollateralHoldingId) : ""
+    }
+    Detail {
+        objectName: "stablePreviewStablecoinAccount"
+        label: qsTr("Stablecoin account")
+        account: root.request ? T.clean(root.request.userStablecoinHoldingId) : ""
+    }
+    Detail {
+        objectName: "stablePreviewProgram"
+        label: qsTr("Stablecoin program")
+        account: T.clean(root.protocol.programId)
+    }
+    StableValue {
+        objectName: "stablePreviewNetwork"
+        label: qsTr("Network")
+        value: root.backend ? T.clean(root.backend.sequencerAddr) || qsTr("inside this wallet") : ""
+        full: root.backend ? T.clean(root.backend.sequencerAddr) : ""
     }
 
     LogosText {

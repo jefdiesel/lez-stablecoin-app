@@ -29,6 +29,44 @@ QString state(const OperationFlow& flow)
     return flow.value().value(QStringLiteral("state")).toString();
 }
 
+// A flow whose signers' nonces the test moves, and whose record it can look at.
+struct Signers {
+    int nonce = 7;
+    bool readable = true;
+    bool writable = true;
+    QVariantMap record;
+};
+
+OperationFlow::Calls calls(std::function<QVariantMap(const QString&)> submit,
+                           std::function<QVariantMap(const QString&)> receipt, Signers* signers = nullptr)
+{
+    static Signers still;
+    if (!signers)
+        signers = &still;
+    return { [signers](const QVariantMap&) {
+                return QVariantMap { { QStringLiteral("status"), signers->readable ? QStringLiteral("ok") : QStringLiteral("error") },
+                                     { QStringLiteral("nonces"), QVariantMap { { QStringLiteral("owner"), QString::number(signers->nonce) } } } };
+             },
+             [signers](const QVariantMap&, const QVariantMap& record) {
+                 if (signers->writable)
+                     signers->record = record;
+                 return signers->writable;
+             },
+             [submit](const QString& step, QVariantMap&) { return submit(step); },
+             std::move(receipt) };
+}
+
+QString error(const OperationFlow& flow)
+{
+    return flow.value().value(QStringLiteral("error")).toString();
+}
+
+QVariantMap unknownResult(const QString&)
+{
+    return { { QStringLiteral("status"), QStringLiteral("error") },
+             { QStringLiteral("error"), QStringLiteral("submission_unknown") } };
+}
+
 } // namespace
 
 class OperationFlowTest : public QObject {
@@ -39,8 +77,8 @@ private slots:
     {
         QStringList sent;
         QString first = QStringLiteral("pending");
-        OperationFlow flow({ [&](const QString& step) { sent << step; return ok(step); },
-                             [&](const QString& id) { return receipt(id == QStringLiteral("open") ? first : QStringLiteral("applied")); } });
+        OperationFlow flow(calls([&](const QString& step) { sent << step; return ok(step); },
+                             [&](const QString& id) { return receipt(id == QStringLiteral("open") ? first : QStringLiteral("applied")); } ));
         flow.pollMilliseconds = 5;
         flow.start(QStringLiteral("open"), QStringLiteral("owner"), { QStringLiteral("open"), QStringLiteral("mint") });
         QTest::qWait(60);
@@ -57,8 +95,8 @@ private slots:
     void theChainIsReadAgainBeforeTheOutcomeShows()
     {
         for (const QString& outcome : { QStringLiteral("applied"), QStringLiteral("reverted") }) {
-            OperationFlow flow({ [](const QString& step) { return ok(step); },
-                                 [&](const QString&) { return receipt(outcome); } });
+            OperationFlow flow(calls([](const QString& step) { return ok(step); },
+                                 [&](const QString&) { return receipt(outcome); } ));
             flow.pollMilliseconds = 5;
             QStringList order;
             connect(&flow, &OperationFlow::settled, this, [&] { order << QStringLiteral("read"); });
@@ -70,33 +108,22 @@ private slots:
         }
     }
 
-    void aReadThatDoesNotShowTheTransactionIsBehind()
+    void aReadIsBehindUntilItsNonceIsPastTheTransaction()
     {
-        const auto row = [](const char* collateral, const char* debt) {
-            return QVariantMap { { QStringLiteral("ownerId"), QStringLiteral("me") },
-                                 { QStringLiteral("standing"), QVariantMap { { QStringLiteral("collateralAmount"), QLatin1String(collateral) },
-                                                                             { QStringLiteral("normalizedDebtAmount"), QLatin1String(debt) } } } };
-        };
-        const QString me = QStringLiteral("me");
-        const QString none = positionMark({}, {}, me);
-        const QString before = positionMark({ row("30", "10") }, {}, me);
-        // After an open, still absent; after a mint, the same debt; after a close, still there.
-        QVERIFY(isBehind(none, positionMark({}, {}, me)));
-        QVERIFY(isBehind(before, positionMark({ row("30", "10") }, {}, me)));
-        QVERIFY(!isBehind(none, before));
-        QVERIFY(!isBehind(before, positionMark({ row("30", "11") }, {}, me)));
-        QVERIFY(!isBehind(before, positionMark({ row("31", "10") }, {}, me)));
-        QVERIFY(!isBehind(before, none));
-        // An account that couldn't be read is not an account without a position.
-        QVERIFY(isBehind(before, positionMark({}, { me }, me)));
-        QVERIFY(!isBehind(before, positionMark({}, { QStringLiteral("other") }, me)));
+        const QString before = QStringLiteral("9");
+        QVERIFY(isBehind(before, QStringLiteral("9")));
+        QVERIFY(isBehind(before, QStringLiteral("8")));
+        // Compared as numbers, not as text.
+        QVERIFY(!isBehind(before, QStringLiteral("10")));
+        // An account that couldn't be read says nothing.
+        QVERIFY(isBehind(before, QString()));
     }
 
     void aRevertedTransactionStopsTheRest()
     {
         QStringList sent;
-        OperationFlow flow({ [&](const QString& step) { sent << step; return ok(step); },
-                             [](const QString&) { return receipt(QStringLiteral("reverted")); } });
+        OperationFlow flow(calls([&](const QString& step) { sent << step; return ok(step); },
+                             [](const QString&) { return receipt(QStringLiteral("reverted")); } ));
         flow.pollMilliseconds = 5;
         flow.start(QStringLiteral("close"), QStringLiteral("owner"), { QStringLiteral("repay"), QStringLiteral("withdraw") });
         QTRY_COMPARE(state(flow), QStringLiteral("failed"));
@@ -108,38 +135,152 @@ private slots:
 
     void aRefusalKeepsItsReason()
     {
-        OperationFlow flow({ [](const QString&) {
+        OperationFlow flow(calls([](const QString&) {
                                 return QVariantMap { { QStringLiteral("status"), QStringLiteral("error") },
                                                      { QStringLiteral("error"), QStringLiteral("wallet_submission_failed") },
                                                      { QStringLiteral("reason"), QStringLiteral("why") } };
                             },
-                            [](const QString&) { return QVariantMap(); } });
+                            [](const QString&) { return QVariantMap(); } ));
         flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
         QTRY_COMPARE(state(flow), QStringLiteral("failed"));
         QCOMPARE(flow.value().value(QStringLiteral("reason")).toString(), QStringLiteral("why"));
     }
 
-    // An unanswered receipt says nothing about the transaction: never send it again.
-    void waitsWithoutResendingThenSaysItDoesNotKnow()
+    // An unanswered receipt says nothing about the transaction: never send it again, and
+    // never call it failed.
+    void waitsWithoutResendingAndThenSaysItDoesNotKnow()
     {
         int sent = 0;
-        OperationFlow flow({ [&](const QString& step) { ++sent; return ok(step); },
-                             [](const QString&) {
-                                 return QVariantMap { { QStringLiteral("status"), QStringLiteral("error") },
-                                                      { QStringLiteral("error"), QStringLiteral("account_read_failed") } };
-                             } });
+        bool answers = false;
+        OperationFlow flow(calls([&](const QString& step) { ++sent; return ok(step); },
+                                 [&](const QString&) { return answers ? receipt(QStringLiteral("applied")) : QVariantMap(); }));
         flow.pollMilliseconds = 5;
         flow.patienceMilliseconds = 40;
         flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
-        QTRY_COMPARE(state(flow), QStringLiteral("failed"));
-        QCOMPARE(flow.value().value(QStringLiteral("error")).toString(), QStringLiteral("inclusion_timeout"));
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        QCOMPARE(error(flow), QStringLiteral("inclusion_timeout"));
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        flow.clear();
+        QTest::qWait(60);
+        QCOMPARE(state(flow), QStringLiteral("unknown"));
         QCOMPARE(sent, 1);
+        answers = true;
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+    }
+
+    void theRecordIsWrittenBeforeTheTransactionIsSent()
+    {
+        Signers signers;
+        QVariantMap atSend;
+        QString outcome = QStringLiteral("pending");
+        OperationFlow flow(calls([&](const QString& step) { atSend = signers.record; return ok(step); },
+                                 [&](const QString&) { return receipt(outcome); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_VERIFY(!atSend.isEmpty());
+        QCOMPARE(atSend.value(QStringLiteral("nonces")).toMap().value(QStringLiteral("owner")).toString(), QStringLiteral("7"));
+        QTRY_COMPARE(signers.record.value(QStringLiteral("transactionId")).toString(), QStringLiteral("mint"));
+        outcome = QStringLiteral("applied");
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+        QVERIFY(signers.record.isEmpty());
+    }
+
+    void withoutARecordOrANonceNothingIsSent()
+    {
+        for (const bool readable : { true, false }) {
+            Signers signers;
+            signers.readable = readable;
+            signers.writable = false;
+            int sent = 0;
+            OperationFlow flow(calls([&](const QString& step) { ++sent; return ok(step); },
+                                     [](const QString&) { return QVariantMap(); }, &signers));
+            flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+            QTRY_COMPARE(state(flow), QStringLiteral("failed"));
+            QCOMPARE(error(flow), readable ? QStringLiteral("not_recorded") : QStringLiteral("account_read_failed"));
+            QCOMPARE(sent, 0);
+        }
+    }
+
+    void aLostAnswerEndsOnlyWhenTheNonceMoved()
+    {
+        Signers signers;
+        OperationFlow flow(calls(unknownResult, [](const QString&) { return QVariantMap(); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        signers.readable = false;
+        ++signers.nonce;
+        QTest::qWait(80);
+        QCOMPARE(state(flow), QStringLiteral("unknown"));
+        signers.readable = true;
+        QTRY_COMPARE(state(flow), QStringLiteral("failed"));
+        QCOMPARE(error(flow), QStringLiteral("outcome_unreadable"));
+    }
+
+    // Its receipt decides, even if the nonce was seen to move first.
+    void aLateReceiptBeatsTheNonce()
+    {
+        Signers signers;
+        int asked = 0;
+        OperationFlow flow(calls([&](const QString& step) { ++signers.nonce; return ok(step); },
+                                 [&](const QString&) { return receipt(++asked > 1 ? QStringLiteral("applied") : QStringLiteral("pending")); },
+                                 &signers));
+        flow.pollMilliseconds = 5;
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+    }
+
+    void aLowerNonceIsAnotherChain()
+    {
+        Signers signers;
+        OperationFlow flow(calls(unknownResult, [](const QString&) { return QVariantMap(); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        signers.nonce = 2;
+        QTRY_COMPARE(error(flow), QStringLiteral("other_chain"));
+    }
+
+    // Whoever comes back later decides about the rest.
+    void aRestoredActionNeverSendsItsNextStep()
+    {
+        Signers signers;
+        {
+            OperationFlow flow(calls([](const QString& step) { return ok(step); },
+                                     [](const QString&) { return receipt(QStringLiteral("pending")); }, &signers));
+            flow.start(QStringLiteral("open"), QStringLiteral("owner"), { QStringLiteral("open"), QStringLiteral("mint") });
+            QTRY_VERIFY(!signers.record.value(QStringLiteral("transactionId")).toString().isEmpty());
+        }
+        int sent = 0;
+        OperationFlow flow(calls([&](const QString& step) { ++sent; return ok(step); },
+                                 [](const QString&) { return receipt(QStringLiteral("applied")); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.restore(signers.record);
+        QCOMPARE(state(flow), QStringLiteral("unknown"));
+        QTRY_COMPARE(state(flow), QStringLiteral("failed"));
+        QCOMPARE(error(flow), QStringLiteral("interrupted"));
+        QCOMPARE(stepStatus(flow, 0), QStringLiteral("done"));
+        QCOMPARE(sent, 0);
+    }
+
+    void waitingCanBeStoppedOnlyAfterAWhile()
+    {
+        Signers signers;
+        OperationFlow flow(calls(unknownResult, [](const QString&) { return QVariantMap(); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 150;
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        QVERIFY(flow.stopWaiting().isEmpty());
+        QTRY_VERIFY(flow.value().value(QStringLiteral("canStopWaiting")).toBool());
+        QCOMPARE(flow.stopWaiting().value(QStringLiteral("nonces")).toMap().value(QStringLiteral("owner")).toString(), QStringLiteral("7"));
+        QCOMPARE(state(flow), QString());
     }
 
     void refusesASecondActionWhileOneRuns()
     {
-        OperationFlow flow({ [](const QString& step) { return ok(step); },
-                             [](const QString&) { return receipt(QStringLiteral("pending")); } });
+        OperationFlow flow(calls([](const QString& step) { return ok(step); },
+                             [](const QString&) { return receipt(QStringLiteral("pending")); } ));
         flow.pollMilliseconds = 5;
         flow.start(QStringLiteral("mint"), QStringLiteral("a"), { QStringLiteral("mint") });
         flow.start(QStringLiteral("repay"), QStringLiteral("b"), { QStringLiteral("repay") });

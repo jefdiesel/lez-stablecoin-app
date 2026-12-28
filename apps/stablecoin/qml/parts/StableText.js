@@ -7,10 +7,20 @@ function clean(value) {
     return String(value === undefined || value === null ? "" : value)
 }
 
-// What a person may type as a whole number: "1,234 567" is 1234567.
+// What a person may type as a whole number: "1234567", or "1,234,567" with one kind of
+// separator between groups of three. Anything else is empty: "1,5" is not 15, and
+// "1.234" could be a decimal.
 function digitsOf(typed) {
-    var text = clean(typed).replace(/[\s,_'\u00a0\u202f]/g, "")
-    return /^[0-9]+$/.test(text) ? text.replace(/^0+(?=[0-9])/, "") : ""
+    var text = clean(typed).trim()
+    if (!/^[0-9]+$/.test(text)) {
+        if (!/^[1-9][0-9]{0,2}([,_' \u00a0\u202f][0-9]{3})+$/.test(text))
+            return ""
+        var separators = text.replace(/[0-9]/g, "")
+        if (separators.split(separators[0]).join("") !== "")
+            return ""
+        text = text.replace(/[^0-9]/g, "")
+    }
+    return text.replace(/^0+(?=[0-9])/, "")
 }
 
 function isZero(value) {
@@ -26,18 +36,40 @@ function group(value) {
 
 var SUPERSCRIPT = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]
 
-// Up to 12 digits in full, longer ones cut (not rounded) to four digits:
+function scaled(digits, length) {
+    if (length <= 15) {
+        var head = length - 12
+        return digits.slice(0, head) + "." + digits.slice(head, head + 3) + qsTr(" trillion")
+    }
+    var power = String(length - 1).split("").map(function(d) { return SUPERSCRIPT[Number(d)] })
+    return digits[0] + "." + digits.slice(1, 4) + " × 10" + power.join("")
+}
+
+// Up to 12 digits in full, longer ones cut (not rounded) to at least four digits:
 // 1,234,567 · 1.234 trillion · 1.234 × 10¹⁸. The whole value is one copy away.
 function amount(value) {
     var text = clean(value)
-    if (!/^[0-9]+$/.test(text) || text.length <= 12)
+    return isShortened(text) ? scaled(text, text.length) : group(text)
+}
+
+// An amount owed or missing: in full as long as it can be read, and then rounded up. A
+// cut one would name less than it takes.
+function owed(value) {
+    var text = clean(value)
+    if (!/^[0-9]{22,}$/.test(text))
         return group(text)
-    if (text.length <= 15) {
-        var head = text.length - 12
-        return text.slice(0, head) + "." + text.slice(head, head + 3) + qsTr(" trillion")
-    }
-    var power = String(text.length - 1).split("").map(function(d) { return SUPERSCRIPT[Number(d)] })
-    return text[0] + "." + text.slice(1, 4) + " × 10" + power.join("")
+    if (/^[0-9]{4}0*$/.test(text))
+        return scaled(text, text.length)
+    // The four digits shown, counted one up.
+    var head = String(Number(text.slice(0, 4)) + 1)
+    return scaled(head, text.length + head.length - 4)
+}
+
+// Two amounts to compare. Shortened they can look the same although they differ; then
+// both are shown in full.
+function pair(before, after) {
+    var a = clean(before), b = clean(after)
+    return a !== b && amount(a) === amount(b) ? [group(a), group(b)] : [amount(a), amount(b)]
 }
 
 function isShortened(value) {
@@ -88,6 +120,8 @@ function explain(code, reason) {
     case "normalized_debt_overflow":
     case "stablecoin_supply_overflow":
         return qsTr("That amount is larger than the program can store.")
+    case "repayment_too_small":
+        return qsTr("That is too little to lower the debt: the program would take the stablecoins and leave the debt as it is. Use a larger amount.")
     case "invalid_numeric_value": return qsTr("Enter a whole number, digits only.")
     case "wallet_unavailable": return qsTr("Connect your wallet first.")
     case "fee_payer_required":
@@ -96,17 +130,38 @@ function explain(code, reason) {
         return clean(reason) !== ""
             ? qsTr("The wallet tested the transaction and did not send it: %1").arg(reason)
             : qsTr("The wallet did not send the transaction, and gave no reason.")
+    case "fee_payer_short":
+        return qsTr("The account that pays the network fee doesn't hold enough for it, so the wallet did not send the transaction. Choose another fee payer in the wallet menu.")
+    case "preview_changed":
+        return qsTr("Something changed since you saw this: the position, the protocol's rules or the price. Nothing was sent. Look at the new numbers, then press the button again.")
+    case "earlier_transaction":
+        return qsTr("An earlier transaction you stopped waiting for has been settled since: it went through, or another one took its place. Nothing new was sent. Look at the position as it is now, then press the button again.")
     case "trial_failed":
+    case "would_revert":
         return qsTr("The wallet tried this out and the program refused it, so it wasn't sent and cost nothing.")
             + (clean(reason) !== "" ? " " + qsTr("The program said: %1").arg(clean(reason)) : "")
     case "transaction_reverted":
         return qsTr("The transaction was included but the program rejected it, so nothing changed. The network fee was still charged.")
+    case "submission_unknown":
+        return qsTr("The wallet didn't say whether the transaction was sent. It may still go through. The app keeps checking, and sends nothing else until it knows.")
     case "inclusion_timeout":
-        return qsTr("No confirmation after three minutes. The transaction may still go through. Check the position before you try again.")
+        return qsTr("No confirmation yet. The transaction was sent and may still go through. The app keeps checking, and sends nothing else until it knows.")
+    case "restored":
+        return qsTr("This was sent before the app was closed or the wallet was locked. The app is checking what became of it, and sends nothing else until it knows.")
     case "receipt_unavailable":
-        return qsTr("This wallet runs its own sequencer, which can't be asked whether a transaction succeeded.")
+        return qsTr("This wallet runs its own sequencer, which can't be asked whether a transaction succeeded. The app can only see when it is no longer waiting.")
+    case "outcome_unreadable":
+        return qsTr("The transaction is no longer waiting: it went through, failed, or was replaced by another one from the same account. The app can't tell which. Check the position's numbers before you try again.")
+    case "transaction_replaced":
+        return qsTr("Another transaction from the same account went first, so this one can no longer go through. Check the position before you try again.")
+    case "other_chain":
+        return qsTr("The network is not the one this transaction was sent to: the account is at an earlier state here. Nothing more can be found out about it.")
+    case "interrupted":
+        return qsTr("That transaction went through. The steps after it were not sent, because the app was no longer waiting for them.")
+    case "not_recorded":
+        return qsTr("The app couldn't write down what it was about to send, so it sent nothing. Without that note it couldn't tell later whether it went through. Check that the disk isn't full.")
     case "position_changed":
-        return qsTr("The position changed while this was running. Look at its current state, then continue.")
+        return qsTr("The position is not what this step was for: something else changed it. Nothing was sent for this step. Look at its current state, then continue.")
     case "account_read_failed":
         return qsTr("An account could not be read from the network. Check the connection and try again.")
     case "config_missing":
@@ -115,6 +170,7 @@ function explain(code, reason) {
         return qsTr("The stablecoin program is deployed but has not been set up yet.")
     case "position_not_found": return qsTr("This position no longer exists.")
     case "operation_running": return qsTr("Another action is still running.")
+    case "operation_unresolved": return qsTr("The last transaction isn't settled yet. Wait until it is, or stop waiting for it first.")
     default: return qsTr("Something went wrong (%1).").arg(code)
     }
 }
@@ -144,9 +200,10 @@ function stepTitle(name) {
     }
 }
 
-function statusTitle(status) {
-    switch (clean(status)) {
-    case "healthy": return qsTr("Safe")
+// Never "safe": the margin is a number, and it moves.
+function statusTitle(standing) {
+    switch (clean(standing.status)) {
+    case "healthy": return qsTr("%1 points above minimum").arg(group(standing.marginPercent))
     case "warning": return qsTr("Close to minimum")
     case "below_minimum": return qsTr("Below minimum")
     case "no_debt": return qsTr("No debt")

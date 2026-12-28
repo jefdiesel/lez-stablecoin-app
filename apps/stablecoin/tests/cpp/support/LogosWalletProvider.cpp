@@ -1,0 +1,42 @@
+// The shared wallet's provider with a wallet that is always there: two accounts, open.
+#include "LogosWalletProvider.h"
+
+struct LogosWalletProvider::Impl {
+};
+
+namespace {
+
+WalletSnapshot opened()
+{
+    WalletSnapshot snapshot;
+    snapshot.accounts = { { QStringLiteral("payer"), QStringLiteral("99999999999"), true },
+                          { QStringLiteral("me"), QStringLiteral("0"), true } };
+    snapshot.sequencerAddress = QStringLiteral("http://127.0.0.1:1");
+    return snapshot;
+}
+
+} // namespace
+
+LogosWalletProvider::LogosWalletProvider(LogosAPI*) {}
+LogosWalletProvider::LogosWalletProvider(LogosModules*) {}
+LogosWalletProvider::~LogosWalletProvider() = default;
+WalletSession LogosWalletProvider::connect(const WalletPaths&) { return { WalletFailure::None, opened(), false }; }
+void LogosWalletProvider::connectAsync(const WalletPaths& paths, SessionCallback callback, ProgressCallback)
+{
+    callback(connect(paths));
+}
+WalletCreation LogosWalletProvider::createWallet(const WalletPaths&, const QString&) { return {}; }
+WalletSnapshot LogosWalletProvider::snapshot(bool) { return opened(); }
+void LogosWalletProvider::snapshotAsync(bool, SnapshotCallback callback, ProgressCallback) { callback(opened()); }
+void LogosWalletProvider::currentBlockHeightAsync(HeightCallback callback) { callback(1); }
+void LogosWalletProvider::clearSnapshot() {}
+WalletAccountCreation LogosWalletProvider::createAccount(bool)
+{
+    WalletAccountCreation created;
+    created.accountId = QStringLiteral("fresh");
+    created.publicAccount = { created.accountId, QStringLiteral("ok"), QString() };
+    created.snapshot = opened();
+    return created;
+}
+WalletAccountRead LogosWalletProvider::readPublicAccount(const QString& id) const { return { id, QStringLiteral("ok"), QString() }; }
+void LogosWalletProvider::disconnect() {}

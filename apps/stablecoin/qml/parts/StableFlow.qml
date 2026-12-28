@@ -15,10 +15,15 @@ StableCard {
     property var flow: ({})
     signal dismissed()
     signal resumeRequested()
+    signal stopRequested()
 
     readonly property string state_: T.clean(flow.state)
     readonly property bool running: state_ === "running"
+    // Sent, or perhaps sent, and not settled yet.
+    readonly property bool unknown: state_ === "unknown"
     readonly property bool failed: state_ === "failed"
+    // How it ended isn't known, so it can't be called unfinished either.
+    readonly property bool unread: failed && flow.error === "outcome_unreadable"
     readonly property int doneCount: {
         let count = 0
         for (const step of root.flow.steps || [])
@@ -29,9 +34,11 @@ StableCard {
     objectName: "stableFlow"
     visible: state_ !== ""
     title: running ? T.operationTitle(flow.kind)
+        : unknown ? qsTr("%1: not confirmed").arg(T.operationTitle(flow.kind))
+        : unread ? qsTr("%1: check the position").arg(T.operationTitle(flow.kind))
         : failed ? qsTr("%1: not finished").arg(T.operationTitle(flow.kind))
         : qsTr("%1: done").arg(T.operationTitle(flow.kind))
-    border.color: failed ? Theme.palette.errorBorder : running ? Theme.palette.border : Theme.palette.successBorder
+    border.color: unknown || unread ? Theme.palette.warning : failed ? Theme.palette.errorBorder : running ? Theme.palette.border : Theme.palette.successBorder
 
     LogosText {
         Layout.fillWidth: true
@@ -67,8 +74,10 @@ StableCard {
                 LogosText {
                     anchors.centerIn: parent
                     visible: row.modelData.status !== "pending" && row.modelData.status !== "submitting"
-                    text: row.modelData.status === "done" ? "✓" : row.modelData.status === "failed" ? "✕" : String(row.index + 1)
+                    text: row.modelData.status === "done" ? "✓" : row.modelData.status === "unknown" || row.modelData.status === "failed" && root.unread ? "?"
+                        : row.modelData.status === "failed" ? "✕" : String(row.index + 1)
                     color: row.modelData.status === "done" ? Theme.palette.success
+                        : row.modelData.status === "unknown" || row.modelData.status === "failed" && root.unread ? Theme.palette.warning
                         : row.modelData.status === "failed" ? Theme.palette.error : Theme.palette.textTertiary
                     font.weight: Theme.typography.weightBold
                 }
@@ -89,7 +98,7 @@ StableCard {
                     spacing: Theme.spacing.tiny
                     LogosText {
                         text: qsTr("Transaction %1").arg(T.shortId(row.modelData.transactionId))
-                            + (row.modelData.feePaid ? qsTr(" · fee %1").arg(T.amount(row.modelData.feePaid)) : "")
+                            + (row.modelData.feePaid ? qsTr(" · fee %1").arg(T.owed(row.modelData.feePaid)) : "")
                         color: Theme.palette.textTertiary
                         font.pixelSize: Theme.typography.secondaryText
                     }
@@ -105,15 +114,25 @@ StableCard {
     LogosNotice {
         Layout.fillWidth: true
         objectName: "stableFlowError"
-        shown: root.failed
-        severity: LogosNotice.Error
+        shown: root.failed || root.unknown
+        severity: root.unknown || root.unread ? LogosNotice.Warning : LogosNotice.Error
         message: T.explain(root.flow.error, root.flow.reason)
-            + (root.doneCount > 0 ? " " + qsTr("The steps marked done are final. Nothing after them happened.") : "")
+            + (root.doneCount === 0 ? "" : " " + (root.failed && !root.unread
+                ? qsTr("The steps marked done are final. The others changed nothing.")
+                : qsTr("The steps marked done are final.")))
+    }
+    LogosText {
+        Layout.fillWidth: true
+        objectName: "stableFlowStopHint"
+        visible: root.unknown && root.flow.canStopWaiting === true
+        wrapMode: Text.WordWrap
+        color: Theme.palette.textSecondary
+        text: qsTr("You can stop waiting for it. It can still go through after that, and the app can't take it back. As long as it hasn't, a new transaction for this position competes with it and only one of the two counts. Before the next action the app checks whether it went through.")
     }
 
     LogosButtonRow {
         Layout.fillWidth: true
-        visible: !root.running
+        visible: !root.running && (!root.unknown || root.flow.canStopWaiting === true)
         rightActions: [
             LogosButton {
                 objectName: "stableFlowResume"
@@ -123,7 +142,14 @@ StableCard {
                 onClicked: root.resumeRequested()
             },
             LogosButton {
+                objectName: "stableFlowStop"
+                visible: root.unknown && root.flow.canStopWaiting === true
+                text: qsTr("Stop waiting")
+                onClicked: root.stopRequested()
+            },
+            LogosButton {
                 objectName: "stableFlowDismiss"
+                visible: !root.unknown
                 text: qsTr("Dismiss")
                 onClicked: root.dismissed()
             }

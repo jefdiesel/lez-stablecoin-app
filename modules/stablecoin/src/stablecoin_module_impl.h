@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <initializer_list>
 #include <cstdint>
 #include <string>
@@ -116,7 +117,11 @@ public:
     LogosMap projectPosition(const LogosMap& request);
 
     /// Submit the next transaction of repaying in full, withdrawing all and closing; step is done at the end.
+    /// Sends nothing and returns position_changed if it isn't expectedStep or would cost more than maximumBurn.
     LogosMap repayAndCloseStep(const LogosMap& request);
+
+    /// The current nonce of each of accountIds. A transaction a signer sent at that nonce or later is not included yet.
+    LogosMap accountNonces(const LogosMap& request);
 
     /// Whether a transaction is pending, applied or reverted, and the fee it paid.
     LogosMap transactionStatus(const LogosMap& request);
@@ -137,7 +142,8 @@ private:
     LogosMap invoke(Operation op, const LogosMap& input, std::initializer_list<Read> reads,
                     const char* result_key = nullptr, bool submit = true);
     LogosMap submitPlan(const nlohmann::json& plan, const std::string& program,
-                        const std::string& fee_payer, bool dry_run);
+                        const std::string& fee_payer, bool dry_run,
+                        std::chrono::steady_clock::time_point deadline);
     std::string sequencerEndpoint();
 
     bool programInfoResolved_ = false;

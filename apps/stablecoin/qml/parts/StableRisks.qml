@@ -23,7 +23,7 @@ StableCard {
 
     Point {
         color: Theme.palette.text
-        text: qsTr("You lock collateral and mint stablecoins against it. The collateral must stay at least %1 of your debt, counted at the redemption price. The collateral's own market price plays no part in it. Three things push you toward that minimum even if you do nothing:")
+        text: qsTr("You lock collateral and mint stablecoins against it. The collateral must stay at least %1 of your debt, counted at the redemption price. The collateral's own market price plays no part in it. These push you toward that minimum even if you do nothing:")
             .arg(T.percent(root.protocol.minimumRatioPercent))
     }
     Point {
@@ -33,7 +33,12 @@ StableCard {
         text: "2.  " + qsTr("The redemption price can rise. It is what the protocol counts each stablecoin of debt at, and it is now changing by %1 a year.").arg(T.percent(root.protocol.redemptionRatePerYearPercent))
     }
     Point {
-        text: "3.  " + qsTr("The protocol's administrator can raise the minimum.")
+        text: "3.  " + qsTr("The protocol's administrator can raise the minimum and the stability fee, change how strongly the redemption rate reacts, and replace the price feed. Nobody has to ask you.")
+    }
+    Point {
+        objectName: "stableRiskClosing"
+        color: Theme.palette.text
+        text: qsTr("Closing costs more stablecoins than you minted, because the fee is added to the debt. You have to get the difference from somebody else.")
     }
     Point {
         color: Theme.palette.text

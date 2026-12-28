@@ -106,7 +106,7 @@ ColumnLayout {
             }
             StableValue {
                 label: qsTr("Smallest debt allowed")
-                value: T.amount(root.protocol.minimumDebtAmount)
+                value: T.owed(root.protocol.minimumDebtAmount)
                 full: T.clean(root.protocol.minimumDebtAmount)
             }
             StableValue {
