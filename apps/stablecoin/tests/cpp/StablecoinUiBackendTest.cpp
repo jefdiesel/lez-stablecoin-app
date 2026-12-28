@@ -454,8 +454,12 @@ private slots:
             App app(*logos);
             app.start(app.agreed("mint", 0, 50));
             QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+            // Also while the module doesn't answer, which is when people give up.
+            chain().programInfoFailures = 5;
             QVERIFY(QMetaObject::invokeMethod(app.backend.get(), "stopWaiting"));
             QCOMPARE(app.earlier(), 1);
+            QCOMPARE(app.recordsError(), QString());
+            chain().programInfoFailures = 0;
             app.backend->refreshProtocol();
             QCOMPARE(app.earlier(), 1);
         }

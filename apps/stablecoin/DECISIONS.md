@@ -109,9 +109,12 @@ Newest last. Each entry is what was decided and why.
 23. **A receipt settles a transaction; without one, the nonces of its signers do.** A
     transaction is valid for one nonce of each signer and doesn't expire. The wallet picks
     the nonces when it sends and doesn't report them, so the app reads them before and again
-    after the wallet answered, and keeps the later ones. Those can be too high, never too
+    after the wallet answered, and keeps the later ones. Once the wallet has answered, those can be too high but not too
     low. Too high means that the app waits longer than it must; too low would declare a
-    transaction dead that still waits. Once a nonce is past them, the app waits for three
+    transaction dead that still waits. One case is left: the call to the wallet timed out,
+    the wallet sends later all the same, and in between another transaction of the same
+    account lands. The app then says that it can't tell what happened and to check the
+    position, and a new action is possible again. Once a nonce is past them, the app waits for three
     more blocks before it believes that no receipt will come, because state and receipts
     needn't appear together. With an id the transaction was then replaced. Without one, the
     app can only say that it isn't waiting any more. A nonce *lower* than before means

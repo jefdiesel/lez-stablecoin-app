@@ -534,14 +534,20 @@ void StablecoinUiBackend::stopWaiting()
         return;
     const QString open = QStringLiteral("open");
     const QString givenUp = QStringLiteral("givenUp");
-    changeRecords(text(record.value(QStringLiteral("context")).toMap(), "recordKey"), [&](QVariantMap& records) {
+    const QString key = text(record.value(QStringLiteral("context")).toMap(), "recordKey");
+    QVariantMap now;
+    const bool saved = changeRecords(key, [&](QVariantMap& records) {
         if (recordId(records.value(open).toMap()) == recordId(record))
             records.remove(open);
         records[givenUp] = records.value(givenUp).toList() << QVariant(record);
+        now = records;
         return true;
     });
-    // Shows it as an earlier one, or takes it up again if it couldn't be written down.
-    readRecords();
+    if (saved && key == m_recordKey)
+        showEarlier(now);
+    else
+        // Takes it up again if it couldn't be written down.
+        readRecords();
     refreshProtocol();
 }
 

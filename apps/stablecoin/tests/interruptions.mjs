@@ -7,7 +7,9 @@
 //   STABLECOIN_E2E_SIGNAL   a command called with STOP or CONT, and `sequencer`, `backend`
 //                           or `module` (the processes of stablecoin_ui_backend and
 //                           stablecoin_module). With HOLD it waits until the app has
-//                           written its note about a transaction, and stops the process then
+//                           written its note about a transaction, and stops the process
+//                           then. With KILL and START the sequencer ends and starts again
+//                           from its own folder; run that case last
 //   STABLECOIN_E2E_PAYER    a funded account of the wallet that isn't the app's fee payer
 //
 // The cases named "restart" are run by hand, one at a time, with the restart in between:
@@ -237,6 +239,45 @@ test("interruptions: the sequencer pauses while the wallet is sending", async (a
   if (flow.state === "done" || debt !== 0n) once(before, chainPosition(owner), 1000);
   if (debt !== 0n && ["wallet_submission_failed", "would_revert", "account_read_failed"].includes(flow.error))
     throw new Error(`the debt was taken on, and the app said ${flow.error}`);
+});
+
+test("interruptions: the sequencer loses its queue", async (app) => {
+  await position(app);
+  let before;
+  // It is killed with the mint in its queue. If a block was faster, once more.
+  for (let attempt = 1; ; ++attempt) {
+    before = chainPosition(owner);
+    await readyToMint(app, owner, 1000);
+    await click(app, "stableOperationSubmit");
+    await flowUntil(app, (flow) => flow.state === "running" && flow.steps[0].status === "pending", "the mint to be sent");
+    signal("KILL", "sequencer");
+    await sleep(3000);
+    signal("START", "sequencer");
+    await app.waitFor(async () => { chainPosition(owner); }, { timeout: 300000, interval: 2000, description: "the sequencer to answer" });
+    if (minted(before, chainPosition(owner)) === 0n) break;
+    if (attempt === 5) throw new Error("the mint was included every time");
+    await finish(app, "mint");
+    await dismiss(app);
+  }
+  // Several blocks later it still isn't there, so the queue didn't survive.
+  await sleep(60000);
+  equal(minted(before, chainPosition(owner)), 0n, "chain: the debt after the restart");
+  const flow = await flowUntil(app, (now) => now.canStopWaiting === true, "the offer to stop waiting");
+  equal(flow.state, "unknown", "app: state");
+  equal(flow.error, "inclusion_timeout", "app: why");
+  await click(app, "stableFlowStop");
+  await readyToMint(app, owner, 2000);
+  const notice = await waitShown(app, "stableEarlierNotice");
+  if (!/this position can still go through/.test(await evaluate(app, notice, "title"))) throw new Error("app: the warning");
+  await shot(app, "given-up");
+  await click(app, "stableOperationSubmit");
+  await finish(app, "mint");
+  once(before, chainPosition(owner), 2000);
+  // Its place is taken now: nothing is left to warn about.
+  await app.waitFor(async () => {
+    const left = await backend(app, "backend.earlierTransactions");
+    if (left.length !== 0) throw new Error(JSON.stringify(left));
+  }, { timeout: 60000, interval: 1000, description: "the warning to go" });
 });
 
 test("interruptions: before a restart, a mint is on its way", async (app) => {

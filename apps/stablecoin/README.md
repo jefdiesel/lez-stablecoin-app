@@ -84,5 +84,7 @@ changing the position after the preview and between closing steps, a transaction
 included and reverts, a sequencer that pauses, an app that restarts. The top of the file
 says what it needs besides the variables above.
 
+`tests/newcomer.mjs` is the first mint of a wallet that never held the stablecoin.
+
 `tests/local-admin.sh` freezes the protocol or changes its limits on that chain, to see
 the frozen, stale and below-minimum states.
