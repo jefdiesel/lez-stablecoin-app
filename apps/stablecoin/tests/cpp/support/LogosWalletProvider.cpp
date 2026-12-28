@@ -7,6 +7,8 @@ struct LogosWalletProvider::Impl {
 // The tests set these.
 QString walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
 int walletAccountsCreated = 0;
+// The network didn't answer for any balance. The wallet passes it on as an empty one.
+bool walletBalancesUnread = false;
 
 namespace {
 
@@ -15,7 +17,12 @@ WalletSnapshot opened()
     WalletSnapshot snapshot;
     snapshot.accounts = { { QStringLiteral("payer"), QStringLiteral("99999999999"), true },
                           { QStringLiteral("me"), QStringLiteral("0"), true } };
+    if (walletBalancesUnread)
+        for (WalletAccount& account : snapshot.accounts)
+            account.balance.clear();
     snapshot.sequencerAddress = walletSequencerAddress;
+    // No block is newer, so the wallet's own poll reads nothing again.
+    snapshot.lastSyncedBlock = 1;
     return snapshot;
 }
 

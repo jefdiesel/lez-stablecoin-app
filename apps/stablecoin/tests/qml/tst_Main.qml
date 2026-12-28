@@ -656,6 +656,34 @@ Item {
             compare(fake.stopped, 1)
         }
 
+        function test_a_slow_block_is_not_shown_as_a_failure() {
+            fake.flow = { kind: "close", ownerId: "riskyOwner", state: "running", error: "", reason: "", canStopWaiting: false, current: 0, blocks: "0",
+                steps: [{ name: "repay", status: "pending", transactionId: "abc" }, { name: "withdraw", status: "waiting" }] }
+            open()
+            compare(shown("stableFlowSlow"), null)
+            compare(shown("stableFlowStop"), null)
+            compare(shown("stableFlowDismiss"), null)
+            verify(shown("stableFlowStopHint").text.indexOf("Three minutes after it was sent") > 0)
+            fake.flow = Object.assign({}, fake.flow, { canStopWaiting: true, goesOn: true })
+            wait(50)
+            verify(shown("stableFlowSlow").text.indexOf("hasn't made a block") > 0)
+            verify(shown("stableFlowSlow").text.indexOf("not a failure") > 0)
+            compare(shown("stableFlowError"), null)
+            compare(shown("stableFlowDismiss"), null)
+            verify(shown("stableFlowStopHint").text.indexOf("The steps after it are then not sent") > 0)
+            fake.flow = Object.assign({}, fake.flow, { blocks: "2" })
+            wait(50)
+            verify(shown("stableFlowSlow").text.indexOf("isn't in one yet") > 0)
+            fake.flow = Object.assign({}, fake.flow, { state: "unknown", error: "inclusion_timeout" })
+            wait(50)
+            compare(shown("stableFlowSlow"), null)
+            verify(shown("stableFlowStopHint").text.indexOf("goes on with the next step") > 0)
+            fake.flow = Object.assign({}, fake.flow, { state: "running", error: "" })
+            wait(50)
+            press("stableFlowStop")
+            compare(fake.stopped, 1)
+        }
+
         // Finding 7.
         function test_a_read_that_stays_old_stops_blocking() {
             open()

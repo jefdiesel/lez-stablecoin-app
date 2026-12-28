@@ -1,0 +1,23 @@
+# After the restart: the mint is remembered, blocks another one, and counts once.
+step The app remembers the transaction
+eval backend.loadUiModule("stablecoin_ui")
+timeout 120000
+expectvisible stablecoinApp
+press walletConnectButton
+expectvisible unlockWalletPasswordField
+secret unlockWalletPasswordField
+press unlockWalletButton
+expect stablecoinApp :: backend.positionsLoaded === true
+expect stablecoinApp :: backend.flow.kind === "mint"
+look remembered
+
+step It ends, once
+timeout 1200000
+settled mint
+timeout 90000
+press stableManage
+expect stablePositionCard :: visible
+chain p.debt > 159n * U && p.debt < 161n * U
+expect stableDebt :: full.indexOf("16000") === 0 && full.split(".")[0].length === 21
+look once
+press stableFlowDismiss

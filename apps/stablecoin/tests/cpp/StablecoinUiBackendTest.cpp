@@ -22,6 +22,7 @@
 // about money: what is sent, how often, and what the user is told about it.
 extern QString walletSequencerAddress;
 extern int walletAccountsCreated;
+extern bool walletBalancesUnread;
 
 namespace {
 
@@ -135,6 +136,7 @@ private slots:
         logos = std::make_unique<LogosModules>();
         walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
         walletAccountsCreated = 0;
+        walletBalancesUnread = false;
         chain().positions[ME] = { 300, 100 };
         chain().nonces = { { ME, 7 }, { QStringLiteral("payer"), 3 } };
     }
@@ -274,6 +276,57 @@ private slots:
         App third(*logos);
         QTest::qWait(100);
         QCOMPARE(third.state(), QString());
+    }
+
+    // One failed read, and no new block for minutes: that is not an empty account.
+    void aBalanceThatCouldNotBeReadIsReadAgainWithoutANewBlock()
+    {
+        walletBalancesUnread = true;
+        App app(*logos);
+        const QVariantMap request = app.agreed("deposit", 10, 0);
+        QCOMPARE(app.start(request), QStringLiteral("fee_payer_unread"));
+        QCOMPARE(chain().accepted.size(), 0);
+        walletBalancesUnread = false;
+        app.backend->findChild<QTimer*>(QStringLiteral("refresh"))->setInterval(20);
+        QTRY_COMPARE(app.backend->feePayerId(), QStringLiteral("payer"));
+        QCOMPARE(app.start(app.agreed("deposit", 10, 0)), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("done"));
+    }
+
+    // The blocks of the opening took so long that the limit moved past the amount.
+    void aMintAfterASlowOpeningIsCheckedAgain()
+    {
+        chain().includeAtOnce = false;
+        chain().positions.remove(ME);
+        App app(*logos);
+        QCOMPARE(app.start(app.agreed("open", 300, 100)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        chain().minimumRatio = 400;
+        chain().includePending();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 5000);
+        QCOMPARE(app.error(), QStringLiteral("position_undercollateralized"));
+        QCOMPARE(chain().accepted.size(), 1);
+        QCOMPARE(chain().positions[ME].collateral, 300);
+        QCOMPARE(chain().positions[ME].debt, 0);
+    }
+
+    // Three steps, a minute-long block at each: none is a failure, each is sent once.
+    void aSlowNetworkStillClosesThePosition()
+    {
+        chain().includeAtOnce = false;
+        chain().blocksPass = false;
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedClose(100)), QString());
+        for (int sent = 1; sent <= 3; ++sent) {
+            QTRY_COMPARE(chain().accepted.size(), sent);
+            QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+            QTest::qWait(300);
+            QCOMPARE(app.state(), QStringLiteral("running"));
+            chain().includePending();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 5000);
+        QCOMPARE(chain().accepted.size(), 3);
+        QVERIFY(!chain().positions.contains(ME));
     }
 
     void noConfirmationInTimeStillBlocksUntilTheUserStopsWaiting()

@@ -337,6 +337,109 @@ private slots:
         QCOMPARE(state(flow), QString());
     }
 
+    // A block that takes longer than the user must wait is not a failure, and doesn't end
+    // an action halfway.
+    void aSlowBlockEndsNothingAndIsSentOnce()
+    {
+        Signers signers;
+        signers.blocksPass = false;
+        QStringList sent;
+        QString first = QStringLiteral("pending");
+        OperationFlow flow(calls([&](const QString& step) { sent << step; return ok(step); },
+                                 [&](const QString& id) { return receipt(id == QStringLiteral("repay") ? first : QStringLiteral("applied")); },
+                                 &signers));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 60;
+        flow.start(QStringLiteral("close"), QStringLiteral("owner"), { QStringLiteral("repay"), QStringLiteral("withdraw") });
+        QTRY_VERIFY(flow.value().value(QStringLiteral("canStopWaiting")).toBool());
+        QTest::qWait(300);
+        QCOMPARE(state(flow), QStringLiteral("running"));
+        QCOMPARE(error(flow), QString());
+        QCOMPARE(flow.value().value(QStringLiteral("blocks")).toString(), QStringLiteral("0"));
+        flow.start(QStringLiteral("close"), QStringLiteral("owner"), { QStringLiteral("repay") });
+        QCOMPARE(sent, QStringList { QStringLiteral("repay") });
+        first = QStringLiteral("applied");
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+        QCOMPARE(sent, (QStringList { QStringLiteral("repay"), QStringLiteral("withdraw") }));
+    }
+
+    // Blocks come, and it isn't in any of them: that is no slow network.
+    void manyBlocksWithoutItMakeItUnknown()
+    {
+        Signers signers;
+        OperationFlow flow(calls([](const QString& step) { return ok(step); },
+                                 [](const QString&) { return receipt(QStringLiteral("pending")); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 30;
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        QCOMPARE(error(flow), QStringLiteral("inclusion_timeout"));
+        QVERIFY(flow.value().value(QStringLiteral("blocks")).toString().toInt() >= OperationFlow::BLOCKS_TO_WAIT);
+    }
+
+    // The network was silent for a while and then says that the step was applied.
+    void anActionGoesOnAfterASilence()
+    {
+        QStringList sent;
+        bool answers = false;
+        OperationFlow flow(calls([&](const QString& step) { sent << step; return ok(step); },
+                                 [&](const QString&) { return answers ? receipt(QStringLiteral("applied")) : QVariantMap(); }));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 40;
+        flow.start(QStringLiteral("close"), QStringLiteral("owner"), { QStringLiteral("repay"), QStringLiteral("withdraw") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        QVERIFY(flow.value().value(QStringLiteral("goesOn")).toBool());
+        QCOMPARE(sent.size(), 1);
+        answers = true;
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+        QCOMPARE(error(flow), QString());
+        QCOMPARE(sent, (QStringList { QStringLiteral("repay"), QStringLiteral("withdraw") }));
+    }
+
+    // The amounts weren't checked for that long, and the user may have left.
+    void pastTheLimitTheNextStepIsNotSent()
+    {
+        Signers signers;
+        signers.blocksPass = false;
+        int sent = 0;
+        QString outcome = QStringLiteral("pending");
+        OperationFlow flow(calls([&](const QString& step) { ++sent; return ok(step); },
+                                 [&](const QString&) { return receipt(outcome); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 20;
+        flow.limitMilliseconds = 80;
+        flow.start(QStringLiteral("close"), QStringLiteral("owner"), { QStringLiteral("repay"), QStringLiteral("withdraw") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        QVERIFY(!flow.value().value(QStringLiteral("goesOn")).toBool());
+        outcome = QStringLiteral("applied");
+        QTRY_COMPARE(state(flow), QStringLiteral("failed"));
+        QCOMPARE(error(flow), QStringLiteral("interrupted"));
+        QCOMPARE(stepStatus(flow, 0), QStringLiteral("done"));
+        QCOMPARE(sent, 1);
+    }
+
+    void aSlowActionCanBeStoppedAndSendsNothingMore()
+    {
+        Signers signers;
+        signers.blocksPass = false;
+        int sent = 0;
+        QString outcome = QStringLiteral("pending");
+        OperationFlow flow(calls([&](const QString& step) { ++sent; return ok(step); },
+                                 [&](const QString&) { return receipt(outcome); }, &signers));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 60;
+        flow.start(QStringLiteral("close"), QStringLiteral("owner"), { QStringLiteral("repay"), QStringLiteral("withdraw") });
+        QTRY_COMPARE(stepStatus(flow, 0), QStringLiteral("pending"));
+        QVERIFY(flow.stopWaiting().isEmpty());
+        QTRY_VERIFY(flow.value().value(QStringLiteral("canStopWaiting")).toBool());
+        QCOMPARE(state(flow), QStringLiteral("running"));
+        QCOMPARE(flow.stopWaiting().value(QStringLiteral("transactionId")).toString(), QStringLiteral("repay"));
+        outcome = QStringLiteral("applied");
+        QTest::qWait(60);
+        QCOMPARE(state(flow), QString());
+        QCOMPARE(sent, 1);
+    }
+
     void refusesASecondActionWhileOneRuns()
     {
         OperationFlow flow(calls([](const QString& step) { return ok(step); },

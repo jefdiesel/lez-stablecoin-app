@@ -1,0 +1,13 @@
+# The administrator has lowered the debt ceiling to just above what is owed.
+step Minting over the protocol's own limit
+timeout 90000
+expect stablePositionCard :: visible
+remember
+press stableAction_mint
+set stableAmount 20000000000000000000
+expect stableOperationError :: message.indexOf("the most it may lend") > 0
+expect stableOperationSubmit :: enabled === false
+scrollto stableOperationError
+look ceiling
+press stableOperationCancel
+chain p.debt === b.p.debt && s === b.s

@@ -244,6 +244,8 @@ struct FakeStablecoinModule {
         QVariantMap preview {
             { QStringLiteral("before"), standing(before) }, { QStringLiteral("after"), standing(after) },
             { QStringLiteral("allowed"), after.debt == 0 || after.collateral * 100 >= after.debt * chain->minimumRatio } };
+        if (!preview[QStringLiteral("allowed")].toBool())
+            preview[QStringLiteral("violation")] = QStringLiteral("position_undercollateralized");
         if (operation == QStringLiteral("repay") && chain->secondsPerUnit != 0) {
             // As the module: what is left must be nothing or the minimum debt, now and
             // still two minutes from now.

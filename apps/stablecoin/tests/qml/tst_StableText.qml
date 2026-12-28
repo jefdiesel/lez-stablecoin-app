@@ -87,10 +87,10 @@ TestCase {
         for (const code of ["protocol_frozen", "position_undercollateralized", "debt_below_minimum", "debt_ceiling_exceeded",
                             "withdraw_amount_exceeds_collateral", "insufficient_collateral_balance", "insufficient_stablecoin_balance",
                             "redemption_price_zero", "no_debt", "no_collateral", "transaction_reverted", "inclusion_timeout",
-                            "wallet_submission_failed", "fee_payer_required", "fee_payer_short", "repayment_too_small", "would_revert",
+                            "wallet_submission_failed", "fee_payer_required", "fee_payer_unread", "fee_payer_short", "repayment_too_small", "would_revert",
                             "preview_changed", "earlier_transaction", "submission_unknown", "restored", "receipt_unavailable",
                             "outcome_unreadable", "aside_failed", "transaction_replaced", "other_chain", "interrupted", "not_recorded",
-                            "position_changed", "operation_unresolved"])
+                            "position_changed", "mint_too_late", "operation_unresolved"])
             verify(T.explain(code, "").indexOf("Something went wrong") < 0, code)
         verify(T.explain("wallet_submission_failed", "nonce too low").indexOf("nonce too low") > 0)
         compare(T.explain("", ""), "")

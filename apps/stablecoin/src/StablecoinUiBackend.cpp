@@ -277,9 +277,15 @@ void StablecoinUiBackend::onContextReady()
     });
     setWarningMarginPercent(savedWarningMargin());
     setRecordsFile(QDir::toNativeSeparators(notesFile()));
+    m_refreshTimer.setParent(this);
+    m_refreshTimer.setObjectName(QStringLiteral("refresh"));
     m_refreshTimer.setInterval(REFRESH_MILLISECONDS);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this] {
-        if (!m_flow->isRunning()) refreshProtocol();
+        // The wallet reads balances again only after a new block, which can take minutes.
+        if (isBalanceUnread()) m_walletController->refresh();
+        // Not between two steps, but a slow block mustn't leave old numbers on the page.
+        if (!m_flow->isRunning() || m_flow->value().value(QStringLiteral("canStopWaiting")).toBool())
+            refreshProtocol();
         // Whether the user may stop waiting depends on the time alone.
         if (m_flow->isUnknown()) setFlow(m_flow->value());
     });
@@ -809,7 +815,22 @@ QString StablecoinUiBackend::submitBlocker() const
     const WalletUiState& state = m_walletController->state();
     if (!state.canSubmit())
         return QStringLiteral("wallet_unavailable");
-    return state.feePayerId.isEmpty() ? QStringLiteral("fee_payer_required") : QString();
+    if (!state.feePayerId.isEmpty())
+        return {};
+    return isBalanceUnread() ? QStringLiteral("fee_payer_unread") : QStringLiteral("fee_payer_required");
+}
+
+bool StablecoinUiBackend::isBalanceUnread() const
+{
+    // The wallet keeps a failed read as an empty balance; an account without any has "0".
+    const WalletAccountModel* accounts = accountModel();
+    for (int row = 0; row < accounts->rowCount(); ++row) {
+        const QModelIndex account = accounts->index(row);
+        if (accounts->data(account, WalletAccountModel::IsPublicRole).toBool()
+            && accounts->data(account, WalletAccountModel::BalanceRole).toString().isEmpty())
+            return true;
+    }
+    return false;
 }
 
 QStringList StablecoinUiBackend::stepsFor(const QVariantMap& request) const
@@ -864,6 +885,20 @@ QVariantMap StablecoinUiBackend::submitStep(const QString& step, QVariantMap& re
             text(protocol(), "stablecoinDefinitionId"), owner, text(request, "feePayerId"), &error, timeout);
         request[QStringLiteral("userStablecoinHoldingId")] = owner;
         return tokenResult(submissionResult(result, error));
+    }
+    if (step == QStringLiteral("mint") && text(request, "operation") != QStringLiteral("mint")) {
+        // The preview at the click was for the opening. That can be some blocks ago, so ask
+        // again whether the amount still holds, and until its own block.
+        const QVariantMap answer = previewOperation({ { QStringLiteral("operation"), step },
+            { QStringLiteral("ownerId"), text(request, "ownerId") },
+            { QStringLiteral("stablecoinAmount"), text(request, "stablecoinAmount") } });
+        if (text(answer, "status") != QStringLiteral("ok"))
+            return answer;
+        const QVariantMap preview = answer.value(QStringLiteral("preview")).toMap();
+        if (!preview.value(QStringLiteral("allowed")).toBool())
+            return errorResult(text(preview, "violation"));
+        if (!text(preview, "violationLater").isEmpty())
+            return errorResult(QStringLiteral("mint_too_late"));
     }
     QVariantMap submission = request;
     const bool collateral = step != QStringLiteral("mint") && step != QStringLiteral("repay");

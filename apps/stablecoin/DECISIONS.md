@@ -23,19 +23,20 @@ Newest last. Each entry is what was decided and why.
 5. **The button suggests an amount with a margin; the limit is only named.** The exact
    maximum is true now and can be too much a moment later, because the fee accrues
    until the transaction lands. So the limit the app names is the one that still holds
-   ten minutes from now, while the check of an amount looks two minutes ahead. The gap is
+   half an hour from now, while the check of an amount looks fifteen minutes ahead: that is how
+   long the app waits for a block before it stops an action halfway (32). The gap is
    on purpose: with one time for both, an amount offered at one read is refused at the
    next, one block later. A position at the limit falls below the minimum within
    minutes to hours from the fee alone, so there is no "Max" for minting and
    withdrawing: "Suggest" fills in what keeps the user's warning margin. A little more
    than the named limit may pass the check; more than that is blocked with an
    explanation: the program might take it now, but might refuse it on arrival and still
-   charge the network fee. The limit is good at every moment of the ten minutes, not only at
+   charge the network fee. The limit is good at every moment of the half hour, not only at
    both ends: debt is stored in whole normalized units, so the largest possible mint goes
    up and down by a unit as the fee grows. And the fee and the redemption price each stop
-   seven days after their last update: if one does so within the ten minutes, that moment
-   counts as well, also for the check two minutes ahead. On small positions all these are equal, because the fee of ten
-   minutes is far below one unit.
+   seven days after their last update: if one does so within the half hour, that moment
+   counts as well, also for the check fifteen minutes ahead. On small positions all these are
+   equal, because the fee of half an hour is far below one unit.
 6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the
    minimum round down. Debt, the redemption price, the minimum ratio, the fee and the
    redemption rate round up. So the app never shows a position as safer than it is.
@@ -59,9 +60,9 @@ Newest last. Each entry is what was decided and why.
    burn. If the position calls for another step, the module sends nothing and says so.
    Stopping halfway leaves a valid position, and the same button continues from there
    with a new preview.
-10. **Repaying in full authorises the debt as it will be in ten minutes, and never more
-    than the preview showed.** The check asks whether the amount still clears the debt two
-    minutes after the click, so the amount works for about eight minutes after it was filled
+10. **Repaying in full authorises the debt as it will be in half an hour, and never more
+    than the preview showed.** The check asks whether the amount still clears the debt fifteen
+    minutes after the click, so the amount can be sent for fifteen minutes after it was filled
     in. Authorising more costs nothing: the program burns only what is owed when the
     transaction runs, and the account needs to hold only that. An amount that has become too
     small leaves a rest below the minimum debt; the app then says to press "All" again, not
@@ -70,8 +71,8 @@ Newest last. Each entry is what was decided and why.
     much is missing before anything is sent.
 11. **A receipt decides, not inclusion.** An included transaction can still have
     been rejected by the program. The app asks the sequencer for the receipt, treats a
-    rejection as a failure, and reads the position again. After three minutes without
-    a receipt it says that it does not know (22).
+    rejection as a failure, and reads the position again. When the network is silent, or
+    makes blocks without the transaction, it says that it does not know (22, 32).
 12. **A stale price feed is explained and disables nothing.** No borrower operation
     reads the feed. It holds back changes of the redemption rate, and stops the redemption price
     seven days after its last update; the notice says both. Disabling
@@ -175,10 +176,28 @@ Newest last. Each entry is what was decided and why.
 30. **The preview of a closing holds still.** The amount to burn grows with the fee, and each
     new amount needs a new trial by the wallet. It is renewed when the debt changed otherwise,
     after a refusal at the click or in the preview, and at most every 90 seconds once the
-    trial has answered. The amount lasts eight minutes (10), so holding it for 90 seconds
+    trial has answered. The amount lasts fifteen minutes (10), so holding it for 90 seconds
     can't make it too small. A refusal that was about the amount disappears when the new
     amount is ready.
 31. **No mint while the token accounts are unknown.** A mint without a stablecoin account
     makes one first. If the list of accounts couldn't be read, "none" would be a guess, and the
     user would get a second account. So the mint, and an opening that mints, wait, with a
     button to try again; the backend asks once more at the click.
+32. **A slow block is not a failure.** The public testnet makes a block about every minute and
+    has paused for about ten. An earlier version called a transaction unconfirmed after three
+    minutes, which there is an ordinary wait, and then left "Repay all and close" halfway.
+    Now the action goes on while the sequencer answers that the transaction still waits. It
+    becomes "unknown" after three minutes of silence, after ten blocks without the transaction
+    (and at least three minutes), or after fifteen minutes in any case. The page says that the
+    network is slow, and whether it made a block since. The user can stop waiting after three
+    minutes as before; the steps left are then not sent. If the confirmation comes within the
+    fifteen minutes, the next step follows, also after a silence. Later than that it doesn't:
+    the amounts were checked for that long (5, 10), and the user may have left. Several slow
+    blocks add up, so a mint after an opening is checked again before it is sent, and a closing
+    works out each step from the chain as it is then. After a
+    restart of the app nothing more is sent either. A step is sent only after the receipt of the one before
+    it, so waiting longer can't send anything twice.
+33. **An unread balance is not an empty account.** The shared wallet code keeps a failed read of a
+    balance as an empty text, and reads again only after a new block. On a slow network the
+    app would have said for minutes that nobody can pay the fee. It now says that the network
+    didn't answer, and asks again every half minute.

@@ -1,0 +1,40 @@
+# Repay all and close with a block about every nine minutes: up to three of them. No step may
+# be called a failure, and each is sent once.
+step The preview
+timeout 120000
+expect stablePositionCard :: visible
+remember
+press stableAction_close
+expectvisible stablePreview
+expect stableOperationSubmit :: enabled
+look preview
+scrollto stableOperationSubmit
+look preview-end
+
+step The repayment is sent
+press stableOperationSubmit
+expect stablecoinApp :: backend.flow.kind === "close" && backend.flow.steps[0].status === "pending"
+look waiting
+
+step Three minutes into a slow block it still goes on, and says why
+timeout 900000
+expect stablecoinApp :: backend.flow.state === "running" && backend.flow.canStopWaiting === true
+expectvisible stableFlowSlow
+expectvisible stableFlowStop
+expectgone stableFlowError
+look slow
+
+step The next step follows by itself
+expect stablecoinApp :: backend.flow.steps[1].status === "pending" || backend.flow.steps[1].status === "done"
+expect stablecoinApp :: backend.flow.state === "running"
+chain p.debt === 0n
+look second
+
+step The position is closed and the collateral is back
+timeout 1500000
+settled close
+timeout 60000
+chain p === null
+chain c - b.c === b.p.collateral && b.s - s >= b.p.debt && b.s - s < b.p.debt + b.p.debt / 1000n
+expect stableNoPosition :: title === "This position is closed"
+look closed

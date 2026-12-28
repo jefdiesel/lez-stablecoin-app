@@ -1,0 +1,47 @@
+# A first position with a mint, in one go: two or three transactions.
+step The wallet opens and the app reads it
+eval backend.loadUiModule("stablecoin_ui")
+timeout 120000
+expectvisible stablecoinApp
+press walletConnectButton
+expectvisible unlockWalletPasswordField
+secret unlockWalletPasswordField
+press unlockWalletButton
+expect stablecoinApp :: backend.isWalletOpen === true && backend.positionsLoaded === true
+expect stablecoinApp :: backend.feePayerId !== "" && backend.collateralHoldings.length > 0
+expectvisible stableEmpty
+look empty
+
+step The amounts give a preview
+remember
+press stableOpenFirst
+expectvisible stableOpenCollateral
+set stableOpenCollateral 600000000000000000000
+expect stableOpenMintMax :: enabled
+set stableOpenMint 200000000000000000000
+expectvisible stablePreview
+expect stableOpenSubmit :: enabled
+look preview
+scrollto stableOpenSubmit
+look preview-end
+
+step It is sent, and the wait is explained
+press stableOpenSubmit
+expect stablecoinApp :: backend.flow.kind === "open" && backend.flow.steps[0].status === "pending"
+expectvisible stableFlow
+look waiting
+
+step Position and debt are on the network and on the page
+timeout 1500000
+settled open
+timeout 60000
+chain p.collateral === 600n * U && p.debt <= 200n * U && p.debt > 199n * U
+chain b.c - c === 600n * U && s - b.s === 200n * U
+expect stableCollateral :: full === "600000000000000000000"
+expect stableDebt :: full.indexOf("200000000") === 0 && full.split(".")[0].length === 21
+expectgone stableOldNumbers
+look done
+scrollto stableCollateral
+look position
+press stableFlowDismiss
+expectgone stableFlow

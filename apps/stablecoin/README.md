@@ -88,6 +88,10 @@ says what it needs besides the variables above.
 `tests/large.mjs` runs the main actions with debts of 1,000,000,000 and more, each clicked some
 blocks after its preview.
 
+`tests/loan.mjs` runs one loan from opening to closing on any network, also a slow one, one
+step per case. It writes each transaction with its block and what the network holds after it.
+The top of the file says what the wallet needs.
+
 `tests/newcomer.mjs` is the first mint of a wallet that never held the stablecoin.
 `tests/local-newcomer.sh` makes that wallet on the running local chain; start Basecamp with
 the `basecamp.env` it writes.

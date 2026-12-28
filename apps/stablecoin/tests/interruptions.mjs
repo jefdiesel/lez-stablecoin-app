@@ -287,7 +287,8 @@ test("interruptions: the sequencer loses its queue", async (app) => {
   // Several blocks later it still isn't there, so the queue didn't survive.
   await sleep(60000);
   equal(minted(before, chainPosition(owner)), 0n, "chain: the debt after the restart");
-  const flow = await flowUntil(app, (now) => now.canStopWaiting === true, "the offer to stop waiting");
+  // The offer comes after three minutes; "not confirmed" once ten blocks came without it too.
+  const flow = await flowUntil(app, (now) => now.state !== "running" && now.canStopWaiting === true, "the app to stop being sure");
   equal(flow.state, "unknown", "app: state");
   equal(flow.error, "inclusion_timeout", "app: why");
   await click(app, "stableFlowStop");

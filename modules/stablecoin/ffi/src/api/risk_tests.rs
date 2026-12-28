@@ -22,6 +22,8 @@ const NOW: u64 = 1_000;
 const DAY: u64 = 86_400_000;
 /// About 4.8% a year.
 const FEE: u128 = ONE + 1_500_000_000_000_000;
+/// How long an offered amount holds.
+const OFFER: u64 = 1_800_000;
 
 fn protocol(ratio: u128, fee: u128, rate: u128) -> Engine {
     let mut e = engine();
@@ -569,7 +571,7 @@ fn an_exact_maximum_is_flagged_when_the_fee_will_break_it() {
     );
 }
 
-// At the end of the ten minutes an offer lasts the position is still at or above minimum
+// At the end of the half hour an offer lasts the position is still at or above minimum
 // plus margin, and with one unit more, or for a mint the fee of that time, it would not be.
 #[test]
 fn the_maximum_with_margin_keeps_the_margin() {
@@ -591,7 +593,7 @@ fn the_maximum_with_margin_keeps_the_margin() {
         let suggested: u128 = limits[kind]["suggested"].as_str().unwrap().parse().unwrap();
         assert!(0 < amount && amount < suggested);
         let ratio = |amount| {
-            let later = NOW + 5 * DEFAULT_ALLOWANCE_MILLISECONDS;
+            let later = NOW + OFFER;
             let after = outcome(&e, h, operation(amount), later)
                 .unwrap()
                 .after
@@ -602,8 +604,8 @@ fn the_maximum_with_margin_keeps_the_margin() {
                 .unwrap()
         };
         assert!(ratio(amount) >= U512::from(ONE * 17 / 10));
-        // A mint may run at the start and then bear the fee of the ten minutes.
-        let fee = if kind == "mint" { amount / 500_000 } else { 0 };
+        // A mint may run at the start and then bear the fee of that time.
+        let fee = if kind == "mint" { amount / 300_000 } else { 0 };
         assert!(ratio(amount + fee + 1) < U512::from(ONE * 17 / 10));
     }
 }
@@ -863,8 +865,8 @@ const SIZES: [u128; 5] = [
     1_000_000_000_000_000_007,
     10_u128.pow(30) + 3,
 ];
-/// Ten minutes offered less the two a preview looks ahead.
-const USABLE: u64 = 480_000;
+/// Half an hour offered less the fifteen minutes a preview looks ahead.
+const USABLE: u64 = OFFER - DEFAULT_ALLOWANCE_MILLISECONDS;
 
 fn sized(debt: u128, rate: u128) -> (Engine, Holdings) {
     let mut e = protocol(ONE * 3 / 2, FEE, rate);
@@ -1018,7 +1020,7 @@ fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
         e.fee.accumulated_rate_at_last_accrual = ONE + step * 324_017_000_000_000_000_003;
         for (collateral, debt) in [(20_000_000, 0), (40_000, 0), (3_000_017, 1_000_003)] {
             let h = held(collateral, debt);
-            let until = NOW + 5 * DEFAULT_ALLOWANCE_MILLISECONDS;
+            let until = NOW + OFFER;
             let most = lasting_maximum_mint(&e, h, NOW, until).unwrap().amount;
             let least = lasting_minimum_mint(&e, h, NOW).unwrap();
             let ends = maximum_mint(&e, h, NOW)
@@ -1026,7 +1028,7 @@ fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
                 .amount
                 .min(maximum_mint(&e, h, until).unwrap().amount);
             // Not needlessly low: at most the fee of the window and a unit.
-            assert!(most <= ends && ends - most <= 2 + collateral / 1_000_000);
+            assert!(most <= ends && ends - most <= 2 + collateral / 500_000);
             let mut between = false;
             for at in (NOW..=until).step_by(7_000) {
                 for amount in [most, least] {
@@ -1048,7 +1050,7 @@ fn an_offered_mint_passes_at_every_moment_whatever_the_fee_so_far() {
 #[test]
 fn an_offer_holds_when_the_fee_or_the_price_stops_meanwhile() {
     const AT: u64 = NOW + WINDOW * 2;
-    const UNTIL: u64 = AT + 5 * DEFAULT_ALLOWANCE_MILLISECONDS;
+    const UNTIL: u64 = AT + OFFER;
     const FALLING: u128 = ONE - 21_000_000_000_000_000;
     const RISING: u128 = ONE + 21_000_000_000_000_000;
     let mut inside = 0;

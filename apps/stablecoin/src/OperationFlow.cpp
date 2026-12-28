@@ -58,6 +58,7 @@ void OperationFlow::start(const QString& kind, const QString& ownerId, const QSt
     m_kind = kind;
     m_ownerId = ownerId;
     m_context = context;
+    m_startedHere = true;
     m_state = QStringLiteral("running");
     m_error.clear();
     m_reason.clear();
@@ -112,6 +113,8 @@ void OperationFlow::restore(const QVariantMap& record)
     m_nonces = record.value(QStringLiteral("nonces")).toMap();
     m_waitedAt.clear();
     m_sentAt = text(record, "sentAt").toLongLong();
+    m_sentBlock = 0;
+    m_startedHere = false;
     m_pastSince = 0;
     m_belowSince = 0;
     m_block = 0;
@@ -139,7 +142,7 @@ void OperationFlow::clear()
 
 QVariantMap OperationFlow::stopWaiting()
 {
-    if (!isUnknown() || elapsed() < patienceMilliseconds)
+    if (!canStopWaiting())
         return {};
     const QVariantMap given = record();
     suspend();
@@ -161,11 +164,30 @@ QVariantMap OperationFlow::record() const
     };
 }
 
-int OperationFlow::elapsed() const
+bool OperationFlow::isOver(qint64 since, int milliseconds)
 {
     // A clock that was set back must not make the wait endless.
-    const qint64 passed = QDateTime::currentMSecsSinceEpoch() - m_sentAt;
-    return passed < 0 ? patienceMilliseconds : int(qMin<qint64>(passed, patienceMilliseconds));
+    const qint64 passed = QDateTime::currentMSecsSinceEpoch() - since;
+    return passed < 0 || passed >= milliseconds;
+}
+
+bool OperationFlow::canStopWaiting() const
+{
+    const bool open = isUnknown()
+        || (isRunning() && text(m_steps.value(m_current).toMap(), "status") == QStringLiteral("pending"));
+    return open && isOver(m_sentAt, patienceMilliseconds);
+}
+
+bool OperationFlow::goesOn() const
+{
+    // Later than that the amounts were not checked for, and the user may have left.
+    return m_startedHere && !isOver(m_sentAt, limitMilliseconds)
+        && (isRunning() || m_error == QStringLiteral("inclusion_timeout"));
+}
+
+int OperationFlow::blocksSinceSent() const
+{
+    return m_sentBlock == 0 ? 0 : qMax(0, m_block - m_sentBlock);
 }
 
 QVariantMap OperationFlow::value() const
@@ -177,7 +199,10 @@ QVariantMap OperationFlow::value() const
         { QStringLiteral("state"), m_state },     { QStringLiteral("steps"), m_steps },
         { QStringLiteral("error"), m_error },     { QStringLiteral("reason"), m_reason },
         { QStringLiteral("current"), m_current },
-        { QStringLiteral("canStopWaiting"), isUnknown() && elapsed() >= patienceMilliseconds },
+        { QStringLiteral("canStopWaiting"), canStopWaiting() },
+        // Whether a confirmation would still bring the next step.
+        { QStringLiteral("goesOn"), m_current + 1 < m_steps.size() && goesOn() },
+        { QStringLiteral("blocks"), QString::number(blocksSinceSent()) },
         { QStringLiteral("mayBeIncluded"), isUnknown() && anyLarger(m_nonces, m_before) },
     };
 }
@@ -200,6 +225,7 @@ void OperationFlow::submitCurrent()
     m_belowSince = 0;
     m_block = 0;
     m_context[QStringLiteral("recordId")] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_sentBlock = 0;
     m_noReceipts = false;
     setStep("status", QStringLiteral("submitting"));
     emit changed();
@@ -238,6 +264,7 @@ void OperationFlow::submitCurrent()
     m_context = context;
     // The wait starts when the wallet answered; simulating can take minutes.
     m_sentAt = QDateTime::currentMSecsSinceEpoch();
+    m_heardAt = m_sentAt;
     if (accepted) {
         m_transactionId = id;
         setStep("status", QStringLiteral("pending"));
@@ -306,6 +333,10 @@ void OperationFlow::poll()
     const int block = read.value(QStringLiteral("block")).toInt();
     if (isOk(read) && block > 0) {
         m_block = block;
+        if (m_sentBlock == 0)
+            m_sentBlock = block;
+        if (text(receipt, "transactionStatus") == QStringLiteral("pending"))
+            m_heardAt = QDateTime::currentMSecsSinceEpoch();
         const QVariantMap now = read.value(QStringLiteral("nonces")).toMap();
         if (m_nonces.isEmpty()) {
             m_nonces = highest(m_before, now);
@@ -345,13 +376,16 @@ void OperationFlow::poll()
 
     // Neither a missing receipt nor silence says the transaction failed. Keep asking,
     // and never send it twice.
-    if (isRunning() && elapsed() >= patienceMilliseconds) {
+    const bool manyBlocks = blocksSinceSent() >= BLOCKS_TO_WAIT && isOver(m_sentAt, patienceMilliseconds);
+    if (isRunning() && (manyBlocks || isOver(m_heardAt, patienceMilliseconds) || isOver(m_sentAt, limitMilliseconds))) {
         leaveOpen(QStringLiteral("inclusion_timeout"), text(receipt, "error"));
         return;
     }
     m_timer.start(isUnknown() ? pollMilliseconds * UNKNOWN_POLL_FACTOR : pollMilliseconds);
-    if (isUnknown())
+    if (QVariantMap now = value(); isUnknown() || now != m_told) {
+        m_told = std::move(now);
         emit changed();
+    }
 }
 
 void OperationFlow::applied(const QString& feePaid)
@@ -372,8 +406,8 @@ void OperationFlow::applied(const QString& feePaid)
         emit changed();
         return;
     }
-    if (isUnknown()) {
-        // The user may have left long ago. What is left to do is theirs to start again.
+    if (!goesOn()) {
+        // What is left to do is the user's to start again.
         m_state = QStringLiteral("failed");
         m_error = QStringLiteral("interrupted");
         m_reason.clear();
@@ -381,6 +415,9 @@ void OperationFlow::applied(const QString& feePaid)
         return;
     }
     ++m_current;
+    m_state = QStringLiteral("running");
+    m_error.clear();
+    m_reason.clear();
     submitCurrent();
 }
 

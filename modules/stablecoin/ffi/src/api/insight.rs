@@ -35,14 +35,14 @@ use crate::AccountRead;
 /// Warn when the ratio is within 20 percentage points of the minimum.
 pub const DEFAULT_WARNING_MARGIN: u128 = FIXED_POINT_ONE / 5;
 
-/// A preview must still hold two minutes after its snapshot: a transaction can wait that
-/// long for its block.
-pub const DEFAULT_ALLOWANCE_MILLISECONDS: u64 = 120_000;
+/// A preview must still hold fifteen minutes after its snapshot: a transaction can wait
+/// that long for its block. Networks have paused for about ten.
+pub const DEFAULT_ALLOWANCE_MILLISECONDS: u64 = 900_000;
 
 /// An offered amount holds this many allowances after the snapshot. It is offered at one
 /// read, previewed and sent at later ones, and must pass the allowance from there. With
 /// one allowance for both, a large amount would be refused a block after it was offered.
-const OFFER_ALLOWANCES: u64 = 5;
+const OFFER_ALLOWANCES: u64 = 2;
 
 /// Points of a projection, the first now and the last at the horizon.
 const DEFAULT_SAMPLES: u64 = 13;

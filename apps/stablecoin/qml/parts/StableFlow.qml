@@ -31,6 +31,8 @@ StableCard {
         return count
     }
 
+    readonly property bool stepsLeft: Number(flow.current || 0) + 1 < (flow.steps || []).length
+
     objectName: "stableFlow"
     visible: state_ !== ""
     title: running ? T.operationTitle(flow.kind)
@@ -48,6 +50,17 @@ StableCard {
         text: (root.flow.steps || []).length > 1
             ? qsTr("This takes %1 transactions, one after the other. You can keep using the app.").arg(root.flow.steps.length)
             : qsTr("Waiting for the network to confirm it.")
+    }
+    LogosText {
+        Layout.fillWidth: true
+        objectName: "stableFlowSlow"
+        visible: root.running && root.flow.canStopWaiting === true
+        wrapMode: Text.WordWrap
+        color: Theme.palette.warning
+        text: (T.clean(root.flow.blocks) === "0"
+                ? qsTr("The network is slow: it hasn't made a block since the transaction was sent.")
+                : qsTr("The network is slow: blocks have come since the transaction was sent, but it isn't in one yet."))
+            + " " + qsTr("That is not a failure. The app keeps waiting and never sends it twice.")
     }
 
     Repeater {
@@ -127,17 +140,21 @@ StableCard {
         visible: root.running || root.unknown
         wrapMode: Text.WordWrap
         color: Theme.palette.textSecondary
-        text: root.running ? qsTr("If there is no confirmation three minutes after it was sent, you can stop waiting for it.")
-            : (root.flow.mayBeIncluded === true
+        text: root.running && root.flow.canStopWaiting !== true
+            ? qsTr("A block can take minutes. Three minutes after it was sent, you can stop waiting for it.")
+            : (root.flow.goesOn === true && root.unknown
+                ? qsTr("If it is confirmed within fifteen minutes of being sent, the app goes on with the next step.") + " " : "")
+            + (root.flow.mayBeIncluded === true
                 ? qsTr("The account has moved on since it was sent, so it may have gone through already. Compare the position's numbers.") + " " : "")
             + (root.flow.canStopWaiting === true ? qsTr("You can stop waiting for it.")
+                + (root.stepsLeft ? " " + qsTr("The steps after it are then not sent.") : "")
                 : qsTr("Three minutes after it was sent you can stop waiting for it."))
             + " " + qsTr("It can still go through after that, and the app can't take it back. While it waits, the network refuses another transaction from the same position or fee payer, adding collateral included. If the network lost it, a new one goes through.")
     }
 
     LogosButtonRow {
         Layout.fillWidth: true
-        visible: !root.running && (!root.unknown || root.flow.canStopWaiting === true)
+        visible: root.flow.canStopWaiting === true || !root.running && !root.unknown
         rightActions: [
             LogosButton {
                 objectName: "stableFlowResume"
@@ -148,13 +165,13 @@ StableCard {
             },
             LogosButton {
                 objectName: "stableFlowStop"
-                visible: root.unknown && root.flow.canStopWaiting === true
+                visible: root.flow.canStopWaiting === true
                 text: qsTr("Stop waiting")
                 onClicked: root.stopRequested()
             },
             LogosButton {
                 objectName: "stableFlowDismiss"
-                visible: !root.unknown
+                visible: !root.unknown && !root.running
                 text: qsTr("Dismiss")
                 onClicked: root.dismissed()
             }

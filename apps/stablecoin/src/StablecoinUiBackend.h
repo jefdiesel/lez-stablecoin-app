@@ -95,6 +95,8 @@ private:
     QVariantMap withSettings(QVariantMap request) const;
     // Why nothing can be submitted, or empty.
     QString submitBlocker() const;
+    // Whether the balance of a public account couldn't be read.
+    bool isBalanceUnread() const;
     QStringList stepsFor(const QVariantMap& request) const;
     // Sends one step, or tries it out if the request says dryRun.
     QVariantMap submitStep(const QString& step, QVariantMap& request);

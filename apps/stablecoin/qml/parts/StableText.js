@@ -124,6 +124,8 @@ function explain(code, reason) {
         return qsTr("That is too little to lower the debt: the program would take the stablecoins and leave the debt as it is. Use a larger amount.")
     case "invalid_numeric_value": return qsTr("Enter a whole number, digits only.")
     case "wallet_unavailable": return qsTr("Connect your wallet first.")
+    case "fee_payer_unread":
+        return qsTr("The network didn't answer when the app asked for your balances, so it doesn't know yet which account can pay the network fee. Nothing was sent. It asks again within half a minute.")
     case "fee_payer_required":
         return qsTr("No public account in this wallet can pay the network fee. Fund one, then choose it as the fee payer in the wallet menu.")
     case "wallet_submission_failed":
@@ -163,7 +165,7 @@ function explain(code, reason) {
     case "submission_unknown":
         return qsTr("The wallet didn't say whether the transaction was sent. It may still go through. The app keeps checking, and sends nothing else until it knows.")
     case "inclusion_timeout":
-        return qsTr("No confirmation yet. The transaction was sent and may still go through. The app keeps checking, and sends nothing else until it knows.")
+        return qsTr("No confirmation yet. The network doesn't answer, or it hasn't taken the transaction for unusually long. It was sent and may still go through. The app keeps checking, and sends nothing else until it knows.")
     case "restored":
         return qsTr("This was sent earlier, and the app has no result for it yet. It is checking what became of it, and sends nothing else until it knows.")
     case "receipt_unavailable":
@@ -175,9 +177,11 @@ function explain(code, reason) {
     case "other_chain":
         return qsTr("The account is at an earlier state here than when this was sent. Either the wallet is on another network now, or the network started over. The app keeps its note and keeps checking.")
     case "interrupted":
-        return qsTr("That transaction went through. The steps after it were not sent, because the app was no longer waiting for them.")
+        return qsTr("That transaction went through. The steps after it were not sent: the confirmation came more than fifteen minutes after it was sent, or the app was restarted in between. Start them again if you still want them.")
     case "not_recorded":
         return qsTr("The app couldn't write down what it was about to send, so it sent nothing. Without that note it couldn't tell later whether it went through. Check that the disk isn't full and that the app may write to this file and its folder: %1").arg(clean(reason))
+    case "mint_too_late":
+        return qsTr("The blocks before this step took so long that the mint would now be too close to a limit, so it wasn't sent. The position is open. Mint a little less from its page.")
     case "position_changed":
         return qsTr("The position is not what this step was for: something else changed it. Nothing was sent for this step. Look at its current state, then continue.")
     case "account_read_failed":
