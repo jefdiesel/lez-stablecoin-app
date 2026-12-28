@@ -22,14 +22,16 @@ Newest last. Each entry is what was decided and why.
    change the state before the transaction lands.
 5. **The button suggests an amount with a margin; the limit is only named.** The exact
    maximum is true now and can be too much a moment later, because the fee accrues
-   until the transaction lands. So the limit the app names is the one that still
-   holds two minutes from now. A position at that limit falls below the minimum within
+   until the transaction lands. So the limit the app names is the one that still holds
+   ten minutes from now, while the check of an amount looks two minutes ahead. The gap is
+   on purpose: with one time for both, an amount offered at one read is refused at the
+   next, one block later. A position at the limit falls below the minimum within
    minutes to hours from the fee alone, so there is no "Max" for minting and
-   withdrawing: "Suggest" fills in what keeps the user's warning margin. An amount
-   between the named limit and the exact one is blocked with an explanation: the
-   program would take it now, but might refuse it on arrival and still charge the
-   network fee. On small positions the two are equal, because the fee of two minutes
-   is far below one unit.
+   withdrawing: "Suggest" fills in what keeps the user's warning margin. A little more
+   than the named limit may pass the check; more than that is blocked with an
+   explanation: the program might take it now, but might refuse it on arrival and still
+   charge the network fee. On small positions all these are equal, because the fee of ten
+   minutes is far below one unit.
 6. **Rounding goes against the borrower.** Ratios, margins, times and the price at the
    minimum round down. Debt, the redemption price, the minimum ratio, the fee and the
    redemption rate round up. So the app never shows a position as safer than it is.
@@ -53,11 +55,15 @@ Newest last. Each entry is what was decided and why.
    burn. If the position calls for another step, the module sends nothing and says so.
    Stopping halfway leaves a valid position, and the same button continues from there
    with a new preview.
-10. **Repaying in full authorises the debt as it will be in two minutes, and never more
-    than the preview showed.** The program burns only what is owed when the transaction
-    runs. Debt another client adds after the preview is not repaid silently: the action
-    stops and shows the new amount. If the account holds less than the authorised amount,
-    the app says how much is missing before anything is sent.
+10. **Repaying in full authorises the debt as it will be in ten minutes, and never more
+    than the preview showed.** The check asks whether the amount still clears the debt two
+    minutes after the click, so the amount works for about eight minutes after it was filled
+    in. Authorising more costs nothing: the program burns only what is owed when the
+    transaction runs, and the account needs to hold only that. An amount that has become too
+    small leaves a rest below the minimum debt; the app then says to press "All" again, not
+    to use less. Debt another client adds after the preview is not repaid silently: the action
+    stops and shows the new amount. If the account holds less than the debt, the app says how
+    much is missing before anything is sent.
 11. **A receipt decides, not inclusion.** An included transaction can still have
     been rejected by the program. The app asks the sequencer for the receipt, treats a
     rejection as a failure, and reads the position again. After three minutes without
@@ -111,10 +117,14 @@ Newest last. Each entry is what was decided and why.
     the nonces when it sends and doesn't report them, so the app reads them before and again
     after the wallet answered, and keeps the later ones. Once the wallet has answered, those can be too high but not too
     low. Too high means that the app waits longer than it must; too low would declare a
-    transaction dead that still waits. One case is left: the call to the wallet timed out,
-    the wallet sends later all the same, and in between another transaction of the same
-    account lands. The app then says that it can't tell what happened and to check the
-    position, and a new action is possible again. Once a nonce is past them, the app waits for three
+    transaction dead that still waits. Three ways to be wrong are left. (a) The call to the
+    wallet timed out, the wallet sends later all the same, and in between another transaction
+    of the same account lands. (b) The app stops while the wallet module still sends: the
+    module may pick later nonces than the ones the app wrote down. (c) Several sequencer nodes
+    answer and one lags: its nonces, or its missing receipt, are older than the chain. In all
+    three the app can take the transaction for replaced although it can still land. So
+    it says "probably", tells the user to check the position, and only then is a new action
+    possible. The wallet returning the nonce it signed with would close (a) and (b). Once a nonce is past them, the app waits for three
     more blocks before it believes that no receipt will come, because state and receipts
     needn't appear together. With an id the transaction was then replaced. Without one, the
     app can only say that it isn't waiting any more. A nonce *lower* than before means
@@ -144,9 +154,24 @@ Newest last. Each entry is what was decided and why.
 29. **Not being able to read the notes is not the same as having none.** A note belongs to a
     wallet, a program and a network. While one of the three isn't known, or the notes can't be
     read, nothing can be sent and the app tries again. The address of the network is compared
-    in one spelling. Damaged notes block until the user says that they checked their
-    positions; they are then kept under another name. A note that isn't settled is never
-    overwritten, and a lock keeps two running copies of the app apart.
+    in one spelling. The notes have a file of their own, not the settings: QSettings drops
+    what it can't read, never writes a damaged file again, and tells only the first object
+    that read it, so the app would have seen "no notes". The file starts with the number of
+    notes, so one that was cut off is noticed, and it is replaced as a whole when it changes.
+    Damage blocks until the user says that they checked their positions. The app then keeps
+    the damaged file under another name and takes over every note it can still read, so a
+    transaction it knows of goes on blocking. A file it isn't allowed to read is named, with
+    what to do; there is no button, because permissions can be repaired without losing a note.
+    A note that isn't settled is never overwritten. A lock keeps running copies of the app
+    apart, also while damaged notes are set aside, and the copy that comes second is told that
+    another one has sent something. An earlier development build kept its notes in the
+    settings file; they are not read, since no build was released.
 30. **The preview of a closing holds still.** The amount to burn grows with the fee, and each
     new amount needs a new trial by the wallet. It is renewed when the debt changed otherwise,
-    after a refusal at the click, and at most every 90 seconds once the trial has answered.
+    after a refusal at the click or in the preview, and at most every 90 seconds once the
+    trial has answered. The amount lasts eight minutes (10), so holding it for 90 seconds
+    can't make it too small.
+31. **No mint while the token accounts are unknown.** A mint without a stablecoin account
+    makes one first. If the list of accounts couldn't be read, "none" would be a guess, and the
+    user would get a second account. So the mint, and an opening that mints, wait, with a
+    button to try again; the backend asks once more at the click.
