@@ -55,7 +55,7 @@ export async function waitShown(app, name, timeout = 20000) {
   let id = null;
   await app.waitFor(async () => {
     id = await shown(app, name);
-    if (id === null) throw new Error("not shown");
+    if (id === null) throw new Error(`${name} is not shown`);
   }, { timeout, interval: 300, description: `${name} to show` });
   return id;
 }

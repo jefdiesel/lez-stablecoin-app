@@ -17,6 +17,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import {
   ACTION_TIMEOUT, backend, password, chainPosition, click, equal, evaluate, finish, openApp, openPosition, pageAgrees, run, shot,
   showPosition, shown, test, TILE, type, waitShown, walletBin, walletHome,
@@ -53,7 +54,9 @@ async function readyToMint(app, owner, amount) {
     if ((await evaluate(app, button, "enabled")) !== true) throw new Error("disabled");
   }, { timeout: 60000, interval: 300, description: "the mint to be ready" });
 }
+// Takes the last action off the screen, one whose outcome nobody knows included.
 async function dismiss(app) {
+  if ((await shown(app, "stableFlowStop")) !== null) await click(app, "stableFlowStop");
   if ((await shown(app, "stableFlowDismiss")) !== null) await click(app, "stableFlowDismiss");
 }
 
@@ -161,7 +164,8 @@ test("interruptions: the protocol is frozen in the block that takes the mint", a
 test("interruptions: another client uses the same fee payer just before the wallet sends", async (app) => {
   await position(app);
   const before = chainPosition(owner);
-  const payer = await backend(app, "backend.feePayerId");
+  // The funded account of the chain, which the app picks as well.
+  const payer = /Fee payer: ([1-9A-HJ-NP-Za-km-z]+)/.exec(readFileSync(`${dirname(walletHome)}/chain.txt`, "utf8"))[1];
   await readyToMint(app, owner, 1000);
   // The app has read the nonces and written its note. The module hasn't sent anything yet.
   const held = spawn(process.env.STABLECOIN_E2E_SIGNAL, ["HOLD", "module"], { stdio: "ignore", env: environment });
@@ -250,6 +254,11 @@ test("interruptions: after a restart, the mint is still known and blocks another
   const flow = await flowUntil(app, (now) => now.state === "unknown" || now.state === "done", "the mint to be remembered", 60000);
   equal(flow.kind, "mint", "app: what is remembered");
   owner = flow.ownerId;
+  await showPosition(app, owner);
+  const button = await evaluate(app, await waitShown(app, "stableAction_mint"), "enabled");
+  // Only worth something if it hasn't settled in the meantime.
+  if ((await backend(app, "backend.flow")).state === "unknown") equal(button, false, "app: the mint button");
+  else console.log("    settled before the button could be looked at");
   await shot(app, "after-restart");
   console.log(`    remembered as ${flow.state} ${flow.error}, transaction ${flow.steps[0].transactionId}`);
   const settled = await flowUntil(app, (now) => now.state === "done", "the mint to settle");
@@ -260,8 +269,9 @@ test("interruptions: after a restart, the mint is still known and blocks another
 });
 
 test("interruptions: after a silent restart, nothing is sent before the mint is known again", async (app) => {
-  // The module doesn't answer the app's first questions.
+  // The module doesn't answer the app's first questions. The mint may land meanwhile.
   signal("STOP", "module");
+  signal("CONT", "sequencer");
   try {
     if ((await shown(app, "stablecoinApp")) === null) await click(app, TILE, 60000);
     await waitShown(app, "stablecoinApp", 60000);
@@ -277,10 +287,10 @@ test("interruptions: after a silent restart, nothing is sent before the mint is 
   } finally {
     signal("CONT", "module");
   }
-  const flow = await flowUntil(app, (now) => now.state === "unknown", "the mint to be remembered", 180000);
+  const flow = await flowUntil(app, (now) => now.state !== undefined, "the mint to be remembered", 180000);
   equal(flow.kind, "mint", "app: what is remembered");
+  if (!flow.steps[0].transactionId) throw new Error("app: no transaction ID");
   equal(await backend(app, "backend.recordsError"), "", "app: the notes");
-  signal("CONT", "sequencer");
   const settled = await flowUntil(app, (now) => now.state !== "unknown", "the mint to settle");
   equal(settled.state, "done", "app: the mint");
   equal(settled.steps[0].transactionId, flow.steps[0].transactionId, "app: the transaction");
