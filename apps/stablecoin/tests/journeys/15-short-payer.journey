@@ -1,5 +1,5 @@
-# The network got expensive: the fee payer holds more than the app's general minimum and more than
-# the fee would be, but less than the network sets aside for it. round.sh makes it so.
+# The network got expensive: the fee payer holds more than the app's general minimum, but less than
+# the network sets aside for this transaction. round.sh makes it so.
 step A mint is filled in
 timeout 240000
 check stablePositionCard :: visible

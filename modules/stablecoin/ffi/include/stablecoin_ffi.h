@@ -11,9 +11,10 @@
 #include <stdlib.h>
 
 /**
- * Suggested maximums still hold two minutes after the snapshot.
+ * A preview must still hold fifteen minutes after its snapshot: a transaction can wait
+ * that long for its block. Networks have paused for about ten.
  */
-#define DEFAULT_ALLOWANCE_MILLISECONDS 120000
+#define DEFAULT_ALLOWANCE_MILLISECONDS 900000
 
 /**
  * Longest horizon a projection accepts, and how far the search for the minimum
