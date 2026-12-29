@@ -1,0 +1,194 @@
+{
+ "network": "https://testnet.lez.logos.co",
+ "source": "7d190f9",
+ "programs": {
+  "stablecoin": "6nAHoNcC2DJhWKXe8zSx7uZHiM2XmavNN4jZPTE43d8X",
+  "token": "FWX7CEBW3fkYDYgrJUVvuhDgEP1XEk7QmnVkAjAbaK2Y"
+ },
+ "stablecoinImageId": {
+  "before": "8c9650e0e08df96c4470b12ed7d2e84cde20eac5b429a8316beab99811ec8243",
+  "after": "8c9650e0e08df96c4470b12ed7d2e84cde20eac5b429a8316beab99811ec8243"
+ },
+ "units": "token amounts have 18 decimals; fees are in the network's own token",
+ "accounts": {
+  "feePayer": "21XMoMHttn2Cvm1ic57AwrZrM85HT9MNXxFi3JKT5NnW",
+  "collateral": "HaatNvgUY7QtcZdrKB44DUtBjeAScRp6vkVXutWTuzat",
+  "stablecoin": "9UCEknBAH94p9rqPdEJHQjhpkbWLu4rFns8Vxp99zWca",
+  "position": "Ht9eshmcvCJjgJbnQLZU8YJcDHYpNMBbj1XB1JuJ1F84"
+ },
+ "transactions": [
+  {
+   "step": 2,
+   "action": "Claim 10,000 COLLATERAL from the faucet",
+   "transaction": "f1a2c26d2a08f2789831bd68ca091bcc92903a57c9e85350fa20831b1092313a",
+   "block": 34000,
+   "success": true,
+   "fee": "1856720",
+   "stateAfter": {
+    "payerNonce": 1,
+    "feeUnits": "148143280",
+    "collateral": "10000000000000000000000",
+    "stablecoins": null,
+    "position": null
+   }
+  },
+  {
+   "step": 3,
+   "action": "Create the stablecoin account",
+   "transaction": "ea440e72c3427488731e33fc67fb183cda8384d03cc07e8949564d25178c36b3",
+   "block": 34002,
+   "success": true,
+   "fee": "339720",
+   "stateAfter": {
+    "payerNonce": 2,
+    "feeUnits": "147803560",
+    "collateral": "10000000000000000000000",
+    "stablecoins": "0",
+    "position": null
+   }
+  },
+  {
+   "step": 4,
+   "action": "Swap 1 COLLATERAL for stablecoins",
+   "transaction": "30b16986ea3544aafbf57811818f1283304ee19b37b66389f5ef36af8e856cb7",
+   "block": 34005,
+   "success": true,
+   "fee": "1628784",
+   "stateAfter": {
+    "payerNonce": 3,
+    "feeUnits": "146174776",
+    "collateral": "9999000000000000000000",
+    "stablecoins": "987158034397061298",
+    "position": null
+   }
+  },
+  {
+   "step": 5,
+   "action": "Open a position with 600 collateral",
+   "transaction": "1a719fefd5a0570420092b0e73e8cc045014fec5d7dec563e7df9888ef1f7c1f",
+   "block": 34007,
+   "success": true,
+   "fee": "1312280",
+   "stateAfter": {
+    "collateral": "9399000000000000000000",
+    "stablecoins": "987158034397061298",
+    "position": {
+     "collateral": "600000000000000000000",
+     "normalizedDebt": "0"
+    }
+   }
+  },
+  {
+   "step": 6,
+   "action": "Mint 200",
+   "transaction": "a5dad0c42c1478967d91f370db8f5014a05f0cf12154dd0d29adbdbf212f6e4f",
+   "block": 34009,
+   "success": true,
+   "fee": "1981280",
+   "stateAfter": {
+    "collateral": "9399000000000000000000",
+    "stablecoins": "200987158034397061298",
+    "position": {
+     "collateral": "600000000000000000000",
+     "normalizedDebt": "199818174746484854894"
+    }
+   }
+  },
+  {
+   "step": 7,
+   "action": "Deposit 60",
+   "transaction": "0a9018bcc32562f942feab5f2e3bad54548dc1fdc3dd38494582219115f6692d",
+   "block": 34014,
+   "success": true,
+   "fee": "585384",
+   "stateAfter": {
+    "collateral": "9339000000000000000000",
+    "stablecoins": "200987158034397061298",
+    "position": {
+     "collateral": "660000000000000000000",
+     "normalizedDebt": "199818174746484854894"
+    }
+   }
+  },
+  {
+   "step": 8,
+   "action": "Repay 50",
+   "transaction": "a7a0e032ac95f38b56fc0c4fa292edc7453d8fafb81e04bc83ff6ac2ca4f4ce6",
+   "block": 34016,
+   "success": true,
+   "fee": "2257280",
+   "stateAfter": {
+    "collateral": "9339000000000000000000",
+    "stablecoins": "150987158034397061298",
+    "position": {
+     "collateral": "660000000000000000000",
+     "normalizedDebt": "149863685012390187364"
+    }
+   }
+  },
+  {
+   "step": 9,
+   "action": "Withdraw 100",
+   "transaction": "b3f6d314f2377c8890cb9cb4686a08deb3481d56c1b6b040901b7fc3d6222192",
+   "block": 34018,
+   "success": true,
+   "fee": "1669136",
+   "stateAfter": {
+    "collateral": "9439000000000000000000",
+    "stablecoins": "150987158034397061298",
+    "position": {
+     "collateral": "560000000000000000000",
+     "normalizedDebt": "149863685012390187364"
+    }
+   }
+  },
+  {
+   "step": 10,
+   "action": "Close: repay the whole debt",
+   "transaction": "2db8784056797d9095ff41662734aedfa5fa63de0010712569293fae5cfeb47e",
+   "block": 34021,
+   "success": true,
+   "fee": "2193288",
+   "stateAfter": "read after the last transaction of this step"
+  },
+  {
+   "step": 10,
+   "action": "Close: return the collateral",
+   "transaction": "cd13aa14c9be8ffbe0eb00bb28797181cc0d1ca7ea8674d11abc073cbf1e7dfc",
+   "block": 34022,
+   "success": true,
+   "fee": "830056",
+   "stateAfter": "read after the last transaction of this step"
+  },
+  {
+   "step": 10,
+   "action": "Close: close the position",
+   "transaction": "3124f385183cacccc3c79c48db7ce12634a689c5bb57ebb9713ec32203aef4b1",
+   "block": 34025,
+   "success": true,
+   "fee": "149056",
+   "stateAfter": {
+    "collateral": "9999000000000000000000",
+    "stablecoins": "986847527514562578",
+    "position": null
+   }
+  }
+ ],
+ "totals": {
+  "transactions": 11,
+  "fees": "14802984"
+ },
+ "final": {
+  "readAtBlock": 34025,
+  "feeUnits": "135197016",
+  "collateral": "9999000000000000000000",
+  "stablecoins": "986847527514562578",
+  "position": null,
+  "nonces": {
+   "21XMoMHttn2Cvm1ic57AwrZrM85HT9MNXxFi3JKT5NnW": 11,
+   "HaatNvgUY7QtcZdrKB44DUtBjeAScRp6vkVXutWTuzat": 4,
+   "9UCEknBAH94p9rqPdEJHQjhpkbWLu4rFns8Vxp99zWca": 3,
+   "Ht9eshmcvCJjgJbnQLZU8YJcDHYpNMBbj1XB1JuJ1F84": 8
+  }
+ }
+}

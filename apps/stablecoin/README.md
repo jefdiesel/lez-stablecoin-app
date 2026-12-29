@@ -7,6 +7,7 @@ arithmetic, and `token_module`, which finds and creates token accounts.
 
 - [`MAP.md`](MAP.md): RFP-033 item by item, what exists, and what this version leaves out.
 - [`DECISIONS.md`](DECISIONS.md): why it works the way it does.
+- [`TESTNET.md`](TESTNET.md): one loan on the public testnet, with every transaction.
 
 It manages positions on **public** owner accounts only. A position on a private
 account can't be reached by anyone else, so its debt could never be cleared.
