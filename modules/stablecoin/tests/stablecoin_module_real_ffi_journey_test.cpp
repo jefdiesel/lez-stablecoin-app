@@ -336,6 +336,30 @@ LOGOS_TEST(positions_lists_public_owners_and_reports_accounts_it_could_not_read)
     LOGOS_ASSERT_EQ(listed.at("unreadAccounts"), json::array({unreadable}));
 }
 
+LOGOS_TEST(token_holdings_are_complete_or_an_error) {
+    Fixture f;
+    f.seedEngine();
+    const std::string holds_collateral(64, '8');
+    const std::string holds_stablecoin(64, '9');
+    const std::string never_used(64, 'a');
+    const std::string stable = f.module.programInfo().at("stablecoinDefinitionIdHex");
+    for (const auto& id : {holds_collateral, holds_stablecoin, never_used})
+        f.modules.lez_core.inventory.push_back({{"account_id", id}, {"is_public", true}});
+    f.state(holds_collateral, TOKEN, "01" + COLLATERAL + AMOUNT_100);
+    f.state(holds_stablecoin, TOKEN, "01" + stable + AMOUNT_40);
+    const auto held = f.module.tokenHoldings();
+    LOGOS_ASSERT_EQ(held.at("error"), json(""));
+    LOGOS_ASSERT_EQ(held.at("collateral").size(), 1u);
+    LOGOS_ASSERT_EQ(held.at("collateral").at(0).at("balance"), json("100"));
+    LOGOS_ASSERT_EQ(held.at("stablecoin").size(), 1u);
+    LOGOS_ASSERT_EQ(held.at("stablecoin").at(0).at("balance"), json("40"));
+    // The wallet's empty answer for one account, which can also mean that the read failed.
+    f.modules.lez_core.accounts[holds_stablecoin] = "";
+    const auto cut = f.module.tokenHoldings();
+    LOGOS_ASSERT_EQ(cut.at("error"), json("account_read_failed"));
+    LOGOS_ASSERT(!cut.contains("stablecoin"));
+}
+
 LOGOS_TEST(repay_and_close_picks_each_step_from_the_chain_and_ends_when_nothing_is_left) {
     Fixture f;
     f.seedEngine();

@@ -51,6 +51,15 @@ pub struct DecodePositionRequest {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct TokenHoldingsRequest {
+    pub stablecoin_program_id: String,
+    pub engine: AccountRead,
+    /// The accounts to look at. One that could not be read fails the request.
+    pub accounts: Vec<AccountRead>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct DecodeRedemptionPriceStateRequest {
     pub stablecoin_program_id: String,
     pub engine: AccountRead,

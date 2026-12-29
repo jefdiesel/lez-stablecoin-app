@@ -17,7 +17,7 @@ pub use api::{
     repay_debt_plan, set_admin_plan, set_controller_gains_plan, set_debt_limits_plan,
     set_freeze_authority_plan, set_market_price_oracle_plan,
     set_minimum_collateralization_ratio_plan, set_stability_fee_per_millisecond_plan,
-    set_timing_parameters_plan, unfreeze_plan, update_redemption_rate_plan,
+    set_timing_parameters_plan, token_holdings, unfreeze_plan, update_redemption_rate_plan,
     withdraw_collateral_plan, AccrueStabilityFeePlanRequest, AdminPlanContext,
     ClosePositionPlanRequest, ClosingStepRequest, CurrentGlobalStateRequest, DecodePositionRequest,
     DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
@@ -30,5 +30,5 @@ pub use api::{
     SetFreezeAuthorityPlanRequest, SetMarketPriceOraclePlanRequest,
     SetMinimumCollateralizationRatioPlanRequest, SetStabilityFeePerMillisecondPlanRequest,
     SetTimingParametersPlanRequest, StablecoinApiError, StablecoinResponse, StablecoinResult,
-    UpdateRedemptionRatePlanRequest, WithdrawCollateralPlanRequest,
+    TokenHoldingsRequest, UpdateRedemptionRatePlanRequest, WithdrawCollateralPlanRequest,
 };

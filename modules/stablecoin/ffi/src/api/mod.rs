@@ -44,7 +44,7 @@ pub use freeze::{freeze_plan, unfreeze_plan};
 pub use health::position_health;
 pub use insight::{
     holds_position, next_closing_step, operation_preview, position_overview, position_projection,
-    protocol_state, DEFAULT_ALLOWANCE_MILLISECONDS, DEFAULT_WARNING_MARGIN,
+    protocol_state, token_holdings, DEFAULT_ALLOWANCE_MILLISECONDS, DEFAULT_WARNING_MARGIN,
 };
 pub use plan::{
     accrue_stability_fee_plan, deposit_collateral_plan, initialize_program_plan,
@@ -67,7 +67,8 @@ pub use request::{
     SetAdminPlanRequest, SetControllerGainsPlanRequest, SetDebtLimitsPlanRequest,
     SetFreezeAuthorityPlanRequest, SetMarketPriceOraclePlanRequest,
     SetMinimumCollateralizationRatioPlanRequest, SetStabilityFeePerMillisecondPlanRequest,
-    SetTimingParametersPlanRequest, UpdateRedemptionRatePlanRequest, WithdrawCollateralPlanRequest,
+    SetTimingParametersPlanRequest, TokenHoldingsRequest, UpdateRedemptionRatePlanRequest,
+    WithdrawCollateralPlanRequest,
 };
 use serde_json::Value;
 pub use withdraw::withdraw_collateral_plan;

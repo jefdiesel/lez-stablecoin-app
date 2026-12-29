@@ -93,6 +93,14 @@ char *stablecoin_next_closing_step(const char *request_json);
 char *stablecoin_read_receipt(const char *request_json);
 
 /**
+ * Lists which of the accounts hold the protocol's collateral or its stablecoin.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_token_holdings(const char *request_json);
+
+/**
  * Tells whether an account holds a position of this program.
  *
  * # Safety

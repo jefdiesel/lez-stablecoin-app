@@ -224,6 +224,8 @@ nlohmann::json submissionFailure(const std::string& raw_response) {
     // are raised before it is sent.
     static const std::set<int> before_sending = {1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 15,
                                                  18, 19, 20, 21, 22, 25};
+    // 21 is the sequencer's: the payer holds less than it sets aside for the fee at the price
+    // of that moment, which can have risen since the estimate.
     if (code == 26) failure["error"] = "would_revert";
     else if (code == 12 || code == 21) failure["error"] = "fee_payer_short";
     else if (before_sending.count(code) != 0) failure["error"] = "wallet_submission_failed";

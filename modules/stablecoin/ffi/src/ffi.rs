@@ -13,7 +13,7 @@ use crate::api::{
     PositionAddressesRequest, PositionInfoRequest, PositionOverviewRequest,
     PositionProjectionRequest, ProgramInfoRequest, ProtocolStateRequest,
     RedemptionRateUpdateQuoteRequest, RefreshGlobalsPlanRequest, RepayDebtPlanRequest,
-    StablecoinResult, UpdateRedemptionRatePlanRequest,
+    StablecoinResult, TokenHoldingsRequest, UpdateRedemptionRatePlanRequest,
 };
 
 #[derive(Serialize)]
@@ -163,6 +163,16 @@ pub unsafe extern "C" fn stablecoin_next_closing_step(request_json: *const c_cha
 pub unsafe extern "C" fn stablecoin_read_receipt(request_json: *const c_char) -> *mut c_char {
     // SAFETY: Forwarded from this function's caller contract.
     unsafe { call(request_json, crate::public_account::read_receipt) }
+}
+
+#[unsafe(no_mangle)]
+/// Lists which of the accounts hold the protocol's collateral or its stablecoin.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_token_holdings(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<TokenHoldingsRequest>(request_json, api::token_holdings) }
 }
 
 #[unsafe(no_mangle)]

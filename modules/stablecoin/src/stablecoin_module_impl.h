@@ -120,6 +120,10 @@ public:
     /// Sends nothing and returns position_changed if it isn't expectedStep or would cost more than maximumBurn.
     LogosMap repayAndCloseStep(const LogosMap& request);
 
+    /// The wallet's public accounts that hold the protocol's collateral or its stablecoin, each with its balance.
+    /// An error if any account could not be read: an account that is missing here holds neither.
+    LogosMap tokenHoldings();
+
     /// The current nonce of each of accountIds. A transaction a signer sent at that nonce or later is not included yet.
     LogosMap accountNonces(const LogosMap& request);
 

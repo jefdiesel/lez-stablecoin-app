@@ -11,6 +11,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -730,6 +731,38 @@ LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
         result["positions"] = std::move(found);
         result["unreadAccounts"] = std::move(unread);
         result["accountNonces"] = std::move(nonces);
+        return result;
+    });
+}
+
+LogosMap StablecoinModuleImpl::tokenHoldings() {
+    return guarded([&]() -> LogosMap {
+        std::string error;
+        const json info = stablecoinProgramInfo(error);
+        if (!info.is_object()) return publicError(error);
+        logos::CallError call_error;
+        const json accounts = modules().lez_core.list_accounts(&call_error);
+        if (!call_error.ok() || !accounts.is_array()) return publicError("backend_error");
+        json query = {{"stablecoinProgramId", info.at("programIdHex")},
+                      {"engine", readPublicAccount(info.at("engineIdHex"))},
+                      {"accounts", json::array()}};
+        if (query["engine"].at("status") != "ok") return publicError("account_read_failed");
+        std::set<std::string> seen;
+        for (const auto& account : accounts) {
+            if (!account.is_object() || account.value("is_public", false) != true) continue;
+            const auto id = normalizeAccountId(jsonString(account, "account_id"));
+            if (id.empty()) return publicError("account_read_failed");
+            if (!seen.insert(id).second) continue;
+            auto read = readPublicAccount(id);
+            // Each read can take long to fail, and one is enough.
+            if (read.at("status") != "ok") return publicError("account_read_failed");
+            query["accounts"].push_back(std::move(read));
+        }
+        const auto held = callStablecoin(stablecoin_token_holdings, query);
+        if (!held.ok) return publicError(held.error);
+        auto result = publicOk();
+        result["collateral"] = held.value.at("collateral");
+        result["stablecoin"] = held.value.at("stablecoin");
         return result;
     });
 }

@@ -9,6 +9,7 @@ use alloy_primitives::U512;
 use lee_core::account::{AccountId, Actor};
 use serde_json::{json, Value};
 use stablecoin_core::{math::FIXED_POINT_ONE, Engine, Position, StablecoinState};
+use token_core::TokenState;
 
 use super::{
     actors::holding_balance,
@@ -30,6 +31,7 @@ use super::{
     },
     ClosingStepRequest, OperationPreviewRequest, PositionOverviewRequest,
     PositionProjectionRequest, ProtocolStateRequest, StablecoinApiError, StablecoinResult,
+    TokenHoldingsRequest,
 };
 use crate::AccountRead;
 
@@ -699,6 +701,36 @@ pub fn next_closing_step(request: ClosingStepRequest) -> StablecoinResult {
         "amount": amount.to_string(),
         "isExpected": expected && affordable,
     }))
+}
+
+/// Which of the accounts hold the protocol's collateral or its stablecoin, and how much.
+/// Accounts without one of the two are left out.
+///
+/// # Errors
+/// If any account could not be read: a list that leaves it out would say that it holds nothing.
+pub fn token_holdings(request: TokenHoldingsRequest) -> StablecoinResult {
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let parameters = engine(program, &request.engine)?.parameters;
+    let mut collateral = Vec::new();
+    let mut stablecoin = Vec::new();
+    for read in &request.accounts {
+        let account = parse_account_id(&read.id)?;
+        let bytes = read.state(Actor::new(account, parameters.token_program_id))?;
+        let Ok(TokenState::Holding(holding)) = borsh::from_slice(&bytes) else {
+            continue;
+        };
+        let list = if holding.definition_id == parameters.collateral_definition_id {
+            &mut collateral
+        } else if holding.definition_id == parameters.stablecoin_definition_id {
+            &mut stablecoin
+        } else {
+            continue;
+        };
+        list.push(
+            json!({"accountId": account.to_string(), "balance": holding.balance.to_string()}),
+        );
+    }
+    Ok(json!({"collateral": collateral, "stablecoin": stablecoin}))
 }
 
 /// Whether an account's state at the stablecoin program is a position, for finding

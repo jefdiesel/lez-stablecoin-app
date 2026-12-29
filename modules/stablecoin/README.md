@@ -50,6 +50,7 @@ These methods answer what an application would otherwise calculate itself. They 
 | `positionOverview({ownerId, warningMargin?, allowanceMilliseconds?})` | `position`: ratio, minimum, margin, the redemption price at which it reaches the minimum, the largest withdrawal and mint, the cost of a full repayment, and which actions the program rejects, each with a reason. |
 | `previewOperation({operation, ownerId, collateralAmount?, stablecoinAmount?, userCollateralHoldingId?, userStablecoinHoldingId?, warningMargin?})` | `preview`: the position before and after, whether it is allowed, the violated rule, and the shortfall. `operation` is `open`, `deposit`, `withdraw`, `mint` or `repay`. |
 | `projectPosition({ownerId, horizonMilliseconds, samples?})` | `projection`: the ratio over the horizon at the current rates, and the time until the minimum. Both rates stay as they are; a falling redemption price stops at the end of its seven-day window, because moving it again takes a usable feed. Searches ten years. |
+| `tokenHoldings()` | `collateral` and `stablecoin`: `{accountId, balance}` for each public wallet account that holds one. If any account can't be read the answer is an error, so an account that isn't listed holds neither. |
 | `accountNonces({accountIds})` | `nonces`: hex account id to nonce. A transaction is good for one nonce of each signer. |
 | `transactionStatus({transactionId})` | `transactionStatus` is `pending`, `applied` or `reverted`, with `feePaid`. It needs a sequencer endpoint. Without one it returns `receipt_unavailable`. |
 
@@ -70,7 +71,7 @@ These errors say what is known about the transaction:
 | Error | Meaning |
 | --- | --- |
 | `would_revert` | Not sent. The wallet's simulation failed; `reason` has the program's message when a second simulation gives one. |
-| `fee_payer_short` | Not sent. The fee payer can't cover the fee. |
+| `fee_payer_short` | Not sent. The fee payer holds less than the network sets aside for the fee now: its balance is too low, or the price of a fee rose after the estimate. |
 | `submission_unknown` | It may have been sent: the call timed out or the network failed. Don't send again before the signers' nonces moved. |
 
 `repayAndCloseStep` takes `expectedStep` and `maximumBurn`. If the position needs another step, or a repayment would burn more, it returns `position_changed` with the `step` it found and sends nothing.
