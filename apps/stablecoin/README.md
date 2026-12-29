@@ -29,10 +29,15 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 
 ## Known limits
 
-- **A network pause of more than 30 minutes can cost a fee.** Offered amounts count from the
-  last block the app has read, and hold for half an hour. If the network makes no block for
-  longer than that, an amount at the limit can be too much by the time it lands. The program
-  then refuses it: nothing changes in the position, but the network fee is still charged.
+- **A network pause of about 15 minutes can cost a fee.** The app checks that an amount still
+  holds 15 minutes after the last block it has read, and an amount it offers holds for 30. So
+  an offered amount that is sent 15 minutes after that block, and a typed amount a little above
+  the named limit, have only 15 minutes to land. If they take longer, the program can refuse
+  them: nothing changes in the position, but the network fee is still charged.
+- **Somebody else can change the terms before an amount lands.** The app counts on the rates
+  as they are, and on anybody starting a fee or a price that stands still. A new redemption
+  rate, which follows from the price feed, and new terms by the administrator can't be known
+  in advance. An amount at the limit can then be refused as well, at the same cost.
 - **Amounts are in base units.** The chain doesn't say how many decimals a token has, and the
   app doesn't guess.
 - **"If nothing changes" can be some minutes older than the rest of the page.** It is worked
@@ -109,4 +114,5 @@ The top of the file says what the wallet needs.
 the `basecamp.env` it writes.
 
 `tests/local-admin.sh` freezes the protocol or changes its limits on that chain, to see
-the frozen, stale and below-minimum states.
+the frozen, stale and below-minimum states. `tests/local-accrue.sh` has the fee accrued, as
+anybody can.
