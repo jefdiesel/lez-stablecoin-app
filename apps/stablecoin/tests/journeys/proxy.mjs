@@ -16,8 +16,20 @@ const [port, sequencer, control] = process.argv.slice(2);
 const say = () => (existsSync(control) ? readFileSync(control, "utf8").trim().split(/\s+/) : ["pass"]);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 let reads = 0;
+// A connection of its own for every question: one that is reused can be closed under it.
+const pass = (request, headers, body) => new Promise((done, failed) => {
+  const asked = http.request(sequencer, { method: request.method, headers, agent: false }, async (answer) => {
+    try {
+      const parts = [];
+      for await (const part of answer) parts.push(part);
+      done({ status: answer.statusCode, type: answer.headers["content-type"], body: Buffer.concat(parts) });
+    } catch (error) { failed(error); }
+  });
+  asked.on("error", failed);
+  asked.end(body);
+});
 
-http.createServer(async (request, response) => {
+const server = http.createServer(async (request, response) => {
   try {
     const parts = [];
     for await (const part of request) parts.push(part);
@@ -36,10 +48,16 @@ http.createServer(async (request, response) => {
       console.log(`${cut ? "cut" : "let through"} ${reads} ${asked.method}`);
       if (cut) return request.socket.destroy();
     }
-    const headers = { "content-type": "application/json" };
+    const headers = { "content-type": "application/json", "content-length": body.length };
     if (request.headers.authorization) headers.authorization = request.headers.authorization;
-    const answer = await fetch(sequencer, { method: request.method, headers, body: body.length ? body : undefined });
-    response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") || "application/json" });
-    response.end(Buffer.from(await answer.arrayBuffer()));
-  } catch { request.socket.destroy(); }
-}).listen(Number(port), "127.0.0.1");
+    const answer = await pass(request, headers, body);
+    response.writeHead(answer.status, { "content-type": answer.type || "application/json" });
+    response.end(answer.body);
+  } catch (error) {
+    console.log(`lost: ${error.message}`);
+    request.socket.destroy();
+  }
+});
+// Node closes a quiet connection after five seconds, just when the wallet may use it again.
+server.keepAliveTimeout = 0;
+server.listen(Number(port), "127.0.0.1");

@@ -3,7 +3,7 @@
 A Basecamp app for stablecoin positions: lock collateral, mint against it, see how
 close a position is to its minimum, repay, and close. It is a view over
 [`stablecoin_module`](../../modules/stablecoin/README.md), which does all the
-arithmetic, and `token_module`, which finds and creates token accounts.
+arithmetic and lists the wallet's token accounts, and `token_module`, which creates them.
 
 - [`MAP.md`](MAP.md): RFP-033 item by item, what exists, and what this version leaves out.
 - [`DECISIONS.md`](DECISIONS.md): why it works the way it does.
