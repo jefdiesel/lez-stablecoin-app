@@ -25,6 +25,7 @@ members = [
     "modules/stablecoin/ffi",
     "modules/amm/ffi",
     "modules/oracle/ffi",
+    "modules/shared/sequencer_reads",
     "programs/amm/core",
     "programs/amm",
     "programs/amm/methods",

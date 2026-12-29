@@ -230,3 +230,8 @@ Newest last. Each entry is what was decided and why.
     and module for one, so the second app would get the first one's copy, whatever its version.
     CMake therefore makes the module `Stablecoin.Operation` with the type `StableProgress` from
     the shared file, and another app chooses other names.
+39. **What a module asks the sequencer itself is a crate, not a module call.** The receipt, and
+    the read that tells a missing account from an unread one, are in
+    `modules/shared/sequencer_reads`, with a read of several accounts' nonces. Another core
+    module can build them in without `stablecoin_module` installed. This module's own
+    `accountNonces` still asks `lez_core` first, which also works with an embedded sequencer.

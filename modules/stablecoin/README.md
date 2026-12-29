@@ -142,7 +142,7 @@ The admin message `ResetRedemptionRateController` has no module method.
 Run from the repository root.
 
 ```bash
-cargo test -p stablecoin_ffi
+cargo test -p stablecoin_ffi -p sequencer_reads
 RISC0_DEV_MODE=1 cargo test -p integration_tests --test stablecoin module::
 nix build .#stablecoin-module .#stablecoin-module-tests -L
 ```

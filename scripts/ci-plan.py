@@ -146,7 +146,7 @@ COMPONENTS = [
     program("token_mint_authority", "token"),
     module("amm", "programs/amm/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("oracle", "programs/twap_oracle/core/"),
-    module("stablecoin", "programs/stablecoin/core/", "programs/token/core/", "programs/twap_oracle/core/"),
+    module("stablecoin", "modules/shared/", "programs/stablecoin/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
     module("nft", "programs/nft/core/"),
     # Its contract tests run WalletControl against each app's QtRO backend contract.
@@ -185,6 +185,7 @@ COMPONENTS = [
             "modules/token/ffi/",
             "modules/nft/ffi/",
             "modules/oracle/ffi/",
+            "modules/shared/",
             "modules/stablecoin/ffi/",
         ],
     },
