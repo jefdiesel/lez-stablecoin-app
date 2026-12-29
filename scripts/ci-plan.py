@@ -57,12 +57,14 @@ def program(name, *deps):
     }
 
 
-def module(name, *paths):
+def module(name, *paths, shared=()):
+    """`shared`: crates under modules/shared that this module's FFI crate builds; its job
+    lints and tests them too."""
     return {
         "kind": "module",
         "name": name,
-        "crate": f"{name}_ffi",
-        "paths": [f"modules/{name}/", *paths],
+        "crates": " ".join(f"-p {crate}" for crate in (f"{name}_ffi", *shared)),
+        "paths": [f"modules/{name}/", *(f"modules/shared/{crate}/" for crate in shared), *paths],
     }
 
 
@@ -146,7 +148,13 @@ COMPONENTS = [
     program("token_mint_authority", "token"),
     module("amm", "programs/amm/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("oracle", "programs/twap_oracle/core/"),
-    module("stablecoin", "modules/shared/", "programs/stablecoin/core/", "programs/token/core/", "programs/twap_oracle/core/"),
+    module(
+        "stablecoin",
+        "programs/stablecoin/core/",
+        "programs/token/core/",
+        "programs/twap_oracle/core/",
+        shared=("sequencer_reads",),
+    ),
     module("token", "programs/token/core/"),
     module("nft", "programs/nft/core/"),
     # Its contract tests run WalletControl against each app's QtRO backend contract.

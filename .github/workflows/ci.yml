@@ -141,12 +141,12 @@ jobs:
           components: clippy
 
       - name: Clippy
-        run: cargo clippy -p ${{ matrix.crate }} --all-targets -- -D warnings
+        run: cargo clippy ${{ matrix.crates }} --all-targets -- -D warnings
         env:
           RISC0_SKIP_BUILD: 1
 
       - name: Unit tests
-        run: cargo test -p ${{ matrix.crate }}
+        run: cargo test ${{ matrix.crates }}
 
   module:
     name: Modules → ${{ matrix.name }} → C++ plugin and tests
