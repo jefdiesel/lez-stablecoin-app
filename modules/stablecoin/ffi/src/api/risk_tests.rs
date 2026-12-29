@@ -2,10 +2,15 @@
 //! own answer at the value and one past it.
 
 use alloy_primitives::U512;
+use lee_core::account::Actor;
 use serde_json::{json, Value};
 use stablecoin_core::{
-    math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS as WINDOW, Engine, Position, StablecoinState,
-    FIXED_POINT_ONE as ONE,
+    bound_redemption_price,
+    math::{
+        compute_current_accumulated_rate, compute_current_redemption_price_wide,
+        MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS as WINDOW,
+    },
+    Engine, Position, StablecoinState, FIXED_POINT_ONE as ONE,
 };
 use twap_oracle_core::{OraclePrice, OracleState};
 
@@ -16,7 +21,6 @@ use super::{
     *,
 };
 use crate::{account::account_id_hex, AccountRead};
-use lee_core::account::Actor;
 
 const NOW: u64 = 1_000;
 const DAY: u64 = 86_400_000;
@@ -1186,7 +1190,15 @@ fn an_offer_holds_when_the_fee_or_the_price_stops_meanwhile() {
                     assert!(mint > 0 && withdraw > 0);
                     let most = |at| maximum_withdrawal(&e, h, at).unwrap().amount;
                     inside += u32::from(withdraw < most(AT).min(most(UNTIL)));
+                    // Tight: some state and moment allows just that much. Somebody else can
+                    // start again what stopped.
                     let mut tight = false;
+                    let states = [
+                        e.clone(),
+                        updated(&e, AT, true, false),
+                        updated(&e, AT, false, true),
+                        updated(&e, AT, true, true),
+                    ];
                     let moments = (AT..=UNTIL)
                         .step_by(10_000)
                         .chain([AT + fee_left, AT + price_left]);
@@ -1202,7 +1214,9 @@ fn an_offer_holds_when_the_fee_or_the_price_stops_meanwhile() {
                                 at - AT
                             );
                         }
-                        tight |= most(at) == withdraw;
+                        tight |= states
+                            .iter()
+                            .any(|e| maximum_withdrawal(e, h, at).unwrap().amount == withdraw);
                     }
                     assert!(tight, "{withdraw} is lower than it must be");
                 }
@@ -1228,4 +1242,109 @@ fn a_preview_sees_a_stop_inside_its_look_ahead() {
     let p = operation_preview(request).unwrap();
     assert_eq!(p["allowed"], true);
     assert_eq!(p["violationLater"], "position_undercollateralized");
+}
+
+/// The engine after somebody else's transaction at `at`, by the program's own arithmetic.
+fn updated(e: &Engine, at: u64, fee: bool, price: bool) -> Engine {
+    let mut after = e.clone();
+    if fee {
+        after.fee.accumulated_rate_at_last_accrual = compute_current_accumulated_rate(
+            e.fee.accumulated_rate_at_last_accrual,
+            e.parameters.stability_fee_per_millisecond,
+            e.fee.last_accrued_at,
+            at,
+        );
+        after.fee.last_accrued_at = at;
+    }
+    if price {
+        after.redemption.redemption_price_at_last_update =
+            bound_redemption_price(compute_current_redemption_price_wide(
+                e.redemption.redemption_price_at_last_update,
+                e.redemption.redemption_rate_per_millisecond,
+                e.redemption.last_updated_at,
+                at,
+            ));
+        after.redemption.last_updated_at = at;
+    }
+    after
+}
+
+/// Fifth review, 1: the fee or the price has stopped, or stops soon, and anybody starts it
+/// again between the click and the block.
+#[test]
+fn an_offer_holds_when_somebody_starts_the_fee_or_the_price_again() {
+    let minute = 60_000;
+    // How long before the snapshot the seven days were over; negative: not yet.
+    for stopped_for in [DAY as i64, 0, -(minute as i64), -10 * minute as i64] {
+        for (fee, price) in [(true, false), (false, true), (true, true)] {
+            for rate in [ONE + 1_500_000_000_000_000, ONE - 1_500_000_000_000_000] {
+                let now = NOW + 30 * DAY;
+                let last =
+                    u64::try_from(i64::try_from(now - WINDOW).unwrap() - stopped_for).unwrap();
+                let (mut e, h) = loan();
+                e.redemption.redemption_rate_per_millisecond = rate;
+                e.fee.last_accrued_at = if fee { last } else { now };
+                e.redemption.last_updated_at = if price { last } else { now };
+                let o = position_overview(PositionOverviewRequest {
+                    stablecoin_program_id: account_id_hex(PROGRAM),
+                    owner_id: account_id_hex(id(7)),
+                    position: position(h),
+                    engine: engine_read(e.clone()),
+                    clock: clock(now),
+                    warning_margin: None,
+                    allowance_milliseconds: None,
+                })
+                .unwrap();
+                let withdraw = offered(&o["withdraw"]["suggested"]);
+                let mint = offered(&o["mint"]["suggested"]);
+                let repay = offered(&o["repay"]["fullWithAllowance"]);
+                for poked_after in [0, 1_000, minute, 12 * minute, 29 * minute] {
+                    let after = updated(&e, now + poked_after, fee, price);
+                    for later in (0..=30).map(|m| m * minute).filter(|l| *l >= poked_after) {
+                        for operation in [
+                            Operation::Withdraw { amount: withdraw },
+                            Operation::Mint { amount: mint },
+                            Operation::Repay { maximum: repay },
+                        ] {
+                            assert_eq!(
+                                violation(&after, h, operation, now + later),
+                                None,
+                                "{operation:?} stopped {stopped_for} rate {rate} poke {poked_after} at {later}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same for an amount that was typed: a preview fifteen minutes ahead refuses what a
+/// restarted fee would break, and closing authorises what clears the debt then.
+#[test]
+fn a_preview_sees_that_a_stopped_fee_can_start_again() {
+    let (mut e, h) = loan();
+    let now = NOW + 30 * DAY;
+    e.fee.last_accrued_at = now - WINDOW - DAY;
+    e.redemption.last_updated_at = now;
+    let most = maximum_withdrawal(&e, h, now).unwrap().amount;
+    let at = |operation: &str, amounts| {
+        let mut request = preview_request(e.clone(), h, operation, amounts);
+        request.clock = clock(now);
+        operation_preview(request).unwrap()
+    };
+    let p = at("withdraw", (most, 0));
+    assert_eq!(
+        (&p["allowed"], &p["violationLater"]),
+        (&json!(true), &json!("position_undercollateralized"))
+    );
+    let cost = payoff(&e, h, now).unwrap().unwrap();
+    let p = at("repay", (0, cost));
+    assert_eq!(p["violationLater"], "debt_below_minimum");
+    let restarted = updated(&e, now, true, false);
+    let ClosingStep::Repay { maximum } = closing_step(&e, h, now, OFFER).unwrap() else {
+        panic!("there is debt")
+    };
+    assert_eq!(Some(maximum), payoff(&restarted, h, now + OFFER).unwrap());
+    assert!(maximum > cost);
 }

@@ -47,7 +47,8 @@ pub(super) fn percent_difference(value: U512, reference: U512) -> String {
 }
 
 /// A yearly multiplier as a signed yearly percentage, rounded toward plus infinity: a
-/// fee or a rate that rises costs the borrower, so neither looks lower. A change too small to show reads `<0.01`, not zero.
+/// fee or a rate that rises costs the borrower, so neither looks lower. A change too small to show
+/// reads `<0.01`, not zero.
 pub(super) fn yearly_percent(multiplier: u128) -> String {
     let one = U512::from(FIXED_POINT_ONE);
     let change = U512::from(multiplier.abs_diff(FIXED_POINT_ONE));

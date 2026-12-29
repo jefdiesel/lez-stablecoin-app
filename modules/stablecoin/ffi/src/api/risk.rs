@@ -6,8 +6,8 @@
 //!
 //! # Units
 //! - Collateral, debt and mint amounts: whole base units of their token.
-//! - Rates, ratios and prices: fixed point, `FIXED_POINT_ONE` (`10^27`) is `1.0`.
-//!   A price is base units of collateral per base unit of stablecoin.
+//! - Rates, ratios and prices: fixed point, `FIXED_POINT_ONE` (`10^27`) is `1.0`. A price is base
+//!   units of collateral per base unit of stablecoin.
 //! - Times: milliseconds since the epoch. Durations: milliseconds.
 //!
 //! # Rounding
@@ -378,20 +378,66 @@ pub fn maximum_mint(
     }
 }
 
-/// The moments that decide what holds from `at` to `until`: both ends, and where the fee or
-/// the redemption price stops seven days after its last update. Between two of them both
-/// compound at a constant rate, so what a debt requires only rises or only falls.
-#[must_use]
-pub fn deciding_moments(engine: &Engine, at: u64, until: u64) -> Vec<u64> {
-    let stops = [
+/// When the fee and the redemption price stop: seven days after their last update.
+fn stops(engine: &Engine) -> [u64; 2] {
+    [
         engine.fee.last_accrued_at,
         engine.redemption.last_updated_at,
     ]
-    .map(|last| last.saturating_add(MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS));
-    let mut moments = vec![at, until];
-    moments.extend(stops.into_iter().filter(|stop| at < *stop && *stop < until));
-    moments.sort_unstable();
-    moments
+    .map(|last| last.saturating_add(MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS))
+}
+
+/// `engine` with the fee accrued at `at`, as anybody can have it done. `None` if the program
+/// could not store the result.
+fn accrued(engine: &Engine, at: u64) -> Option<Engine> {
+    let mut next = engine.clone();
+    next.fee.accumulated_rate_at_last_accrual =
+        u128::try_from(prices(engine, at).ok()?.accumulator).ok()?;
+    next.fee.last_accrued_at = at;
+    Some(next)
+}
+
+/// `engine` with the redemption price updated at `at`. The update also sets a new rate, from a
+/// market price nobody knows yet. This keeps the old one, as [`Future`] does.
+fn repriced(engine: &Engine, at: u64) -> Option<Engine> {
+    let mut next = engine.clone();
+    next.redemption.redemption_price_at_last_update =
+        bound_redemption_price(prices(engine, at).ok()?.redemption_price);
+    next.redemption.last_updated_at = at;
+    Some(next)
+}
+
+/// The states and moments that decide what holds from `at` to `until`.
+///
+/// The fee and the redemption price stop seven days after their last update, until the next
+/// one. If either has stopped, or does before `until`, both can happen: it stands still, or
+/// somebody else's transaction starts it again. An update in between, or one later than `at`,
+/// leaves a value between those two. So each counts as it is and as updated at `at`, in every
+/// combination.
+///
+/// The moments are both ends, and the stops between them. From one to the next both values
+/// compound at a constant rate, so what a debt requires only rises or only falls.
+#[must_use]
+pub fn deciding_states(engine: &Engine, at: u64, until: u64) -> Vec<(Engine, u64)> {
+    let [fee_stop, price_stop] = stops(engine);
+    let mut engines = vec![engine.clone()];
+    if at < until && fee_stop < until {
+        engines.extend(accrued(engine, at));
+    }
+    if at < until && price_stop < until {
+        let updated: Vec<_> = engines.iter().filter_map(|e| repriced(e, at)).collect();
+        engines.extend(updated);
+    }
+    engines
+        .into_iter()
+        .flat_map(|engine| {
+            let mut moments = vec![at, until];
+            moments.extend(stops(&engine).into_iter().filter(|s| at < *s && *s < until));
+            moments
+                .into_iter()
+                .map(move |moment| (engine.clone(), moment))
+        })
+        .collect()
 }
 
 /// The largest withdrawal the program accepts whenever it runs from `at` to `until`.
@@ -405,8 +451,8 @@ pub fn lasting_maximum_withdrawal(
     until: u64,
 ) -> Result<Maximum, StablecoinApiError> {
     let mut least = maximum_withdrawal(engine, holdings, at)?;
-    for moment in deciding_moments(engine, at, until) {
-        let then = maximum_withdrawal(engine, holdings, moment)?;
+    for (state, moment) in deciding_states(engine, at, until) {
+        let then = maximum_withdrawal(&state, holdings, moment)?;
         if then.amount < least.amount {
             least = then;
         }
@@ -416,7 +462,7 @@ pub fn lasting_maximum_withdrawal(
 
 /// The largest mint the program accepts whenever it runs from `at` to `until`.
 ///
-/// Not the smallest of the maximums at the [`deciding_moments`]: a mint is rounded to whole
+/// Not the smallest of the maximums at the [`deciding_states`]: a mint is rounded to whole
 /// units of normalized debt, so between them its maximum goes up and down by a unit. But
 /// the units a mint adds are most at `at`, and the room for them is least at one of them.
 ///
@@ -429,12 +475,12 @@ pub fn lasting_maximum_mint(
     until: u64,
 ) -> Result<Maximum, StablecoinApiError> {
     let mut least: Option<(u128, Limit)> = None;
-    for moment in deciding_moments(engine, at, until) {
-        let most = maximum_mint(engine, holdings, moment)?;
+    for (state, moment) in deciding_states(engine, at, until) {
+        let most = maximum_mint(&state, holdings, moment)?;
         if most.amount == 0 {
             return Ok(most);
         }
-        let accumulator = accumulator(engine, moment)?;
+        let accumulator = accumulator(&state, moment)?;
         let units = program("debt_pricing_arithmetic_error", || {
             mul_div_ceil(most.amount, FIXED_POINT_ONE, accumulator)
         })?;
@@ -495,6 +541,25 @@ pub fn payoff(
     )
 }
 
+/// What clears the debt whenever it runs from `at` to `until`: the most [`payoff`] comes to.
+///
+/// # Errors
+/// If the accumulator overflows.
+pub fn lasting_payoff(
+    engine: &Engine,
+    holdings: Holdings,
+    at: u64,
+    until: u64,
+) -> Result<Option<u128>, StablecoinApiError> {
+    let mut most = Some(0);
+    for (state, moment) in deciding_states(engine, at, until) {
+        most = most
+            .zip(payoff(&state, holdings, moment)?)
+            .map(|(most, cost)| most.max(cost));
+    }
+    Ok(most)
+}
+
 /// The largest partial repayment that leaves at least the minimum debt, or `None` if
 /// only repaying everything is possible.
 ///
@@ -548,7 +613,7 @@ pub fn closing_step(
     allowance: u64,
 ) -> Result<ClosingStep, StablecoinApiError> {
     if holdings.normalized_debt != 0 {
-        let maximum = payoff(engine, holdings, at.saturating_add(allowance))?
+        let maximum = lasting_payoff(engine, holdings, at, at.saturating_add(allowance))?
             .ok_or_else(|| StablecoinApiError::new("repayment_arithmetic_error"))?;
         return Ok(ClosingStep::Repay { maximum });
     }
@@ -875,8 +940,9 @@ pub fn time_to_minimum(
     }
     let mut healthy_at = now;
     loop {
-        // Between two updates (a falling value stopping counts as one) both values compound at a constant rate, so their
-        // product moves one way only and the crossing can be found by halving.
+        // Between two updates (a falling value stopping counts as one) both values compound at a
+        // constant rate, so their product moves one way only and the crossing can be found
+        // by halving.
         let segment_end = future.next_update().min(end);
         if !is_healthy(holdings, future.at(segment_end)?, minimum) {
             let mut below_at = segment_end;

@@ -22,10 +22,11 @@ use super::{
     projection::clock_timestamp,
     quote::MarketPriceOracle,
     risk::{
-        annualized, closing_step, deciding_moments, div_ceil, lasting_maximum_mint,
-        lasting_maximum_withdrawal, lasting_minimum_mint, maximum_mint, maximum_partial_repayment,
-        outcome, payoff, prices, standing, time_to_minimum, ClosingStep, Future, Holdings, Maximum,
-        Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS, MAXIMUM_HORIZON_MILLISECONDS,
+        annualized, closing_step, deciding_states, div_ceil, lasting_maximum_mint,
+        lasting_maximum_withdrawal, lasting_minimum_mint, lasting_payoff, maximum_mint,
+        maximum_partial_repayment, outcome, payoff, prices, standing, time_to_minimum, ClosingStep,
+        Future, Holdings, Maximum, Operation, Prices, MAXIMUM_ALLOWANCE_MILLISECONDS,
+        MAXIMUM_HORIZON_MILLISECONDS,
     },
     ClosingStepRequest, OperationPreviewRequest, PositionOverviewRequest,
     PositionProjectionRequest, ProtocolStateRequest, StablecoinApiError, StablecoinResult,
@@ -351,7 +352,7 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
     // The program burns no more than the debt at inclusion.
     value["repay"] = json!({
         "full": text(payoff(&engine, held, now)?),
-        "fullWithAllowance": text(payoff(&engine, held, now.saturating_add(lasting))?),
+        "fullWithAllowance": text(lasting_payoff(&engine, held, now, now.saturating_add(lasting))?),
         "maximumPartial": text(maximum_partial_repayment(&engine, held, now)?),
         "allowanceMilliseconds": lasting.to_string(),
         "allowanceText": duration(lasting),
@@ -446,15 +447,16 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
         .violation
         .or_else(|| too_small(&result))
         .or_else(|| short.and(balance.as_ref().map(|balance| balance.error)));
-    // At the end, and where the fee or the redemption price stops before that.
+    // At the end, where the fee or the redemption price stops before that, and if somebody
+    // else starts one again that has stopped.
     let mut violation_later = None;
-    for moment in deciding_moments(&engine, now, now.saturating_add(allowance)) {
+    for (state, moment) in deciding_states(&engine, now, now.saturating_add(allowance)) {
         if violation.is_some() || violation_later.is_some() {
             break;
         }
-        let later = outcome(&engine, before, operation, moment)?;
+        let later = outcome(&state, before, operation, moment)?;
         // The fee can make a repayment cost more than the holding has by then.
-        let unpaid = balance_needed(&request, &engine, operation, later.burned)?
+        let unpaid = balance_needed(&request, &state, operation, later.burned)?
             .filter(|balance| balance.needed > balance.amount);
         violation_later = later
             .violation
