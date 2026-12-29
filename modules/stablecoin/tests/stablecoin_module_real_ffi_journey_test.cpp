@@ -353,11 +353,29 @@ LOGOS_TEST(token_holdings_are_complete_or_an_error) {
     LOGOS_ASSERT_EQ(held.at("collateral").at(0).at("balance"), json("100"));
     LOGOS_ASSERT_EQ(held.at("stablecoin").size(), 1u);
     LOGOS_ASSERT_EQ(held.at("stablecoin").at(0).at("balance"), json("40"));
+    LOGOS_ASSERT_EQ(held.at("unreadAccounts").size(), 0u);
     // The wallet's empty answer for one account, which can also mean that the read failed.
     f.modules.lez_core.accounts[holds_stablecoin] = "";
+    // The others are listed, and the answer says that it isn't all.
     const auto cut = f.module.tokenHoldings();
-    LOGOS_ASSERT_EQ(cut.at("error"), json("account_read_failed"));
-    LOGOS_ASSERT(!cut.contains("stablecoin"));
+    LOGOS_ASSERT_EQ(cut.at("error"), json(""));
+    LOGOS_ASSERT_EQ(cut.at("collateral").size(), 1u);
+    LOGOS_ASSERT_EQ(cut.at("stablecoin").size(), 0u);
+    LOGOS_ASSERT_EQ(cut.at("unreadAccounts").size(), 1u);
+}
+
+// Sixth review, 1: the clock account of this chain stands at one millisecond.
+LOGOS_TEST(a_paused_network_does_not_stop_the_time_an_amount_is_checked_for) {
+    Fixture f;
+    f.seedEngine();
+    seedClock(f);
+    f.state(OWNER, PROGRAM, "01" + TOKEN + COLLATERAL + AMOUNT_100 + AMOUNT_40 + "00");
+    f.modules.lez_core.inventory.push_back({{"account_id", OWNER}, {"is_public", true}});
+    // One that the caller names doesn't count.
+    auto request = f.position();
+    request["deviceTime"] = "not a time";
+    LOGOS_ASSERT_EQ(f.module.positionOverview(request).at("error"), json(""));
+    LOGOS_ASSERT_EQ(f.module.positions(request).at("error"), json(""));
 }
 
 LOGOS_TEST(repay_and_close_picks_each_step_from_the_chain_and_ends_when_nothing_is_left) {

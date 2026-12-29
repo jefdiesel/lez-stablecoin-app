@@ -38,14 +38,19 @@ use crate::AccountRead;
 /// Warn when the ratio is within 20 percentage points of the minimum.
 pub const DEFAULT_WARNING_MARGIN: u128 = FIXED_POINT_ONE / 5;
 
-/// A preview must still hold fifteen minutes after its snapshot: a transaction can wait
+/// A preview must still hold fifteen minutes from the [`present`]: a transaction can wait
 /// that long for its block. Networks have paused for about ten.
 pub const DEFAULT_ALLOWANCE_MILLISECONDS: u64 = 900_000;
 
-/// An offered amount holds this many allowances after the snapshot. It is offered at one
+/// An offered amount holds this many allowances from the [`present`]. It is offered at one
 /// read, previewed and sent at later ones, and must pass the allowance from there. With
 /// one allowance for both, a large amount would be refused a block after it was offered.
 const OFFER_ALLOWANCES: u64 = 2;
+
+/// How far ahead of the last block this device's clock counts. The chain's clock stands
+/// still while the network pauses, and a transaction runs at the time of its block. A clock
+/// that is wrong by years then costs a day of fee in every limit, and blocks nobody.
+const MAXIMUM_DEVICE_LEAD_MILLISECONDS: u64 = 86_400_000;
 
 /// Points of a projection, the first now and the last at the horizon.
 const DEFAULT_SAMPLES: u64 = 13;
@@ -74,7 +79,17 @@ fn allowance(value: Option<&Value>) -> Result<u64, StablecoinApiError> {
     Ok(value)
 }
 
-/// How long after the snapshot an amount offered there still holds.
+/// What time it is, for how long an amount has to hold: the last block's, or this device's
+/// if that is later. A device that is behind, or doesn't say, changes nothing.
+fn present(block: u64, device: Option<&Value>) -> Result<u64, StablecoinApiError> {
+    let device = optional(device, block, parse_u64)?;
+    Ok(device.clamp(
+        block,
+        block.saturating_add(MAXIMUM_DEVICE_LEAD_MILLISECONDS),
+    ))
+}
+
+/// How long from the [`present`] an amount offered now still holds.
 fn offer(allowance: u64) -> u64 {
     allowance.saturating_mul(OFFER_ALLOWANCES)
 }
@@ -244,18 +259,18 @@ fn action(reason: Option<&str>) -> Value {
     json!({"allowed": reason.is_none(), "reason": reason})
 }
 
-/// The exact maximum now, one that passes at any time until `lasting` later, and one that
-/// then still leaves `warning_margin` above the minimum: the first two put the position at
-/// the minimum, and the fee takes it below soon after. `find` gives the largest amount that
-/// passes from one time until another.
+/// The exact maximum at `at`, one that passes at any time from there until `lasting` after the
+/// `present`, and one that then still leaves `warning_margin` above the minimum: the first two put
+/// the position at the minimum, and the fee takes it below soon after. `find` gives the largest
+/// amount that passes from one time until another.
 fn maximum(
     engine: &Engine,
-    at: u64,
+    (at, present): (u64, u64),
     lasting: u64,
     warning_margin: u128,
     find: impl Fn(&Engine, u64, u64) -> Result<Maximum, StablecoinApiError>,
 ) -> Result<Value, StablecoinApiError> {
-    let until = at.saturating_add(lasting);
+    let until = present.saturating_add(lasting);
     let exact = find(engine, at, at)?;
     let suggested = find(engine, at, until)?;
     let mut stricter = engine.clone();
@@ -280,17 +295,23 @@ fn maximum(
 fn mint_limits(
     engine: &Engine,
     held: Holdings,
-    at: u64,
+    (at, present): (u64, u64),
     lasting: u64,
     warning_margin: u128,
 ) -> Result<Value, StablecoinApiError> {
-    let mut mint = maximum(engine, at, lasting, warning_margin, |engine, at, until| {
-        if at == until {
-            maximum_mint(engine, held, at)
-        } else {
-            lasting_maximum_mint(engine, held, at, until)
-        }
-    })?;
+    let mut mint = maximum(
+        engine,
+        (at, present),
+        lasting,
+        warning_margin,
+        |engine, at, until| {
+            if at == until {
+                maximum_mint(engine, held, at)
+            } else {
+                lasting_maximum_mint(engine, held, at, until)
+            }
+        },
+    )?;
     mint["minimum"] = json!(lasting_minimum_mint(engine, held, at)?.to_string());
     Ok(mint)
 }
@@ -312,6 +333,7 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         DEFAULT_WARNING_MARGIN,
         parse_u128,
     )?;
+    let present = present(now, request.device_time.as_ref())?;
     let lasting = offer(allowance);
     let held = holdings(&position);
     let parameters = &engine.parameters;
@@ -324,10 +346,14 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
         parameters.minimum_collateralization_ratio,
         margin,
     )?;
-    let mint = mint_limits(&engine, held, now, lasting, margin)?;
-    let withdraw = maximum(&engine, now, lasting, margin, |engine, at, until| {
-        lasting_maximum_withdrawal(engine, held, at, until)
-    })?;
+    let mint = mint_limits(&engine, held, (now, present), lasting, margin)?;
+    let withdraw = maximum(
+        &engine,
+        (now, present),
+        lasting,
+        margin,
+        |engine, at, until| lasting_maximum_withdrawal(engine, held, at, until),
+    )?;
     let has_debt = held.normalized_debt != 0;
     let frozen = parameters.is_frozen.then_some("protocol_frozen");
     let nothing_to_mint = (mint["exact"] == "0").then(|| match mint["limit"].as_str() {
@@ -354,7 +380,7 @@ pub fn position_overview(request: PositionOverviewRequest) -> StablecoinResult {
     // The program burns no more than the debt at inclusion.
     value["repay"] = json!({
         "full": text(payoff(&engine, held, now)?),
-        "fullWithAllowance": text(lasting_payoff(&engine, held, now, now.saturating_add(lasting))?),
+        "fullWithAllowance": text(lasting_payoff(&engine, held, now, present.saturating_add(lasting))?),
         "maximumPartial": text(maximum_partial_repayment(&engine, held, now)?),
         "allowanceMilliseconds": lasting.to_string(),
         "allowanceText": duration(lasting),
@@ -392,9 +418,9 @@ fn token_balance(
 /// `repayment_too_small`: the program accepts a repayment that burns stablecoins and
 /// removes no debt, this does not.
 ///
-/// `violationLater` is what it would be rejected for after the allowance although it
-/// passes now. Both null means it can be submitted. Balances are checked when the
-/// request names the holding.
+/// `violationLater` is what it would be rejected for until the allowance after the later of
+/// the last block's time and `deviceTime`, although it passes at the snapshot. Both null means it
+/// can be submitted. Balances are checked when the request names the holding.
 ///
 /// # Errors
 /// For an unknown operation, a malformed amount, a missing position, or overflow.
@@ -403,6 +429,7 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
     let owner = parse_account_id(&request.owner_id)?;
     let engine = engine(program, &request.engine)?;
     let now = clock_timestamp(&request.clock)?;
+    let present = present(now, request.device_time.as_ref())?;
     let allowance = allowance(request.allowance_milliseconds.as_ref())?;
     let margin = optional(
         request.warning_margin.as_ref(),
@@ -452,7 +479,7 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
     // At the end, where the fee or the redemption price stops before that, and if somebody
     // else starts one again that has stopped.
     let mut violation_later = None;
-    for (state, moment) in deciding_states(&engine, now, now.saturating_add(allowance)) {
+    for (state, moment) in deciding_states(&engine, now, present.saturating_add(allowance)) {
         if violation.is_some() || violation_later.is_some() {
             break;
         }
@@ -489,7 +516,7 @@ pub fn operation_preview(request: OperationPreviewRequest) -> StablecoinResult {
             collateral,
             normalized_debt: 0,
         };
-        mint_limits(&engine, opened, now, offer(allowance), margin)?
+        mint_limits(&engine, opened, (now, present), offer(allowance), margin)?
     } else {
         Value::Null
     };
@@ -678,9 +705,15 @@ pub fn next_closing_step(request: ClosingStepRequest) -> StablecoinResult {
     let held = holdings(&validated_position(program, owner, &request.position)?);
     let engine = engine(program, &request.engine)?;
     let now = clock_timestamp(&request.clock)?;
+    let present = present(now, request.device_time.as_ref())?;
     let allowance = allowance(request.allowance_milliseconds.as_ref())?;
     let agreed = optional(request.maximum_burn.as_ref(), u128::MAX, parse_u128)?;
-    let (step, amount, affordable) = match closing_step(&engine, held, now, offer(allowance))? {
+    let (step, amount, affordable) = match closing_step(
+        &engine,
+        held,
+        now,
+        (present - now).saturating_add(offer(allowance)),
+    )? {
         ClosingStep::Repay { maximum } => {
             let cost = payoff(&engine, held, now)?;
             (
@@ -704,18 +737,23 @@ pub fn next_closing_step(request: ClosingStepRequest) -> StablecoinResult {
 }
 
 /// Which of the accounts hold the protocol's collateral or its stablecoin, and how much.
-/// Accounts without one of the two are left out.
+/// Accounts without one of the two are left out. `unreadAccounts` names those that could not
+/// be read, which may hold one.
 ///
 /// # Errors
-/// If any account could not be read: a list that leaves it out would say that it holds nothing.
+/// If the engine could not be read, or an account ID is malformed.
 pub fn token_holdings(request: TokenHoldingsRequest) -> StablecoinResult {
     let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let parameters = engine(program, &request.engine)?.parameters;
     let mut collateral = Vec::new();
     let mut stablecoin = Vec::new();
+    let mut unread = Vec::new();
     for read in &request.accounts {
         let account = parse_account_id(&read.id)?;
-        let bytes = read.state(Actor::new(account, parameters.token_program_id))?;
+        let Ok(bytes) = read.state(Actor::new(account, parameters.token_program_id)) else {
+            unread.push(account.to_string());
+            continue;
+        };
         let Ok(TokenState::Holding(holding)) = borsh::from_slice(&bytes) else {
             continue;
         };
@@ -730,7 +768,7 @@ pub fn token_holdings(request: TokenHoldingsRequest) -> StablecoinResult {
             json!({"accountId": account.to_string(), "balance": holding.balance.to_string()}),
         );
     }
-    Ok(json!({"collateral": collateral, "stablecoin": stablecoin}))
+    Ok(json!({"collateral": collateral, "stablecoin": stablecoin, "unreadAccounts": unread}))
 }
 
 /// Whether an account's state at the stablecoin program is a position, for finding

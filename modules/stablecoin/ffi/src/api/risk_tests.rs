@@ -495,6 +495,7 @@ fn preview_request(
         },
         engine: engine_read(e),
         clock: clock(NOW),
+        device_time: None,
         warning_margin: None,
         allowance_milliseconds: None,
         shown: None,
@@ -668,6 +669,7 @@ fn overview(e: Engine, h: Holdings) -> Value {
         position: position(h),
         engine: engine_read(e),
         clock: clock(NOW),
+        device_time: None,
         warning_margin: None,
         allowance_milliseconds: None,
     })
@@ -827,6 +829,7 @@ fn closing_stops_when_it_is_not_what_the_user_agreed_to() {
             position: position(h),
             engine: engine_read(e.clone()),
             clock: clock(NOW),
+            device_time: None,
             allowance_milliseconds: None,
             expected_step: Some(step.into()),
             maximum_burn: burn.map(|burn| json!(burn.to_string())),
@@ -957,6 +960,7 @@ fn a_closing_authorises_what_lasts_until_its_block() {
                 position: position(h),
                 engine: engine_read(e.clone()),
                 clock: clock(NOW + later),
+                device_time: None,
                 allowance_milliseconds: None,
                 expected_step: Some("repay".into()),
                 maximum_burn: Some(json!(agreed.to_string())),
@@ -1291,6 +1295,7 @@ fn an_offer_holds_when_somebody_starts_the_fee_or_the_price_again() {
                     position: position(h),
                     engine: engine_read(e.clone()),
                     clock: clock(now),
+                    device_time: None,
                     warning_margin: None,
                     allowance_milliseconds: None,
                 })
@@ -1347,4 +1352,166 @@ fn a_preview_sees_that_a_stopped_fee_can_start_again() {
     };
     assert_eq!(Some(maximum), payoff(&restarted, h, now + OFFER).unwrap());
     assert!(maximum > cost);
+}
+
+/// Sixth review, 1: no block for a while, so the chain's clock stands still. The device's
+/// goes on, and the block that ends the pause has its time.
+#[test]
+fn a_pause_of_the_network_does_not_stop_the_time() {
+    let minute = 60_000;
+    let (mut e, h) = loan();
+    let block = NOW + 30 * DAY;
+    e.fee.last_accrued_at = block;
+    e.redemption.last_updated_at = block;
+    let asked = |operation: &str, amounts, device: u64| {
+        let mut request = preview_request(e.clone(), h, operation, amounts);
+        request.clock = clock(block);
+        request.device_time = Some(json!(device.to_string()));
+        operation_preview(request).unwrap()
+    };
+    let listed = |device: u64| {
+        position_overview(PositionOverviewRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            owner_id: account_id_hex(id(7)),
+            position: position(h),
+            engine: engine_read(e.clone()),
+            clock: clock(block),
+            device_time: Some(json!(device.to_string())),
+            warning_margin: None,
+            allowance_milliseconds: None,
+        })
+        .unwrap()
+    };
+    // An amount a little above the named limit: good until sixteen minutes after the block.
+    let most = |at| maximum_withdrawal(&e, h, at).unwrap().amount;
+    let typed = most(block + 16 * minute);
+    let offered_then = offered(&listed(block)["withdraw"]["suggested"]);
+    assert!(typed > offered_then);
+    let late = "position_undercollateralized";
+    for (amount, sent, refused) in [
+        (typed, 0, false),
+        (typed, 12, true),
+        (offered_then, 0, false),
+        (offered_then, 15, false),
+        (offered_then, 29, true),
+    ] {
+        let p = asked("withdraw", (amount, 0), block + sent * minute);
+        assert_eq!(p["allowed"], true);
+        assert_eq!(
+            p["violationLater"],
+            if refused { json!(late) } else { Value::Null },
+            "sent {sent} minutes after the block"
+        );
+        // What it lets through holds for fifteen minutes from there.
+        assert!(refused || amount <= most(block + (sent + 15) * minute));
+    }
+    // What is offered during the pause counts from then as well.
+    let during = listed(block + 29 * minute);
+    let repay = offered(&during["repay"]["fullWithAllowance"]);
+    assert_eq!(Some(repay), payoff(&e, h, block + 59 * minute).unwrap());
+    let closing = next_closing_step(ClosingStepRequest {
+        stablecoin_program_id: account_id_hex(PROGRAM),
+        owner_id: account_id_hex(id(7)),
+        position: position(h),
+        engine: engine_read(e.clone()),
+        clock: clock(block),
+        device_time: Some(json!((block + 29 * minute).to_string())),
+        allowance_milliseconds: None,
+        expected_step: None,
+        maximum_burn: None,
+    })
+    .unwrap();
+    assert_eq!(offered(&closing["amount"]), repay);
+    for operation in ["withdraw", "mint"] {
+        let amount = offered(&during[operation]["suggested"]);
+        let amounts = if operation == "mint" {
+            (0, amount)
+        } else {
+            (amount, 0)
+        };
+        let p = asked(operation, amounts, block + 44 * minute);
+        assert_eq!(p["violationLater"], Value::Null, "{operation}");
+        // A mint's limit is a little stricter than it has to be, so that one holds longer.
+        let past = asked(operation, amounts, block + 46 * minute);
+        assert!(operation == "mint" || past["violationLater"] == late);
+    }
+}
+
+/// The device's clock is the user's, and can be wrong.
+#[test]
+fn a_wrong_device_clock_blocks_nobody() {
+    let (mut e, h) = loan();
+    let block = NOW + 30 * DAY;
+    e.fee.last_accrued_at = block;
+    e.redemption.last_updated_at = block;
+    let listed = |device: Option<u64>| {
+        position_overview(PositionOverviewRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            owner_id: account_id_hex(id(7)),
+            position: position(h),
+            engine: engine_read(e.clone()),
+            clock: clock(block),
+            device_time: device.map(|device| json!(device.to_string())),
+            warning_margin: None,
+            allowance_milliseconds: None,
+        })
+        .unwrap()
+    };
+    // Behind the last block: that one counts.
+    assert_eq!(listed(Some(0)), listed(None));
+    assert_eq!(listed(Some(block - 1)), listed(None));
+    // Ahead, by a day or by the age of the universe: a day.
+    assert_eq!(listed(Some(u64::MAX)), listed(Some(block + DAY)));
+    let ahead = listed(Some(u64::MAX));
+    for operation in ["withdraw", "mint"] {
+        let of = |o: &Value| offered(&o[operation]["suggested"]);
+        let (less, usual) = (of(&ahead), of(&listed(None)));
+        // A day of a fee of 4.8% a year takes about a seven thousandth of the debt.
+        assert!(less < usual && less > usual - usual / 1_000, "{operation}");
+        let amounts = if operation == "mint" {
+            (0, less)
+        } else {
+            (less, 0)
+        };
+        let mut request = preview_request(e.clone(), h, operation, amounts);
+        request.clock = clock(block);
+        request.device_time = Some(json!(u64::MAX.to_string()));
+        let p = operation_preview(request).unwrap();
+        assert_eq!(
+            (&p["allowed"], &p["violationLater"]),
+            (&json!(true), &Value::Null)
+        );
+    }
+}
+
+/// Sixth review, 4: an account that can't be read is named, and hides no other.
+#[test]
+fn token_holdings_names_what_it_could_not_read() {
+    let e = protocol(ONE * 3 / 2, FEE, ONE);
+    let holding = |account: u8, definition, balance| {
+        read(
+            Actor::new(id(account), TOKEN),
+            token_core::TokenState::Holding(token_core::TokenHolding {
+                definition_id: definition,
+                balance,
+            })
+            .encode(),
+        )
+    };
+    let mut lost = holding(21, e.parameters.stablecoin_definition_id, 5);
+    lost.status = "backend_error".into();
+    lost.account = None;
+    let listed = token_holdings(TokenHoldingsRequest {
+        stablecoin_program_id: account_id_hex(PROGRAM),
+        engine: engine_read(e.clone()),
+        accounts: vec![
+            lost,
+            holding(22, e.parameters.collateral_definition_id, 7),
+            holding(23, e.parameters.stablecoin_definition_id, 9),
+        ],
+    })
+    .unwrap();
+    assert_eq!(listed["collateral"][0]["balance"], "7");
+    assert_eq!(listed["stablecoin"][0]["balance"], "9");
+    assert_eq!(listed["unreadAccounts"], json!([id(21).to_string()]));
 }

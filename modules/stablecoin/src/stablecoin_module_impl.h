@@ -121,7 +121,7 @@ public:
     LogosMap repayAndCloseStep(const LogosMap& request);
 
     /// The wallet's public accounts that hold the protocol's collateral or its stablecoin, each with its balance.
-    /// An error if any account could not be read: an account that is missing here holds neither.
+    /// unreadAccounts names those that could not be read: while it isn't empty, a holding can be missing here.
     LogosMap tokenHoldings();
 
     /// The current nonce of each of accountIds. A transaction a signer sent at that nonce or later is not included yet.
