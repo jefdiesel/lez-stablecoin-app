@@ -1,5 +1,5 @@
-#ifndef STABLECOIN_OPERATION_FLOW_H
-#define STABLECOIN_OPERATION_FLOW_H
+#ifndef LOGOS_OPERATION_FLOW_H
+#define LOGOS_OPERATION_FLOW_H
 
 #include <functional>
 
@@ -10,8 +10,8 @@
 
 // One user action as the transactions it needs, sent one after the other.
 //
-// The program runs one operation in one transaction, so "open and mint" is two or
-// three and "repay in full and close" up to three. The next one is sent only after the
+// A program runs one operation in one transaction, so opening a loan and drawing it is
+// two, and repaying in full and closing up to three. The next one is sent only after the
 // sequencer's receipt says the last was applied. An included transaction that reverted
 // ends the flow as a failure: its fee was charged and nothing else changed.
 //
@@ -44,7 +44,9 @@ public:
         // Submits the named step. Returns { status, transactionId } or an error;
         // submission_unknown when it may have been sent all the same.
         std::function<QVariantMap(const QString& step, QVariantMap& context)> submit;
-        // stablecoin_module.transactionStatus()
+        // What became of a transaction: { status, transactionStatus, feePaid }, with
+        // transactionStatus pending, applied or reverted. An error receipt_unavailable
+        // says that asking again won't help.
         std::function<QVariantMap(const QString& transactionId)> receipt;
     };
 
@@ -77,7 +79,7 @@ public:
     // silent before the transaction counts as unknown.
     int patienceMilliseconds = 180000;
     // How long an action waits for one of its transactions and still sends the next. The
-    // module checks the amounts for as long (DEFAULT_ALLOWANCE_MILLISECONDS). Tests
+    // caller's checks must hold for as long, or the next step can be refused. Tests
     // shorten all three.
     int limitMilliseconds = 900000;
     // A network that makes blocks takes a transaction within a few. Past this many it
@@ -151,4 +153,4 @@ private:
     quint64 m_session = 0;
 };
 
-#endif // STABLECOIN_OPERATION_FLOW_H
+#endif // LOGOS_OPERATION_FLOW_H

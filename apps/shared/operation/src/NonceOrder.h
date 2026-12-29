@@ -1,5 +1,5 @@
-#ifndef STABLECOIN_POSITION_MARK_H
-#define STABLECOIN_POSITION_MARK_H
+#ifndef LOGOS_NONCE_ORDER_H
+#define LOGOS_NONCE_ORDER_H
 
 #include <QString>
 
@@ -11,8 +11,8 @@ bool isLarger(const QString& a, const QString& b);
 //
 // Every included transaction, applied or reverted, takes the signer's nonce one further.
 // So a read is up to date once its nonce is past the one the transaction was signed at,
-// whether or not the position itself looks different. A read without a nonce didn't
+// whether or not its state looks different. A read without a nonce didn't
 // cover the account and says nothing.
 bool isBehind(const QString& nonceSignedAt, const QString& nonceRead);
 
-#endif // STABLECOIN_POSITION_MARK_H
+#endif // LOGOS_NONCE_ORDER_H

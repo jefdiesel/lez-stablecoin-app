@@ -24,6 +24,13 @@ set(LOGOS_WALLET_GENERATED_DIR
 )
 add_subdirectory("${LOGOS_WALLET_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/shared-wallet")
 
+# One user action as the transactions it needs, shared by apps over different core modules.
+set(LOGOS_OPERATION_SOURCE_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/../shared/operation"
+    CACHE PATH "Path to the shared operation flow"
+)
+add_subdirectory("${LOGOS_OPERATION_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/shared-operation")
+
 # UI module with a hand-written C++ adapter. Every number comes from
 # stablecoin_module as text; the adapter owns the wallet session and the order of
 # the transactions one user action needs.
@@ -36,10 +43,6 @@ logos_module(
     SOURCES
         src/StablecoinUiBackend.h
         src/StablecoinUiBackend.cpp
-        src/OperationFlow.h
-        src/OperationFlow.cpp
-        src/PositionMark.h
-        src/PositionMark.cpp
     INCLUDE_DIRS
         src
     FIND_PACKAGES
@@ -48,6 +51,7 @@ logos_module(
         Qt6::Gui
     LINK_TARGETS
         logos_wallet_access
+        logos_operation
 )
 
 if(BUILD_TESTING)

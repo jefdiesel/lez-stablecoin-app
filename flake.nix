@@ -269,6 +269,7 @@
         externalLibInputs = { };
         preConfigure = ''
           cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")
+          cmakeFlagsArray+=("-DLOGOS_OPERATION_SOURCE_DIR=${./apps/shared/operation}")
           cmakeFlagsArray+=("-DLOGOS_WALLET_GENERATED_DIR=$PWD/generated_code/include")
         '';
         postInstall = ''

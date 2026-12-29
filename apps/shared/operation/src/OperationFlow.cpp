@@ -5,7 +5,7 @@
 
 #include <utility>
 
-#include "PositionMark.h"
+#include "NonceOrder.h"
 
 namespace {
 
@@ -395,7 +395,7 @@ void OperationFlow::applied(const QString& feePaid)
     setStep("feePaid", feePaid);
     m_calls.save(m_context, {});
     // Read the chain before showing the outcome, or the view would say "done" beside
-    // the position as it was before.
+    // the state as it was before.
     emit settled(m_ownerId, settledPast());
     if (session != m_session)
         return;

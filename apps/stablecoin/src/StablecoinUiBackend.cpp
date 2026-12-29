@@ -21,8 +21,8 @@
 #include <algorithm>
 
 #include "LogosWalletProvider.h"
+#include "NonceOrder.h"
 #include "OperationFlow.h"
-#include "PositionMark.h"
 #include "WalletController.h"
 #include "logos_sdk.h"
 
