@@ -36,7 +36,8 @@ StableCard {
     signal explained(Item notice)
     onStartErrorChanged: if (startError !== "") explained(errorNotice)
 
-    // The refusal was that nobody had read who pays the fee. It is out of date once that is known.
+    // The refusal was that nobody had read who pays the fee. Once that is known it says so,
+    // rather than vanish: that can be a moment after the press.
     property bool payerUnread: false
     Connections {
         target: root.backend
@@ -44,7 +45,7 @@ StableCard {
             if (!root.payerUnread || T.clean(root.backend.feePayerId) === "")
                 return
             root.payerUnread = false
-            root.startError = ""
+            root.startError = T.explain("fee_payer_read")
         }
     }
 

@@ -128,6 +128,8 @@ function explain(code, reason) {
     case "wallet_unavailable": return qsTr("Connect your wallet first.")
     case "fee_payer_unread":
         return qsTr("The network didn't answer when the app asked for your balances, so it doesn't know yet which account can pay the network fee. Nothing was sent. It asks again within half a minute.")
+    case "fee_payer_read":
+        return qsTr("The app has read your balances now. Nothing was sent. Press the button again.")
     case "fee_payer_required":
         return qsTr("No public account in this wallet can pay the network fee. Fund one, then choose it as the fee payer in the wallet menu.")
     case "wallet_submission_failed":

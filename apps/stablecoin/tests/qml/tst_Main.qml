@@ -472,15 +472,18 @@ Item {
             press(submit)
             verify(shown(error).message.indexOf("didn't answer") > 0)
             fake.feePayerId = "payer"
-            tryVerify(function() { return shown(error) === null })
+            tryVerify(function() { return shown(error).message.indexOf("Press the button again") > 0 })
             // Any other refusal says something the payer doesn't change.
             fake.refusal = { status: "error", error: "wallet_unavailable" }
             press(submit)
             verify(shown(error) !== null)
             fake.feePayerId = "another"
             wait(50)
-            verify(shown(error) !== null)
+            verify(shown(error).message.indexOf("Connect your wallet") >= 0)
             fake.feePayerId = "payer"
+            fake.refusal = null
+            press(submit)
+            compare(shown(error), null)
         }
 
         // Seen live at 1280: the refusal was below the visible part, and the press seemed dead.
