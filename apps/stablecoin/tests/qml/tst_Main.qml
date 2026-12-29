@@ -1110,21 +1110,29 @@ Item {
                 else if (step[1] !== "") press(step[1])
                 for (const width of [1180, 980, 700, 600, 480, 390, 350, 340, 330, 320, 310, 300, 290, 280, 270, 260, 290, 1280]) {
                     app.width = width
-                    // The line under the tabs slides to its new place.
-                    wait(300)
+                    // The line under the tabs slides to its new place, on a busy machine slowly.
+                    wait(50)
+                    tryVerify(function() { return overrun(app, app, width) === "" }, 5000)
                     check(app, app, width, step[0] + " at " + width)
                 }
             }
         }
         function check(item, app, width, where) {
+            const found = overrun(item, app, width)
+            verify(found === "", where + ": " + found)
+        }
+        // The first item that ends past the window, or nothing.
+        function overrun(item, app, width) {
             for (const child of item.children) {
                 if (!child.visible || child.width <= 0 || child.height <= 0) continue
                 // Parked beside the window (a page of the wallet menu): not on screen.
                 if (child.mapToItem(app, 0, 0).x >= width) continue
                 const right = child.mapToItem(app, child.width, 0).x
-                verify(right <= width + 1, where + ": " + child + " " + child.objectName + " ends at " + right)
-                check(child, app, width, where)
+                if (right > width + 1) return child + " " + child.objectName + " ends at " + right
+                const inside = overrun(child, app, width)
+                if (inside !== "") return inside
             }
+            return ""
         }
     }
 }
