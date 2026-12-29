@@ -70,8 +70,6 @@ private:
     QString asideFailure();
     void syncWalletState();
     void readHoldings();
-    // Whether the network answers for every public account of the wallet.
-    bool canReadAccounts();
     // Whether the positions were read after the last settled transaction; if not, reads
     // again soon, and after a while says it can't tell and stops standing in the way.
     void checkCaughtUp();
@@ -97,8 +95,11 @@ private:
     QVariantMap withSettings(QVariantMap request) const;
     // Why nothing can be submitted, or empty.
     QString submitBlocker() const;
-    // Whether the balance of a public account couldn't be read.
-    bool isBalanceUnread() const;
+    // The account that pays the network fee: the one the user chose or was shown last, as
+    // long as its balance is only unread, and otherwise the shared wallet's choice.
+    QString feePayer() const;
+    // Whether the balance of a public account couldn't be read: of any, or of this one.
+    bool isBalanceUnread(const QString& accountId = {}) const;
     QStringList stepsFor(const QVariantMap& request) const;
     // Whether a step after the first still holds, just before it is sent.
     QVariantMap checkStep(const QString& step, const QVariantMap& request);
@@ -125,6 +126,14 @@ private:
     QString m_flowWallet;
     // Created for a new position but not used yet.
     QString m_unusedOwner;
+    // The last answer of feePayer().
+    QString m_feePayer;
+    // Refreshes are numbered as they start. What one brings is dropped if a later one has
+    // already shown its own. The token accounts are also read without the rest.
+    quint64 m_refreshes = 0;
+    quint64 m_refreshShown = 0;
+    quint64 m_holdingReads = 0;
+    quint64 m_holdingsShown = 0;
     quint64 m_shownSession = 0;
     bool m_wasReady = false;
 };

@@ -36,13 +36,13 @@ StableCard {
     signal explained(Item notice)
     onStartErrorChanged: if (startError !== "") explained(errorNotice)
 
-    // The refusal was that nobody had read who pays the fee. Once that is known it says so,
+    // The refusal was that the balance that pays the fee hadn't been read. Once it is it says so,
     // rather than vanish: that can be a moment after the press.
     property bool payerUnread: false
     Connections {
         target: root.backend
-        function onFeePayerIdChanged() {
-            if (!root.payerUnread || T.clean(root.backend.feePayerId) === "")
+        function onFeePayerReadChanged() {
+            if (!root.payerUnread || !root.backend.feePayerRead)
                 return
             root.payerUnread = false
             root.startError = T.explain("fee_payer_read")

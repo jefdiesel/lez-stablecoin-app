@@ -80,6 +80,15 @@ struct FakeChain {
     QMap<QString, Position> oldPositions;
     QMap<QString, int> oldNonces;
     int lastTimeout = 0;
+    // The wallet's token accounts: the module says that it couldn't read them, always or for
+    // this many questions.
+    bool holdingsUnread = false;
+    int unreadHoldings = 0;
+    int holdingQuestions = 0;
+    bool hasStablecoin = true;
+    // Run once, while the answer that was read before is on its way back.
+    std::function<void()> duringPositions;
+    std::function<void()> duringHoldings;
     // Answers instead of the preview. An empty map is a call that timed out.
     std::function<QVariantMap()> onPreview;
 
@@ -223,6 +232,24 @@ struct FakeStablecoinModule {
         QVariantMap result = ok(QStringLiteral("positions"), rows);
         result[QStringLiteral("unreadAccounts")] = QVariant(chain->unread).toList();
         result[QStringLiteral("accountNonces")] = nonces;
+        if (chain->duringPositions) std::exchange(chain->duringPositions, nullptr)();
+        return result;
+    }
+    QVariantMap tokenHoldings()
+    {
+        ++chain->holdingQuestions;
+        if (chain->sequencerDown || chain->holdingsUnread) return failed(QStringLiteral("account_read_failed"));
+        if (chain->unreadHoldings > 0) {
+            --chain->unreadHoldings;
+            return failed(QStringLiteral("account_read_failed"));
+        }
+        const auto holding = [](const char* id) {
+            return QVariantList { QVariantMap { { QStringLiteral("accountId"), QLatin1String(id) },
+                                                { QStringLiteral("balance"), QStringLiteral("1000") } } };
+        };
+        QVariantMap result = ok(QStringLiteral("collateral"), holding("collateralHolding"));
+        result[QStringLiteral("stablecoin")] = chain->hasStablecoin ? holding("stableHolding") : QVariantList();
+        if (chain->duringHoldings) std::exchange(chain->duringHoldings, nullptr)();
         return result;
     }
     QVariantMap accountNonces(const QVariantMap& request)
@@ -313,30 +340,7 @@ struct FakeStablecoinModule {
 
 struct FakeTokenModule {
     FakeChain* chain;
-    bool readable = true;
-    // As the real one while the sequencer is down: a failed read counts as an account that
-    // doesn't exist, so the list is short and says it is fine. This many lists are like that.
-    int emptyLists = 0;
-    // Whether the wallet has an account for the stablecoin.
-    bool hasStablecoin = true;
 
-    QVariantMap walletTokenAccounts()
-    {
-        if (!readable || chain->sequencerDown) return FakeStablecoinModule::failed(QStringLiteral("backend_error"));
-        if (emptyLists > 0) {
-            --emptyLists;
-            return FakeStablecoinModule::ok(QStringLiteral("accounts"), QVariantList());
-        }
-        const auto holding = [](const char* id, const char* definition) {
-            return QVariantMap { { QStringLiteral("accountId"), QLatin1String(id) },
-                                 { QStringLiteral("definitionId"), QLatin1String(definition) },
-                                 { QStringLiteral("balanceRaw"), QStringLiteral("1000") } };
-        };
-        QVariantList accounts { holding("collateralHolding", "collateral") };
-        if (hasStablecoin)
-            accounts << holding("stableHolding", "stable");
-        return FakeStablecoinModule::ok(QStringLiteral("accounts"), accounts);
-    }
     QVariantMap initializeHolding(const QString&, const QString& owner, const QString&,
                                   logos::CallError* error = nullptr, Timeout timeout = Timeout())
     {

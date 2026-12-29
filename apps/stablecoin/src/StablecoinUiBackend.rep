@@ -19,6 +19,8 @@ class StablecoinUiBackend
     // public transactions). Empty when none is funded; submits then fail with
     // fee_payer_required. Defaults to the best-funded account.
     PROP(QString feePayerId READONLY)
+    // Whether that account's balance could be read. Until then nothing is sent.
+    PROP(bool feePayerRead READONLY)
     // Wallet startup and refresh state. `initialSync` blocks use of a newly
     // opened or created wallet until its first snapshot completes; background
     // refreshes retain the last usable wallet state.

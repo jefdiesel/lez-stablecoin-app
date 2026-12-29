@@ -9,6 +9,9 @@ QString walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
 int walletAccountsCreated = 0;
 // The network didn't answer for any balance. The wallet passes it on as an empty one.
 bool walletBalancesUnread = false;
+// Only the payer's, and whether the other account could pay as well.
+bool walletPayerUnread = false;
+bool walletMeFunded = false;
 
 namespace {
 
@@ -20,6 +23,10 @@ WalletSnapshot opened()
     if (walletBalancesUnread)
         for (WalletAccount& account : snapshot.accounts)
             account.balance.clear();
+    if (walletMeFunded)
+        snapshot.accounts[1].balance = QStringLiteral("88888888888");
+    if (walletPayerUnread)
+        snapshot.accounts[0].balance.clear();
     snapshot.sequencerAddress = walletSequencerAddress;
     // No block is newer, so the wallet's own poll reads nothing again.
     snapshot.lastSyncedBlock = 1;

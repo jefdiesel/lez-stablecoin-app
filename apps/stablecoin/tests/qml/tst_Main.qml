@@ -28,6 +28,7 @@ Item {
         property string syncTargetBlock: ""
         property string syncRemainingBlocks: ""
         property string feePayerId: "payer"
+        property bool feePayerRead: true
 
         property string protocolError: ""
         property string positionsError: ""
@@ -467,20 +468,25 @@ Item {
                 shown("stableAmount").text = "100"
             }
             tryVerify(function() { return shown(submit).enabled })
-            fake.feePayerId = ""
+            fake.feePayerRead = false
             fake.refusal = { status: "error", error: "fee_payer_unread" }
             press(submit)
             verify(shown(error).message.indexOf("didn't answer") > 0)
-            fake.feePayerId = "payer"
+            fake.feePayerRead = true
             tryVerify(function() { return shown(error).message.indexOf("Press the button again") > 0 })
             // Any other refusal says something the payer doesn't change.
             fake.refusal = { status: "error", error: "wallet_unavailable" }
             press(submit)
             verify(shown(error) !== null)
-            fake.feePayerId = "another"
+            fake.feePayerRead = false
+            fake.feePayerRead = true
             wait(50)
             verify(shown(error).message.indexOf("Connect your wallet") >= 0)
-            fake.feePayerId = "payer"
+            // The network's price can have risen just as well as the balance be too low.
+            fake.refusal = { status: "error", error: "fee_payer_short" }
+            press(submit)
+            verify(shown(error).message.indexOf("holds too little") > 0)
+            verify(shown(error).message.indexOf("price of its fee rose") > 0)
             fake.refusal = null
             press(submit)
             compare(shown(error), null)

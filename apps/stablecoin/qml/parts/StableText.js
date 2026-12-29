@@ -127,7 +127,7 @@ function explain(code, reason) {
     case "invalid_numeric_value": return qsTr("Enter a whole number, digits only.")
     case "wallet_unavailable": return qsTr("Connect your wallet first.")
     case "fee_payer_unread":
-        return qsTr("The network didn't answer when the app asked for your balances, so it doesn't know yet which account can pay the network fee. Nothing was sent. It asks again within half a minute.")
+        return qsTr("The network didn't answer when the app asked for your balances, so it doesn't know yet whether the account that pays the network fee has enough. Nothing was sent. It asks again within half a minute.")
     case "fee_payer_read":
         return qsTr("The app has read your balances now. Nothing was sent. Press the button again.")
     case "fee_payer_required":
@@ -137,7 +137,7 @@ function explain(code, reason) {
             ? qsTr("The wallet tested the transaction and did not send it: %1").arg(reason)
             : qsTr("The wallet did not send the transaction, and gave no reason.")
     case "fee_payer_short":
-        return qsTr("The account that pays the network fee doesn't hold enough for it. The network sets aside more than the fee usually comes to, and gives the rest back. Nothing was sent. Add to that account, or choose another fee payer in the wallet menu.")
+        return qsTr("The account that pays the network fee doesn't hold what the network sets aside for it now. Either it holds too little, or the network got busier and the price of its fee rose after the estimate. The network sets aside more than the fee usually comes to, and gives the rest back. Nothing was sent. Add to that account, choose another fee payer in the wallet menu, or wait until the network is less busy and try again.")
     case "preview_changed":
         return qsTr("Something changed since you saw this: the position, the protocol's rules or the price. Nothing was sent. Look at the new numbers, then press the button again.")
     case "earlier_transaction":
