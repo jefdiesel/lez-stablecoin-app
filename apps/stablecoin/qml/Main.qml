@@ -128,6 +128,7 @@ Item {
             runtime: root.runtime
             onCanceled: root.show("list")
             onStarted: function(ownerId) { root.show("position", ownerId) }
+            onExplained: function(notice) { page.show(notice) }
         }
         StablePositionPage {
             id: positionPage
@@ -140,6 +141,7 @@ Item {
             position: root.position
             onBack: root.show("list")
             onReveal: function(item) { page.reveal(item) }
+            onExplained: function(notice) { page.show(notice) }
             onToTop: page.contentY = 0
         }
         StableProtocolPage {

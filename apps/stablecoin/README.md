@@ -26,6 +26,17 @@ The amounts and accounts are public on the chain, but the note links them to thi
 wallet. No key or password is in it. A note is removed when its transaction is settled. A
 damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 
+## Known limits
+
+- **A network pause of more than 30 minutes can cost a fee.** Offered amounts count from the
+  last block the app has read, and hold for half an hour. If the network makes no block for
+  longer than that, an amount at the limit can be too much by the time it lands. The program
+  then refuses it: nothing changes in the position, but the network fee is still charged.
+- **Amounts are in base units.** The chain doesn't say how many decimals a token has, and the
+  app doesn't guess.
+- **"If nothing changes" can be some minutes older than the rest of the page.** It is worked
+  out again when the position or the protocol changes, and names its own time.
+
 ## Layout
 
 | Path | What |

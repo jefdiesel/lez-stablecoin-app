@@ -483,6 +483,43 @@ Item {
             fake.feePayerId = "payer"
         }
 
+        // Seen live at 1280: the refusal was below the visible part, and the press seemed dead.
+        function test_a_refusal_is_brought_into_view_data() {
+            const rows = []
+            for (const width of [390, 700, 1280])
+                for (const opening of [true, false])
+                    for (const from of ["top", "bottom"])
+                        rows.push({ tag: (opening ? "open" : "mint") + " at " + width + " from the " + from, width: width, opening: opening, from: from })
+            return rows
+        }
+        function test_a_refusal_is_brought_into_view(data) {
+            fake.answer = { status: "ok", preview: preview(true, "") }
+            open(data.width)
+            app.height = 500
+            const page = shown("stablePage")
+            const submit = data.opening ? "stableOpenSubmit" : "stableOperationSubmit"
+            const error = data.opening ? "stableOpenError" : "stableOperationError"
+            if (data.opening) {
+                press("stableOpenPosition")
+                shown("stableOpenCollateral").text = "3000"
+            } else {
+                press("stableManage")
+                press("stableAction_mint")
+                shown("stableAmount").text = "100"
+            }
+            tryVerify(function() { return shown(submit).enabled })
+            for (const why of ["holding_found", "wallet_submission_failed"]) {
+                page.contentY = data.from === "top" ? 0 : page.contentHeight - page.height
+                fake.refusal = { status: "error", error: why }
+                press(submit)
+                tryVerify(function() {
+                    const notice = shown(error)
+                    const y = notice ? notice.mapToItem(page, 0, 0).y : -1
+                    return notice && notice.height > 0 && y >= 0 && y + notice.height <= page.height
+                }, 2000, why)
+            }
+        }
+
         // A refusal has no numbers for afterwards.
         function test_a_refusal_without_an_outcome_breaks_nothing_data() {
             return [{ tag: "open", opening: true }, { tag: "withdraw", opening: false }]

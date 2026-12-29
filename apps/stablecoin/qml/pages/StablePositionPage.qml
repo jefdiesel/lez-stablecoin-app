@@ -27,6 +27,7 @@ ColumnLayout {
     signal back()
     // Ask the page around this one to scroll there.
     signal reveal(Item item)
+    signal explained(Item notice)
     signal toTop()
 
     readonly property var standing: position ? position.standing : ({})
@@ -232,6 +233,7 @@ ColumnLayout {
                     backend: root.backend
                     runtime: root.runtime
                     onCanceled: root.operation = ""
+                    onExplained: function(notice) { root.explained(notice) }
                     onStarted: {
                         root.operation = ""
                         root.toTop()

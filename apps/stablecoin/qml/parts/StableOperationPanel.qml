@@ -31,6 +31,11 @@ StableCard {
     readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
     property string startError: ""
 
+    // Whoever pressed the button should see why nothing happened, also where the message is
+    // below or above what the window shows.
+    signal explained(Item notice)
+    onStartErrorChanged: if (startError !== "") explained(errorNotice)
+
     // The refusal was that nobody had read who pays the fee. It is out of date once that is known.
     property bool payerUnread: false
     Connections {
@@ -246,6 +251,7 @@ StableCard {
     }
 
     LogosNotice {
+        id: errorNotice
         objectName: "stableOperationError"
         Layout.fillWidth: true
         shown: message !== ""

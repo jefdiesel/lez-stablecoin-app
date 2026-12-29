@@ -54,6 +54,8 @@ struct FakeChain {
     // The same, as a failure of the call itself.
     std::string callError;
     bool sequencerDown = false;
+    // Only what the protocol's own accounts hold can't be read.
+    bool protocolDown = false;
     bool receiptsUnavailable = false;
     // Receipts stay "pending" although the state has moved on.
     bool receiptsLag = false;
@@ -196,7 +198,7 @@ struct FakeStablecoinModule {
     }
     QVariantMap protocolState()
     {
-        if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
+        if (chain->sequencerDown || chain->protocolDown) return failed(QStringLiteral("account_read_failed"));
         return ok(QStringLiteral("protocol"), QVariantMap {
             { QStringLiteral("collateralDefinitionId"), QStringLiteral("collateral") },
             { QStringLiteral("stablecoinDefinitionId"), QStringLiteral("stable") } });
@@ -307,12 +309,19 @@ struct FakeStablecoinModule {
 struct FakeTokenModule {
     FakeChain* chain;
     bool readable = true;
+    // As the real one while the sequencer is down: a failed read counts as an account that
+    // doesn't exist, so the list is short and says it is fine. This many lists are like that.
+    int emptyLists = 0;
     // Whether the wallet has an account for the stablecoin.
     bool hasStablecoin = true;
 
     QVariantMap walletTokenAccounts()
     {
         if (!readable || chain->sequencerDown) return FakeStablecoinModule::failed(QStringLiteral("backend_error"));
+        if (emptyLists > 0) {
+            --emptyLists;
+            return FakeStablecoinModule::ok(QStringLiteral("accounts"), QVariantList());
+        }
         const auto holding = [](const char* id, const char* definition) {
             return QVariantMap { { QStringLiteral("accountId"), QLatin1String(id) },
                                  { QStringLiteral("definitionId"), QLatin1String(definition) },

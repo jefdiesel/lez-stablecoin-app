@@ -18,6 +18,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <algorithm>
+
 #include "LogosWalletProvider.h"
 #include "OperationFlow.h"
 #include "PositionMark.h"
@@ -740,13 +742,42 @@ void StablecoinUiBackend::checkCaughtUp()
 
 void StablecoinUiBackend::readHoldings()
 {
-    const QVariantMap listed = m_logos->token_module.walletTokenAccounts();
-    // token_module gives no list at all when one account can't be read. Keep the last one
-    // and say so: an account that didn't answer is not an account without tokens.
-    if (text(listed, "status") != QStringLiteral("ok")) {
-        setHoldingsError(text(listed, "error").isEmpty() ? QStringLiteral("backend_error")
-                                                         : text(listed, "error"));
+    // An account that didn't answer is not an account without tokens: on a failed read keep
+    // the last list and say so.
+    const auto failed = [&](const QVariantMap& answer) {
+        if (text(answer, "status") == QStringLiteral("ok"))
+            return false;
+        setHoldingsError(text(answer, "error").isEmpty() ? QStringLiteral("backend_error")
+                                                         : text(answer, "error"));
+        return true;
+    };
+    QVariantMap listed = m_logos->token_module.walletTokenAccounts();
+    if (failed(listed))
         return;
+    // lez_core's answer for an account it can't read is empty, and token_module takes that for
+    // an account that doesn't exist. So while the network is away it can say "ok" and leave
+    // accounts out. Believe that something is missing only if the network answers, and still
+    // says so afterwards.
+    const auto misses = [&](const QVariantList& known, const char* definition) {
+        QStringList ids;
+        bool any = false;
+        for (const QVariant& entry : listed.value(QStringLiteral("accounts")).toList()) {
+            ids << text(entry.toMap(), "accountId");
+            any = any || text(entry.toMap(), "definitionId") == text(protocol(), definition);
+        }
+        return !any || std::any_of(known.cbegin(), known.cend(), [&](const QVariant& holding) {
+            return !ids.contains(text(holding.toMap(), "id"));
+        });
+    };
+    if (misses(collateralHoldings(), "collateralDefinitionId")
+        || misses(stablecoinHoldings(), "stablecoinDefinitionId")) {
+        if (!canReadAccounts()) {
+            setHoldingsError(QStringLiteral("account_read_failed"));
+            return;
+        }
+        listed = m_logos->token_module.walletTokenAccounts();
+        if (failed(listed))
+            return;
     }
     setHoldingsError({});
     const auto of = [&](const QString& definition) {
@@ -767,6 +798,19 @@ void StablecoinUiBackend::readHoldings()
     };
     setCollateralHoldings(of(text(protocol(), "collateralDefinitionId")));
     setStablecoinHoldings(of(text(protocol(), "stablecoinDefinitionId")));
+}
+
+bool StablecoinUiBackend::canReadAccounts()
+{
+    QVariantList ids;
+    const WalletAccountModel* accounts = accountModel();
+    for (int row = 0; row < accounts->rowCount(); ++row) {
+        const QModelIndex account = accounts->index(row);
+        if (accounts->data(account, WalletAccountModel::IsPublicRole).toBool())
+            ids << accounts->data(account, WalletAccountModel::AddressRole).toString();
+    }
+    return text(m_logos->stablecoin_module.accountNonces({ { QStringLiteral("accountIds"), ids } }), "status")
+        == QStringLiteral("ok");
 }
 
 bool StablecoinUiBackend::setWarningMargin(QString percentagePoints)

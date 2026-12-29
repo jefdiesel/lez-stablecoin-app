@@ -1,0 +1,25 @@
+# A mint is filled in, the network goes away for most of a minute, and the button is pressed the
+# moment it is back. It is sent once, or refused with a reason in sight and nothing sent; then
+# the next press sends it. round.sh stops the network.
+step The form is ready
+timeout 240000
+check stablePositionCard :: visible
+caughtup
+remember
+press stableAction_mint
+type stableAmount 10000000000000000000
+check stableOperationSubmit :: enabled === true
+timeout 900000
+outage
+
+step Pressed at once
+timeout 60000
+presstwice stableOperationSubmit
+
+step It is on the chain once, and into the account the user has
+timeout 600000
+settled mint
+timeout 60000
+chain n - b.n === 1 && s - b.s === 10n * U && p.debt - b.p.debt > 9n * U && p.debt - b.p.debt <= 10n * U
+check stablecoinApp :: backend.stablecoinHoldings.length === 1
+look done

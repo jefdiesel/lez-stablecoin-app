@@ -3,6 +3,7 @@
 step The preview
 timeout 120000
 check stablePositionCard :: visible
+caughtup
 remember
 press stableAction_close
 check stablePreview :: visible

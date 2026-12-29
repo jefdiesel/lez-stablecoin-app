@@ -14,9 +14,14 @@
 //   look <name>       a screenshot, and app-audit.mjs on what it shows: nothing may run past the
 //                     right edge, and no text past the edge of its card or cut off with dots.
 //                     $JOURNEY_AUDIT is that script, $JOURNEY_SIZE "<W> <H>".
+//   onscreen <sel>    poll until all of the item is really on the screen, without scrolling
+//   caughtup          poll until the app has read the wallet's accounts and the protocol
+//   outage            ask for the network to be stopped, and return the moment it is back
+//   presstwice <sel>  press at once. Either it sends, or the page says why not, on the screen,
+//                     with nothing sent on the chain; then the next press sends
 //   settled <kind>    poll until the app says how the action ended, and that it is "done"
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const rpc = process.env.STABLECOIN_SEQUENCER_RPC_URL;
 const U = 10n ** 18n;
@@ -52,6 +57,17 @@ const REVEAL = `(function () {
     flick.contentY = Math.max(0, Math.min(y - flick.height / 3, flick.contentHeight - flick.height));
   return true;
 }).call(this)`;
+
+// All of the item inside the window and inside whatever scrolls it.
+const WHOLE = `(function () {
+  var p = this.mapToItem(null, 0, 0);
+  if (!this.visible || this.height <= 0 || p.y < 0 || p.y + this.height > this.Window.height) return false;
+  for (var a = this.parent; a; a = a.parent)
+    if (a.clip) { var q = this.mapToItem(a, 0, 0); if (q.y < 0 || q.y + this.height > a.height) return false; }
+  return true;
+}).call(this)`;
+
+const CAUGHT_UP = 'backend.feePayerId !== "" && backend.protocolError === "" && backend.positionsError === "" && backend.holdingsError === "" && backend.collateralHoldings.length > 0 && backend.stablecoinHoldings.length > 0';
 
 const CARDS = `(function () {
   var bad = [];
@@ -113,6 +129,51 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       await poll(`${sel} to show`, async () => (id = await findShown(sel)) !== null);
       await evalOn(id, REVEAL.replace(/if \(y <[^;]*;/, "flick.contentY = Math.max(0, Math.min(y - 8, flick.contentHeight - flick.height));"));
       await sleep(300);
+    },
+    onscreen: async (sel) => {
+      await poll(`all of ${sel} on the screen`, async () => {
+        const id = await findShown(sel);
+        return id && (await evalOn(id, WHOLE)) === true;
+      });
+    },
+    caughtup: async () => {
+      await poll("the app to have read the network again", async () => app(CAUGHT_UP));
+    },
+    outage: async () => {
+      // round.sh stops the chain once every width has asked for it.
+      writeFileSync(process.env.JOURNEY_OUTAGE, "");
+      const answers = async () => { try { await ask("getLastBlockId"); return true; } catch { return false; } };
+      await poll("the network to go", async () => !(await answers()));
+      const t0 = Date.now();
+      while (Date.now() - t0 < 300000) { if (await answers()) return; await sleep(50); }
+      throw new Error("the network stayed away");
+    },
+    presstwice: async (button) => {
+      // Without waiting for anything. If it can't be pressed, the page has to say why.
+      const panel = '{ kind: backend.flow.kind || "", state: backend.flow.state || "" }';
+      let id = await findShown(button);
+      const pressable = id && (await evalOn(id, "enabled")) === true;
+      if (pressable) await click(id);
+      let how = "";
+      await poll("an answer to the press", async () => {
+        if ((await app(panel)).kind !== "") return (how = "sent");
+        return (await findShown("stableOperationError")) && (how = "refused");
+      });
+      if (how === "sent") return console.log("     first press: sent");
+      const notice = await findShown("stableOperationError");
+      const says = await evalOn(notice, "message");
+      if (pressable) await poll("the refusal on the screen", async () => (await evalOn(notice, WHOLE)) === true);
+      await shot("refused");
+      console.log(`     first press: ${pressable ? "refused" : "button off"}: ${says}`);
+      await poll("the app to have read the network again", async () => app(CAUGHT_UP));
+      const t = await now();
+      if (t.n !== b.n || t.p.debt !== b.p.debt) throw new Error("something was sent");
+      await poll("the button", async () => (id = await findShown(button)) && (await evalOn(id, "enabled")) === true);
+      await evalOn(id, REVEAL);
+      await sleep(300);
+      await click(id);
+      await poll("the second press to send", async () => (await app(panel)).kind !== "");
+      console.log("     second press: sent");
     },
     absent: async (sel) => { await poll(`${sel} absent`, async () => !(await findShown(sel))); },
     type: async (line) => {

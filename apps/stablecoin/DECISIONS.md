@@ -209,3 +209,12 @@ Newest last. Each entry is what was decided and why.
     the last fifteen minutes of that are for its block. So the page says "if you send it
     within the next 15 minutes", which every read of the chain renews. After that the preview
     refuses it before anything is sent, and the button beside the field gives a new one.
+35. **A missing token account is not believed at once.** `lez_core` gives an empty answer for an
+    account it can't read, and the token module takes that for an account that doesn't exist.
+    So during an outage it lists nothing and calls that fine, and a mint would have made a
+    second account for a stablecoin the user already holds. When an account the app knows is
+    missing, or there is none for one of the two tokens, it now checks that the network
+    answers for every public account of the wallet and then asks once more. If the network
+    doesn't answer, the last list stays, marked as unread.
+36. **A refusal is brought into view.** After a refused press the page scrolls just far enough to
+    show the message. Nothing else scrolls the page by itself.

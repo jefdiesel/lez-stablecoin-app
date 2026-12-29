@@ -1,6 +1,7 @@
 # The closing that 12 left halfway, finished by the user. Any block time.
 step One more transaction gives the collateral back
 timeout 120000
+caughtup
 remember
 press stableFlowResume
 check stableOperationSubmit :: enabled === true

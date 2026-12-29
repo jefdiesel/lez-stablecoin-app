@@ -861,6 +861,58 @@ private slots:
         QVERIFY(!app.backend->property("holdingsError").toString().isEmpty());
     }
 
+    // A failed read of the protocol alone changes nothing about the token accounts.
+    void anUnreadProtocolKeepsTheTokenAccounts()
+    {
+        App app(*logos);
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        chain().protocolDown = true;
+        app.backend->refreshProtocol();
+        QVERIFY(!app.backend->property("protocolError").toString().isEmpty());
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+    }
+
+    // Seen live after an outage: the token module lists no accounts and calls that fine.
+    void anOutageIsNotAnEmptyWallet()
+    {
+        App app(*logos);
+        chain().sequencerDown = true;
+        logos->token_module.emptyLists = 99;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        QCOMPARE(app.backend->collateralHoldings().size(), 1);
+        QVERIFY(!app.backend->property("holdingsError").toString().isEmpty());
+        chain().sequencerDown = false;
+        logos->token_module.emptyLists = 0;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->property("holdingsError").toString(), QString());
+        // Down for that one list only: it asks once more.
+        logos->token_module.emptyLists = 1;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        QCOMPARE(app.backend->property("holdingsError").toString(), QString());
+        // Really gone, as on a network that was reset.
+        logos->token_module.hasStablecoin = false;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 0);
+        QCOMPARE(app.backend->property("holdingsError").toString(), QString());
+    }
+
+    // The same when the app starts during it: no second account for the stablecoin.
+    void aMintAfterAnOutageMakesNoSecondAccount()
+    {
+        logos->token_module.emptyLists = 1;
+        App app(*logos);
+        QVariantMap request = app.question("mint", 0, 50);
+        request.remove(QStringLiteral("userStablecoinHoldingId"));
+        request[QStringLiteral("shown")]
+            = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
+        logos->token_module.emptyLists = 1;
+        QCOMPARE(app.start(request), QStringLiteral("holding_found"));
+        QTest::qWait(50);
+        QCOMPARE(chain().accepted.size(), 0);
+    }
+
     // Finding 14.
     void aReceiptNobodyCanGiveIsSaidAtOnce()
     {

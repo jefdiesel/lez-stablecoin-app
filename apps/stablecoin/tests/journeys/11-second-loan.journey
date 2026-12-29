@@ -1,6 +1,7 @@
 # Another position, for 12. Any block time.
 step It is opened with a debt
 timeout 120000
+caughtup
 press stableBack
 press stableOpenFirst
 type stableOpenCollateral 300000000000000000000

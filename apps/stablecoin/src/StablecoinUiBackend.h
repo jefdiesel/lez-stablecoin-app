@@ -70,6 +70,8 @@ private:
     QString asideFailure();
     void syncWalletState();
     void readHoldings();
+    // Whether the network answers for every public account of the wallet.
+    bool canReadAccounts();
     // Whether the positions were read after the last settled transaction; if not, reads
     // again soon, and after a while says it can't tell and stops standing in the way.
     void checkCaughtUp();
