@@ -287,6 +287,9 @@
             "$walletQmlInstallDir/qmldir" > "$walletQmlInstallDir/qmldir.pureqml"
           mv "$walletQmlInstallDir/qmldir.pureqml" "$walletQmlInstallDir/qmldir"
           test -f "$walletQmlInstallDir/qmldir"
+          # The progress card, as this app's own module Stablecoin.Operation.
+          cp -r "$(find "$PWD" -type d -path '*/shared-operation/qml/Stablecoin' -print -quit)" "$out/lib/"
+          test -f "$out/lib/Stablecoin/Operation/qmldir"
         '';
       };
 

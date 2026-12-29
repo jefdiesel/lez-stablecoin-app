@@ -29,6 +29,8 @@ set(LOGOS_OPERATION_SOURCE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/../shared/operation"
     CACHE PATH "Path to the shared operation flow"
 )
+set(LOGOS_OPERATION_QML_URI Stablecoin.Operation)
+set(LOGOS_OPERATION_QML_TYPE StableProgress)
 add_subdirectory("${LOGOS_OPERATION_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/shared-operation")
 
 # UI module with a hand-written C++ adapter. Every number comes from

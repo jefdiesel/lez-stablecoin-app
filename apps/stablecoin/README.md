@@ -43,7 +43,7 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 | Path | What |
 |---|---|
 | `src/StablecoinUiBackend.*` | The view contract: wallet session, chain state, one user action at a time |
-| [`../shared/operation`](../shared/operation) | An action as a sequence of transactions, each confirmed by its receipt. Other apps can use it too |
+| [`../shared/operation`](../shared/operation) | An action as a sequence of transactions, each confirmed by its receipt, and the card that shows it. Other apps can use both; `qml/parts/StableFlow.qml` holds this app's words for it |
 | `qml/pages` | Positions, one position, open, protocol |
 | `qml/parts` | Shared pieces. `StableText.js` holds the wording of every error |
 

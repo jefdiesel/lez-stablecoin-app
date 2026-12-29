@@ -10,6 +10,9 @@ enable_testing()
 
 # The shared flow and its own tests.
 set(LOGOS_OPERATION_BUILD_TESTS ON)
+# The QML tests import this module, with the names the app gives it.
+set(LOGOS_OPERATION_QML_URI Stablecoin.Operation)
+set(LOGOS_OPERATION_QML_TYPE StableProgress)
 add_subdirectory(../../../shared/operation operation)
 
 # The backend itself, with the shared wallet's controller, on doubles for the modules it

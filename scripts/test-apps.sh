@@ -120,7 +120,8 @@ for dir in "${design_systems[@]}"; do
   fi
   if [[ "${apps}" == *" stablecoin "* ]]; then
     run "stablecoin QML (${dir})" qmltestrunner -import "${qt_qml}" -import "${dir}" \
-      -import "${wallet_qml}" -input apps/stablecoin/tests/qml
+      -import "${wallet_qml}" -import "${build_dir}/stablecoin/operation/qml" \
+      -input apps/stablecoin/tests/qml
   fi
 done
 

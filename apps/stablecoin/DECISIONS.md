@@ -223,3 +223,10 @@ Newest last. Each entry is what was decided and why.
     wallet's trial doesn't look at that. So the app sends, and tells the refusal apart from a
     lost answer: nothing was accepted, and nothing waits. If the price rises after that and
     before the block, the sequencer drops the transaction without a word; then 32 applies.
+38. **The flow and its card are shared, under a name of this app's own.** `OperationFlow` and the
+    card that shows it live in `apps/shared/operation` and know neither a core module nor this
+    app's words, so an app over another module can use them. The card isn't an ordinary shared
+    QML module. Basecamp runs all apps in one process, and Qt takes two types with the same name
+    and module for one, so the second app would get the first one's copy, whatever its version.
+    CMake therefore makes the module `Stablecoin.Operation` with the type `StableProgress` from
+    the shared file, and another app chooses other names.
