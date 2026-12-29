@@ -218,3 +218,8 @@ Newest last. Each entry is what was decided and why.
     doesn't answer, the last list stays, marked as unread.
 36. **A refusal is brought into view.** After a refused press the page scrolls just far enough to
     show the message. Nothing else scrolls the page by itself.
+37. **The network says whether the fee payer has enough.** The sequencer holds a fee for all the
+    gas a transaction may use, and refuses one whose payer has less, when it is submitted. The
+    wallet's trial doesn't look at that. So the app sends, and tells the refusal apart from a
+    lost answer: nothing was accepted, and nothing waits. If the price rises after that and
+    before the block, the sequencer drops the transaction without a word; then 32 applies.

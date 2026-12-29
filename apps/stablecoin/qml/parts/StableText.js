@@ -137,7 +137,7 @@ function explain(code, reason) {
             ? qsTr("The wallet tested the transaction and did not send it: %1").arg(reason)
             : qsTr("The wallet did not send the transaction, and gave no reason.")
     case "fee_payer_short":
-        return qsTr("The account that pays the network fee doesn't hold enough for it, so the wallet did not send the transaction. Choose another fee payer in the wallet menu.")
+        return qsTr("The account that pays the network fee doesn't hold enough for it. The network sets aside more than the fee usually comes to, and gives the rest back. Nothing was sent. Add to that account, or choose another fee payer in the wallet menu.")
     case "preview_changed":
         return qsTr("Something changed since you saw this: the position, the protocol's rules or the price. Nothing was sent. Look at the new numbers, then press the button again.")
     case "earlier_transaction":

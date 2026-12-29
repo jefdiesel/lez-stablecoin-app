@@ -111,6 +111,8 @@ TestCase {
                             "position_changed", "mint_too_late", "operation_unresolved"])
             verify(T.explain(code, "").indexOf("Something went wrong") < 0, code)
         verify(T.explain("wallet_submission_failed", "nonce too low").indexOf("nonce too low") > 0)
+        const short = T.explain("fee_payer_short", "wallet FFI error 21")
+        verify(short.indexOf("Nothing was sent") > 0 && short.indexOf("FFI") < 0, short)
         compare(T.explain("", ""), "")
     }
 }

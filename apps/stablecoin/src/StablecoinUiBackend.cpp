@@ -771,7 +771,9 @@ void StablecoinUiBackend::readHoldings()
     };
     if (misses(collateralHoldings(), "collateralDefinitionId")
         || misses(stablecoinHoldings(), "stablecoinDefinitionId")) {
-        if (!canReadAccounts()) {
+        // Not when the module has just failed to answer: each call can take 20 seconds, and the
+        // app's notes are read only after it.
+        if (!protocolError().isEmpty() || !canReadAccounts()) {
             setHoldingsError(QStringLiteral("account_read_failed"));
             return;
         }

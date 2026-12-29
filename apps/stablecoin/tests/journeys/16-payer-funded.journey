@@ -1,0 +1,12 @@
+# After 15: the payer was given more, and the same press works, once.
+step The same amount again
+timeout 240000
+caughtup
+press stableAction_mint
+type stableAmount 10000000000000000000
+remember
+press stableOperationSubmit
+settled mint
+timeout 60000
+chain n - b.n === 1 && s - b.s === 10n * U && p.debt - b.p.debt > 9n * U && p.debt - b.p.debt <= 10n * U
+look done

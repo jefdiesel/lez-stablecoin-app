@@ -1,0 +1,25 @@
+# The network got expensive: the fee payer holds more than the app's general minimum and more than
+# the fee would be, but less than the network sets aside for it. round.sh makes it so.
+step A mint is filled in
+timeout 240000
+check stablePositionCard :: visible
+caughtup
+remember
+press stableAction_mint
+type stableAmount 10000000000000000000
+check stableOperationSubmit :: enabled === true
+
+step It is refused at once, in words, and not shown as waiting
+press stableOperationSubmit
+timeout 60000
+expect stablecoinApp :: backend.flow.kind === "mint" && backend.flow.state === "failed" && backend.flow.error === "fee_payer_short"
+expect stablecoinApp :: !backend.flow.steps[0].transactionId
+check stableFlowError :: message.indexOf("pays the network fee") > 0 && message.indexOf("Nothing was sent") > 0
+onscreen stableFlowError
+look refused
+
+step Nothing reaches the chain, also some blocks later
+timeout 600000
+chain h - b.h >= 8
+timeout 1000
+chain n === b.n && s === b.s && p.debt === b.p.debt

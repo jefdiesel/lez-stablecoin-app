@@ -898,6 +898,19 @@ private slots:
         QCOMPARE(app.backend->property("holdingsError").toString(), QString());
     }
 
+    // A module that hangs takes 20 seconds for each call, and the app's notes wait behind it.
+    void aSilentModuleIsNotAskedOnceMore()
+    {
+        App app(*logos);
+        chain().protocolDown = true;
+        logos->token_module.emptyLists = 99;
+        const int before = chain().nonceQuestions;
+        app.backend->refreshProtocol();
+        QCOMPARE(chain().nonceQuestions, before);
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        QVERIFY(!app.backend->property("holdingsError").toString().isEmpty());
+    }
+
     // The same when the app starts during it: no second account for the stablecoin.
     void aMintAfterAnOutageMakesNoSecondAccount()
     {

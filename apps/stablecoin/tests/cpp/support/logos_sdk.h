@@ -56,6 +56,7 @@ struct FakeChain {
     bool sequencerDown = false;
     // Only what the protocol's own accounts hold can't be read.
     bool protocolDown = false;
+    int nonceQuestions = 0;
     bool receiptsUnavailable = false;
     // Receipts stay "pending" although the state has moved on.
     bool receiptsLag = false;
@@ -224,6 +225,7 @@ struct FakeStablecoinModule {
     }
     QVariantMap accountNonces(const QVariantMap& request)
     {
+        ++chain->nonceQuestions;
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
         if (chain->beforeNote && request.value(QStringLiteral("accountIds")).toList().size() > 1) {
             const auto once = std::exchange(chain->beforeNote, nullptr);
