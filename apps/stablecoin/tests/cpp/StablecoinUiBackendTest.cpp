@@ -667,6 +667,112 @@ private slots:
         QCOMPARE(chain().accepted.size(), 1);
     }
 
+    // Fifth review, 6: the user stops waiting in one copy, and another copy runs the action.
+    void stoppingInOneCopyStopsTheOther_data()
+    {
+        QTest::addColumn<bool>("includedFirst");
+        QTest::newRow("before it is included") << false;
+        QTest::newRow("after it is included and before the other copy saw it") << true;
+    }
+    void stoppingInOneCopyStopsTheOther()
+    {
+        QFETCH(bool, includedFirst);
+        chain().includeAtOnce = false;
+        App first(*logos);
+        QCOMPARE(first.start(first.agreedClose(100)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        App second(*logos);
+        QTRY_COMPARE(second.state(), QStringLiteral("unknown"));
+        QTRY_VERIFY(second.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        // No event runs from here, so the first copy doesn't see it before the second stops.
+        if (includedFirst)
+            chain().includePending();
+        second.backend->stopWaiting();
+        if (!includedFirst) {
+            QCOMPARE(second.earlier(), 1);
+            chain().includePending();
+        }
+        QTRY_COMPARE(first.state(), QStringLiteral("failed"));
+        QCOMPARE(first.error(), QStringLiteral("stopped_elsewhere"));
+        QTest::qWait(300);
+        QCOMPARE(chain().accepted.size(), 1);
+        QVERIFY(chain().positions.contains(ME));
+        // It is the user's to go on with, in either copy.
+        second.backend->refreshProtocol();
+        QCOMPARE(second.earlier(), 0);
+        chain().includeAtOnce = true;
+        first.backend->refreshProtocol();
+        QCOMPARE(first.start(first.agreedClose(0)), QString());
+        QTRY_COMPARE(first.state(), QStringLiteral("done"));
+        QVERIFY(!chain().positions.contains(ME));
+    }
+    // The step the other copy has sent by then is shown, and is the last one it sends.
+    void stoppingTooLateShowsWhatTheOtherCopySent()
+    {
+        chain().includeAtOnce = false;
+        App first(*logos);
+        QCOMPARE(first.start(first.agreedClose(100)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        App second(*logos);
+        // Slow enough to be behind the first.
+        second.backend->findChild<OperationFlow*>()->pollMilliseconds = 200;
+        QTRY_VERIFY(second.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        chain().includePending();
+        QTRY_COMPARE(chain().accepted.size(), 2);
+        QTest::qWait(50);
+        second.backend->stopWaiting();
+        QCOMPARE(second.state(), QStringLiteral("unknown"));
+        QCOMPARE(second.backend->flow().value(QStringLiteral("current")).toInt(), 1);
+        chain().includePending();
+        QTRY_COMPARE(first.error(), QStringLiteral("stopped_elsewhere"));
+        QCOMPARE(chain().accepted.size(), 2);
+    }
+    // Fifth review, 2: no answer before the send is not a lost answer to the send.
+    void aCheckWithoutAnAnswerSentNothing()
+    {
+        chain().includeAtOnce = false;
+        chain().positions.remove(ME);
+        App app(*logos);
+        QCOMPARE(app.start(app.agreed("open", 300, 100)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        chain().onPreview = [] { return QVariantMap(); };
+        chain().includePending();
+        QTRY_COMPARE(app.state(), QStringLiteral("failed"));
+        QCOMPARE(app.error(), QStringLiteral("check_unanswered"));
+        QCOMPARE(chain().accepted.size(), 1);
+        QVERIFY(notes().isEmpty());
+        // Nor at the click.
+        chain().onPreview = nullptr;
+        const QVariantMap mint = app.agreed("mint", 0, 50);
+        chain().onPreview = [] { return QVariantMap(); };
+        QCOMPARE(app.start(mint), QStringLiteral("check_unanswered"));
+        QCOMPARE(app.backend->previewOperation(mint).value(QStringLiteral("error")).toString(),
+                 QStringLiteral("account_read_failed"));
+        chain().onPreview = nullptr;
+        chain().includeAtOnce = true;
+        QCOMPARE(app.start(mint), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("done"));
+        QCOMPARE(chain().accepted.size(), 2);
+    }
+    // Fifth review, 5: the account for the stablecoin can take blocks too.
+    void aMintAfterItsAccountIsCheckedAgain()
+    {
+        chain().includeAtOnce = false;
+        logos->token_module.hasStablecoin = false;
+        App app(*logos);
+        QVariantMap request = app.question("mint", 0, 50);
+        request.remove(QStringLiteral("userStablecoinHoldingId"));
+        request[QStringLiteral("shown")]
+            = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        chain().minimumRatio = 400;
+        chain().includePending();
+        QTRY_COMPARE(app.state(), QStringLiteral("failed"));
+        QCOMPARE(app.error(), QStringLiteral("position_undercollateralized"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
     // Third review, 2: a second account would be made for a stablecoin the user holds.
     void withUnreadTokenAccountsAMintMakesNoSecondOne_data()
     {

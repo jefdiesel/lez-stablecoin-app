@@ -83,8 +83,8 @@ private:
     // records_damaged. If any part of the file is damaged it may be this wallet's.
     static QString savedRecords(const QString& key, QVariantMap& records);
     // Changes them for all running copies of the app at once. Empty if they were written,
-    // or an error code. `change` may refuse with one.
-    static QString changeRecords(const QString& key, const std::function<QString(QVariantMap&)>& change);
+    // or an error code. Forgets marks that have served their time as well.
+    static QString changeRecords(const QString& key, const std::function<void(QVariantMap&)>& change);
     static QString saveRecord(const QVariantMap& context, const QVariantMap& record);
     // Takes up a transaction that isn't settled. Until this has worked, nothing is sent:
     // not knowing of one is not the same as there being none. Tries again by itself.
@@ -100,6 +100,8 @@ private:
     // Whether the balance of a public account couldn't be read.
     bool isBalanceUnread() const;
     QStringList stepsFor(const QVariantMap& request) const;
+    // Whether a step after the first still holds, just before it is sent.
+    QVariantMap checkStep(const QString& step, const QVariantMap& request);
     // Sends one step, or tries it out if the request says dryRun.
     QVariantMap submitStep(const QString& step, QVariantMap& request);
 

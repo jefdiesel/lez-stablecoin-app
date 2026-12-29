@@ -235,3 +235,16 @@ Newest last. Each entry is what was decided and why.
     `modules/shared/sequencer_reads`, with a read of several accounts' nonces. Another core
     module can build them in without `stablecoin_module` installed. This module's own
     `accountNonces` still asks `lez_core` first, which also works with an embedded sequencer.
+40. **Stopping an action stops it in every running copy.** One copy of the app can run an action
+    while another only follows its open transaction. "Stop waiting" in the second said that the
+    steps after it are not sent, and the first sent them. The notes now also keep a mark for the
+    stopped action, looked at under the same lock that writes the note of a next step. The mark
+    names the action and not the transaction, whose note either copy may have dropped by then,
+    and stays for half an hour, longer than an action goes on for. If the next step was already
+    sent, the second copy shows that one instead. The rules are in `OperationRecords`, beside the
+    flow, for any app that keeps notes.
+41. **What is asked before sending can't leave a transaction unknown.** The checks of a later step
+    ran inside the call that sends it, where no answer means "it may have been sent". They have a
+    call of their own now, `check`, before the note is written: without an answer the step isn't
+    sent and the app says so. It covers every mint that isn't the first step, also the one that
+    waited for its token account, and is asked before that account is made as well.

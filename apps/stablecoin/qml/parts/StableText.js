@@ -154,6 +154,10 @@ function explain(code, reason) {
         return qsTr("That didn't work, and nothing was changed: the app couldn't keep a copy of the damaged file and write a new one. Check that the disk isn't full and that the app may write to this file and its folder: %1. Then try again.").arg(clean(reason))
     case "records_busy":
         return qsTr("Another running copy of this app is using the notes about sent transactions. Nothing was sent from here. Try again in a moment.")
+    case "stopped_elsewhere":
+        return qsTr("You stopped waiting for this in another running copy of the app, so the steps that were left are not sent. Look at the position, then go on from there if you still want to.")
+    case "check_unanswered":
+        return qsTr("The network didn't answer when the app checked this just before sending it, so nothing was sent for it. Check the connection, look at the position, then try again.")
     case "records_taken":
         return qsTr("Another running copy of this app just sent a transaction that isn't settled yet. Nothing was sent from here. Wait until it is settled, then look at the position again.")
     case "holdings_unread":

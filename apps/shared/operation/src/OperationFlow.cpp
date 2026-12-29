@@ -58,6 +58,7 @@ void OperationFlow::start(const QString& kind, const QString& ownerId, const QSt
     m_kind = kind;
     m_ownerId = ownerId;
     m_context = context;
+    m_context[QStringLiteral("actionId")] = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_startedHere = true;
     m_state = QStringLiteral("running");
     m_error.clear();
@@ -229,6 +230,17 @@ void OperationFlow::submitCurrent()
     m_noReceipts = false;
     setStep("status", QStringLiteral("submitting"));
     emit changed();
+
+    if (m_current > 0 && m_calls.check) {
+        const QVariantMap answer = m_calls.check(name, m_context);
+        if (session != m_session)
+            return;
+        if (!isOk(answer)) {
+            const QString error = text(answer, "error");
+            fail(error.isEmpty() ? QStringLiteral("check_unanswered") : error, text(answer, "reason"));
+            return;
+        }
+    }
 
     // First what will tell later whether it went through, then the transaction: after a
     // crash or a lost answer there is no other way to know.

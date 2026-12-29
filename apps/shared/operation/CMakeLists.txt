@@ -16,6 +16,8 @@ add_library(logos_operation STATIC
     src/NonceOrder.cpp
     src/OperationFlow.h
     src/OperationFlow.cpp
+    src/OperationRecords.h
+    src/OperationRecords.cpp
 )
 set_target_properties(logos_operation PROPERTIES
     AUTOMOC ON

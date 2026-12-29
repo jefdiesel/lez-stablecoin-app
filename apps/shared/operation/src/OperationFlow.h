@@ -39,15 +39,22 @@ public:
         // Keeps the record of a transaction across restarts, or drops it when empty.
         // Called before the transaction is sent; an error code stops it from being sent,
         // empty means it was written. The context's recordId tells one transaction's
-        // record from another's.
+        // record from another's, and its actionId is the same for all steps of an action.
+        // OperationRecords has what this must do when several copies of the app run.
         std::function<QString(const QVariantMap& context, const QVariantMap& record)> save;
         // Submits the named step. Returns { status, transactionId } or an error;
-        // submission_unknown when it may have been sent all the same.
+        // submission_unknown when it may have been sent all the same. No answer counts as
+        // that too, so whatever can fail before sending belongs in `check`, or needs an
+        // error code of its own.
         std::function<QVariantMap(const QString& step, QVariantMap& context)> submit;
         // What became of a transaction: { status, transactionStatus, feePaid }, with
         // transactionStatus pending, applied or reverted. An error receipt_unavailable
         // says that asking again won't help.
         std::function<QVariantMap(const QString& transactionId)> receipt;
+        // Whether a step still holds. Asked before every step after the first, because the
+        // caller's own checks were at the click. { status: ok }, or an error, and then the
+        // step is not sent; no answer is one too (check_unanswered). May be left out.
+        std::function<QVariantMap(const QString& step, const QVariantMap& context)> check = {};
     };
 
     explicit OperationFlow(Calls calls, QObject* parent = nullptr);
@@ -81,7 +88,8 @@ public:
     // How long an action waits for one of its transactions and still sends the next. The
     // caller's checks must hold for as long, or the next step can be refused. Tests
     // shorten all three.
-    int limitMilliseconds = 900000;
+    static constexpr int LIMIT_MILLISECONDS = 900000;
+    int limitMilliseconds = LIMIT_MILLISECONDS;
     // A network that makes blocks takes a transaction within a few. Past this many it
     // counts as unknown too.
     static constexpr int BLOCKS_TO_WAIT = 10;

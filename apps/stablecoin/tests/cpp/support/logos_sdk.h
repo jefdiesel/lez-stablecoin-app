@@ -80,6 +80,8 @@ struct FakeChain {
     QMap<QString, Position> oldPositions;
     QMap<QString, int> oldNonces;
     int lastTimeout = 0;
+    // Answers instead of the preview. An empty map is a call that timed out.
+    std::function<QVariantMap()> onPreview;
 
     void freezeReads()
     {
@@ -238,6 +240,7 @@ struct FakeStablecoinModule {
     }
     QVariantMap previewOperation(const QVariantMap& request)
     {
+        if (chain->onPreview) return chain->onPreview();
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
         const FakeChain::Position before = chain->positions.value(owner(request));
         FakeChain::Position after = before;

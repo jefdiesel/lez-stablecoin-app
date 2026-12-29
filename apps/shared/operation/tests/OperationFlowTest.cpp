@@ -1,5 +1,6 @@
 #include "OperationFlow.h"
 #include "NonceOrder.h"
+#include "OperationRecords.h"
 
 #include <QSignalSpy>
 #include <QtTest>
@@ -95,6 +96,89 @@ private slots:
         QTRY_COMPARE(state(flow), QStringLiteral("done"));
         QCOMPARE(sent, (QStringList { QStringLiteral("open"), QStringLiteral("mint") }));
         QCOMPARE(stepStatus(flow, 1), QStringLiteral("done"));
+    }
+
+    // Nothing was sent yet, so no answer is a failure and not a transaction to wait for.
+    void aStepIsCheckedBeforeItIsSent_data()
+    {
+        QTest::addColumn<QVariantMap>("answer");
+        QTest::addColumn<QString>("error");
+        QTest::newRow("holds") << QVariantMap { { QStringLiteral("status"), QStringLiteral("ok") } } << QString();
+        QTest::newRow("no longer") << QVariantMap { { QStringLiteral("status"), QStringLiteral("error") },
+                                                    { QStringLiteral("error"), QStringLiteral("too_late") } }
+                                   << QStringLiteral("too_late");
+        QTest::newRow("no answer") << QVariantMap() << QStringLiteral("check_unanswered");
+    }
+    void aStepIsCheckedBeforeItIsSent()
+    {
+        QFETCH(QVariantMap, answer);
+        QFETCH(QString, error);
+        QStringList sent;
+        QStringList checked;
+        Signers signers;
+        auto given = calls([&](const QString& step) { sent << step; return ok(step); },
+                           [&](const QString&) { return receipt(QStringLiteral("applied")); }, &signers);
+        given.check = [&](const QString& step, const QVariantMap&) { checked << step; return answer; };
+        OperationFlow flow(given);
+        flow.pollMilliseconds = 5;
+        flow.start(QStringLiteral("open"), QStringLiteral("owner"), { QStringLiteral("open"), QStringLiteral("mint") });
+        QTRY_VERIFY(!flow.isRunning());
+        // The first step was the caller's to check.
+        QCOMPARE(checked, QStringList { QStringLiteral("mint") });
+        QCOMPARE(sent.size(), error.isEmpty() ? 2 : 1);
+        QCOMPARE(state(flow), error.isEmpty() ? QStringLiteral("done") : QStringLiteral("failed"));
+        QCOMPARE(::error(flow), error);
+        QVERIFY(signers.record.isEmpty());
+    }
+    void noAnswerToTheSendStaysUnknown()
+    {
+        OperationFlow flow(calls([](const QString&) { return QVariantMap(); },
+                                 [](const QString&) { return QVariantMap(); }));
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTRY_COMPARE(state(flow), QStringLiteral("unknown"));
+        QCOMPARE(error(flow), QStringLiteral("submission_unknown"));
+    }
+
+    // What the copies of an app keep together. The mark has to outlive the notes: either copy
+    // can settle and drop them before the one that runs the action looks.
+    void anActionStoppedElsewhereSendsNoMoreSteps()
+    {
+        const auto context = [](const QString& record) {
+            return QVariantMap { { QStringLiteral("recordId"), record }, { QStringLiteral("actionId"), QStringLiteral("a") } };
+        };
+        const auto record = [&](const QString& id, int current) {
+            return QVariantMap { { QStringLiteral("kind"), QStringLiteral("close") }, { QStringLiteral("ownerId"), QStringLiteral("o") },
+                                 { QStringLiteral("context"), context(id) }, { QStringLiteral("current"), current },
+                                 { QStringLiteral("before"), QVariantMap { { QStringLiteral("o"), QStringLiteral("1") } } },
+                                 { QStringLiteral("steps"), QVariantList { 1, 2 } } };
+        };
+        using namespace OperationRecords;
+        QVariantMap records;
+        QCOMPARE(save(records, context(QStringLiteral("r1")), record(QStringLiteral("r1"), 0)), QString());
+        giveUp(records, record(QStringLiteral("r1"), 0));
+        QVERIFY(!records.contains(OPEN));
+        // The wallet answers the copy that sent it only now.
+        QVariantMap answered = record(QStringLiteral("r1"), 0);
+        answered[QStringLiteral("transactionId")] = QStringLiteral("tx");
+        QCOMPARE(save(records, context(QStringLiteral("r1")), answered), QStringLiteral("stopped_elsewhere"));
+        QCOMPARE(records.value(GIVEN_UP).toList(), QVariantList { answered });
+        QVERIFY(!records.contains(OPEN));
+        // Settled: only the mark is left, and it still says no.
+        QCOMPARE(save(records, context(QStringLiteral("r1")), {}), QString());
+        forgetStopped(records);
+        QCOMPARE(records.keys(), QStringList { STOPPED });
+        QVERIFY(keepValid(records));
+        QCOMPARE(save(records, context(QStringLiteral("r2")), record(QStringLiteral("r2"), 1)), QStringLiteral("stopped_elsewhere"));
+        // Another action isn't held up.
+        QVariantMap other = context(QStringLiteral("r3"));
+        other[QStringLiteral("actionId")] = QStringLiteral("b");
+        QCOMPARE(save(records, other, record(QStringLiteral("r3"), 0)), QString());
+        // Old marks go. So does one after the last step: it would stop nothing.
+        records = { { STOPPED, QVariantMap { { QStringLiteral("a"), QStringLiteral("1000") } } } };
+        forgetStopped(records);
+        QVERIFY(records.isEmpty());
+        giveUp(records, record(QStringLiteral("r2"), 1));
+        QCOMPARE(records.keys(), QStringList { GIVEN_UP });
     }
 
     // The view must not say "done" beside positions read before the transaction.
