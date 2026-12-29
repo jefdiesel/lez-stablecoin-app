@@ -160,8 +160,14 @@ function explain(code, reason) {
         return qsTr("The network didn't answer when the app checked this just before sending it, so nothing was sent for it. Check the connection, look at the position, then try again.")
     case "records_taken":
         return qsTr("Another running copy of this app just sent a transaction that isn't settled yet. Nothing was sent from here. Wait until it is settled, then look at the position again.")
+    case "fee_payer_changed":
+        return qsTr("The account that pays the network fee changed while the app was checking. Nothing was sent. The wallet menu shows the one that pays now. Press the button again if that is right.")
+    case "position_unseen":
+        return qsTr("The opening is confirmed, but the network hasn't shown the new position to the app yet. So this step wasn't sent, and nothing was minted. Wait until the position is in the list, then mint from its page.")
+    case "holdings_incomplete":
+        return qsTr("Some of your token accounts couldn't be read, so one you have may be missing here. The app uses those it could read, and keeps trying.")
     case "holdings_unread":
-        return qsTr("Your token accounts couldn't be read, so the app can't tell whether you already have one for this stablecoin. Nothing was sent. It keeps trying.")
+        return qsTr("Some of your token accounts couldn't be read, so the app can't tell whether you already have one for this stablecoin. Nothing was sent. It keeps trying.")
     case "holding_found":
         return qsTr("The app has now found your account for this stablecoin and will use it. Nothing was sent. Look at the preview, then press the button again.")
     case "trial_failed":
@@ -185,7 +191,7 @@ function explain(code, reason) {
     case "other_chain":
         return qsTr("The account is at an earlier state here than when this was sent. Either the wallet is on another network now, or the network started over. The app keeps its note and keeps checking.")
     case "interrupted":
-        return qsTr("That transaction went through. The steps after it were not sent: the confirmation came more than fifteen minutes after it was sent, or the app was restarted in between. Start them again if you still want them.")
+        return qsTr("That transaction went through. The steps after it are not sent from here: the confirmation came more than fifteen minutes after it was sent, or it was sent before the app was restarted or by another running copy of it. Such a copy may still send them. Check the position first, then start what is left if you still want it.")
     case "not_recorded":
         return qsTr("The app couldn't write down what it was about to send, so it sent nothing. Without that note it couldn't tell later whether it went through. Check that the disk isn't full and that the app may write to this file and its folder: %1").arg(clean(reason))
     case "mint_too_late":

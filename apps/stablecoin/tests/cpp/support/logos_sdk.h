@@ -86,6 +86,8 @@ struct FakeChain {
     int unreadHoldings = 0;
     int holdingQuestions = 0;
     bool hasStablecoin = true;
+    // Accounts the module couldn't read, for as long as this says so.
+    QStringList unreadTokenAccounts;
     // Run once, while the answer that was read before is on its way back.
     std::function<void()> duringPositions;
     std::function<void()> duringHoldings;
@@ -243,12 +245,13 @@ struct FakeStablecoinModule {
             --chain->unreadHoldings;
             return failed(QStringLiteral("account_read_failed"));
         }
-        const auto holding = [](const char* id) {
-            return QVariantList { QVariantMap { { QStringLiteral("accountId"), QLatin1String(id) },
+        const auto holding = [this](const char* id) {
+            return chain->unreadTokenAccounts.contains(QLatin1String(id)) ? QVariantList() : QVariantList { QVariantMap { { QStringLiteral("accountId"), QLatin1String(id) },
                                                 { QStringLiteral("balance"), QStringLiteral("1000") } } };
         };
         QVariantMap result = ok(QStringLiteral("collateral"), holding("collateralHolding"));
         result[QStringLiteral("stablecoin")] = chain->hasStablecoin ? holding("stableHolding") : QVariantList();
+        result[QStringLiteral("unreadAccounts")] = QVariant(chain->unreadTokenAccounts).toList();
         if (chain->duringHoldings) std::exchange(chain->duringHoldings, nullptr)();
         return result;
     }
@@ -269,9 +272,11 @@ struct FakeStablecoinModule {
     {
         if (chain->onPreview) return chain->onPreview();
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
+        const QString operation = request.value(QStringLiteral("operation")).toString();
+        if (chain->readsAreOld && operation != QStringLiteral("open") && !chain->oldPositions.contains(owner(request)))
+            return failed(QStringLiteral("position_not_found"));
         const FakeChain::Position before = chain->positions.value(owner(request));
         FakeChain::Position after = before;
-        const QString operation = request.value(QStringLiteral("operation")).toString();
         after.collateral += number(request, "collateralAmount") * (operation == QStringLiteral("withdraw") ? -1 : 1);
         after.debt += operation == QStringLiteral("repay") ? -qMin(after.debt, number(request, "stablecoinAmount"))
                                                            : number(request, "stablecoinAmount");

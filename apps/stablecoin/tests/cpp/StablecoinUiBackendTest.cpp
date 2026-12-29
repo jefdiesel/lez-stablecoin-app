@@ -25,6 +25,7 @@ extern int walletAccountsCreated;
 extern bool walletBalancesUnread;
 extern bool walletPayerUnread;
 extern bool walletMeFunded;
+extern bool walletMeRich;
 
 namespace {
 
@@ -138,7 +139,7 @@ private slots:
         logos = std::make_unique<LogosModules>();
         walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
         walletAccountsCreated = 0;
-        walletBalancesUnread = walletPayerUnread = walletMeFunded = false;
+        walletBalancesUnread = walletPayerUnread = walletMeFunded = walletMeRich = false;
         chain().positions[ME] = { 300, 100 };
         chain().nonces = { { ME, 7 }, { QStringLiteral("payer"), 3 } };
     }
@@ -1113,6 +1114,110 @@ private slots:
         QCOMPARE(app.backend->feePayerId(), ME);
         QCOMPARE(app.start(app.agreed("deposit", 10, 0)), QString());
         QTRY_COMPARE(app.state(), QStringLiteral("done"));
+    }
+
+    // Sixth review, 3: the balances are read while the app checks what the user pressed.
+    void thePayerIsTheOneShownAtTheClick_data()
+    {
+        QTest::addColumn<bool>("unread");
+        QTest::addColumn<QString>("says");
+        QTest::newRow("its balance can't be read any more") << true << QStringLiteral("fee_payer_unread");
+        QTest::newRow("another account has more now") << false << QStringLiteral("fee_payer_changed");
+    }
+    void thePayerIsTheOneShownAtTheClick()
+    {
+        QFETCH(bool, unread);
+        QFETCH(QString, says);
+        App app(*logos);
+        QCOMPARE(app.backend->feePayerId(), QStringLiteral("payer"));
+        const QVariantMap request = app.agreed("deposit", 10, 0);
+        chain().onPreview = [&] {
+            (unread ? walletPayerUnread : walletMeRich) = true;
+            app.backend->refreshBalances();
+            chain().onPreview = nullptr;
+            return logos->stablecoin_module.previewOperation(request);
+        };
+        QCOMPARE(app.start(request), says);
+        QTest::qWait(50);
+        QCOMPARE(chain().accepted.size(), 0);
+        QVERIFY(notes().isEmpty());
+        // Shown and agreed to.
+        walletPayerUnread = false;
+        app.backend->refreshBalances();
+        QCOMPARE(app.backend->feePayerId(), unread ? QStringLiteral("payer") : ME);
+        QCOMPARE(app.start(app.agreed("deposit", 10, 0)), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("done"));
+    }
+
+    // Sixth review, 4: an account that can never be read, beside those the app needs.
+    void anUnreadAccountDoesNotBlockTheOthers_data()
+    {
+        QTest::addColumn<QString>("operation");
+        for (const char* operation : { "deposit", "withdraw", "repay", "mint", "close" })
+            QTest::newRow(operation) << QString::fromLatin1(operation);
+    }
+    void anUnreadAccountDoesNotBlockTheOthers()
+    {
+        QFETCH(QString, operation);
+        chain().unreadTokenAccounts = { QStringLiteral("broken") };
+        App app(*logos);
+        QCOMPARE(app.backend->property("holdingsError").toString(), QStringLiteral("holdings_incomplete"));
+        QCOMPARE(app.backend->collateralHoldings().size(), 1);
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        const bool collateral = operation == QStringLiteral("deposit") || operation == QStringLiteral("withdraw");
+        QCOMPARE(app.start(operation == QStringLiteral("close") ? app.agreedClose(100)
+                     : app.agreed(operation.toLatin1().constData(), collateral ? 10 : 0, collateral ? 0 : 10)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        for (const FakeChain::Sent& sent : chain().accepted)
+            QVERIFY(sent.step != QStringLiteral("holding"));
+    }
+
+    // The same account can be the one for the stablecoin: then none is made.
+    void anIncompleteListMakesNoSecondAccount()
+    {
+        chain().hasStablecoin = false;
+        chain().unreadTokenAccounts = { QStringLiteral("broken") };
+        App app(*logos);
+        QVariantMap request = app.question("mint", 0, 50);
+        request.remove(QStringLiteral("userStablecoinHoldingId"));
+        request[QStringLiteral("shown")]
+            = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
+        QCOMPARE(app.start(request), QStringLiteral("holdings_unread"));
+        QTest::qWait(50);
+        QCOMPARE(chain().accepted.size(), 0);
+        // One that was read is used, whatever else is missing.
+        chain().hasStablecoin = true;
+        QCOMPARE(app.start(request), QStringLiteral("holding_found"));
+        // It can't be read now, and is still there. An account that can be read goes first.
+        chain().unreadTokenAccounts = { QStringLiteral("stableHolding"), QStringLiteral("collateralHolding") };
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        QCOMPARE(app.backend->collateralHoldings().size(), 1);
+        // Complete, and without it: it is gone.
+        chain().hasStablecoin = false;
+        chain().unreadTokenAccounts.clear();
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 0);
+        QCOMPARE(app.backend->property("holdingsError").toString(), QString());
+    }
+
+    // Sixth review, 5: the receipt is there, and the reads are still from before the opening.
+    void aPositionThatIsNotShownYetIsNotCalledGone()
+    {
+        chain().positions.remove(ME);
+        App app(*logos);
+        const QVariantMap request = app.agreed("open", 300, 100);
+        chain().freezeReads();
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 9000);
+        QCOMPARE(app.error(), QStringLiteral("position_unseen"));
+        QCOMPARE(chain().accepted.size(), 1);
+        QVERIFY(notes().isEmpty());
+        chain().readsAreOld = false;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.start(app.agreed("mint", 0, 100)), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("done"));
+        QCOMPARE(chain().positions[ME].debt, 100);
     }
 
     // Finding 14.

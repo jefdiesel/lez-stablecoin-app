@@ -59,7 +59,8 @@ ColumnLayout {
         title: root.protocol.isRedemptionPricePaused !== true ? qsTr("The stability fee has paused")
             : root.protocol.isFeePaused !== true ? qsTr("The redemption price has paused")
             : qsTr("The stability fee and the redemption price have paused")
-        message: qsTr("Each stops seven days after its last update.")
+        message: (root.protocol.isRedemptionPricePaused === true && root.protocol.isFeePaused === true
+                ? qsTr("Each stops seven days after its last update.") : qsTr("It stops seven days after its last update."))
             + (root.protocol.isFeePaused === true ? " " + qsTr("The fee is charged again as soon as anyone sends an update.") : "")
             + (root.protocol.isRedemptionPricePaused === true ? " " + qsTr("The redemption price moves again only with an update that finds a usable market price.") : "")
     }

@@ -891,8 +891,54 @@ Item {
             verify(shown("stableFlowStopHint").text.indexOf("more than fifteen minutes") > 0)
             fake.flow = Object.assign({}, flow, { state: "unknown", error: "inclusion_timeout", goesOn: false })
             wait(50)
-            verify(shown("stableFlowStopHint").text.indexOf("doesn't send the next step by itself any more") > 0)
+            verify(shown("stableFlowStopHint").text.indexOf("next step isn't sent from here by itself") > 0)
             verify(shown("stableFlowResume") === null)
+        }
+
+        // Sixth review, 2: this copy sees the first step land while another one sends the next.
+        function test_what_another_copy_may_still_send_is_not_called_unsent() {
+            open()
+            app.show("position", "healthyOwner")
+            const steps = [{ name: "open", status: "unknown", transactionId: "abcdefabcdefabcdef" }, { name: "mint", status: "waiting" }]
+            const flow = { kind: "open", ownerId: "healthyOwner", state: "unknown", error: "restored", current: 0, canStopWaiting: false, goesOn: false, blocks: "1", steps: steps }
+            fake.flow = flow
+            wait(50)
+            verify(shown("stableFlowStopHint").text.indexOf("Another running copy of the app may still send it") > 0)
+            fake.flow = Object.assign({}, flow, { state: "failed", error: "interrupted", steps: [Object.assign({}, steps[0], { status: "done" }), steps[1]] })
+            wait(50)
+            const says = shown("stableFlowError").message
+            verify(says.indexOf("may still send them") > 0 && says.indexOf("Check the position first") > 0, says)
+            verify(says.indexOf("were not sent") < 0 && says.indexOf("changed nothing") < 0, says)
+            verify(says.indexOf("steps marked done are final") > 0, says)
+        }
+
+        // Sixth review, 4.
+        function test_an_incomplete_list_of_accounts_is_used_and_named_data() {
+            return [{ tag: "deposit" }, { tag: "withdraw" }, { tag: "mint" }, { tag: "repay" }]
+        }
+        function test_an_incomplete_list_of_accounts_is_used_and_named(data) {
+            fake.holdingsError = "holdings_incomplete"
+            open()
+            press("stableManage")
+            press("stableAction_" + data.tag)
+            shown("stableAmount").text = "100"
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            verify(shown("stableHoldingsIncomplete").message.indexOf("may be missing") > 0)
+            fake.holdingsError = ""
+            wait(50)
+            verify(shown("stableHoldingsIncomplete") === null)
+        }
+        function test_an_incomplete_list_never_makes_an_account() {
+            fake.stablecoinHoldings = []
+            fake.holdingsError = "holdings_incomplete"
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            shown("stableAmount").text = "100"
+            wait(400)
+            verify(!shown("stableOperationSubmit").enabled)
+            verify(shown("stableOperationError").message.indexOf("already have one for this stablecoin") > 0)
+            verify(shown("stableHoldingsIncomplete") === null)
         }
 
         // An amount the position can't give has no "after".
@@ -963,6 +1009,11 @@ Item {
             compare(shown("stablePausedNotice").title, "The redemption price has paused")
             verify(shown("stablePausedNotice").message.indexOf("usable market price") > 0)
             verify(shown("stableStaleNotice").message.indexOf("seven days") > 0)
+            // One of them has paused, so there is no "each".
+            verify(shown("stablePausedNotice").message.indexOf("It stops seven days") === 0, shown("stablePausedNotice").message)
+            fake.protocol = Object.assign(fake.state(false, "stale"), { isRedemptionPricePaused: true, isFeePaused: true })
+            wait(50)
+            verify(shown("stablePausedNotice").message.indexOf("Each stops seven days") === 0)
         }
 
         // Finding 13.

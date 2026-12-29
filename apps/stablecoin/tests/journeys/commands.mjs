@@ -210,6 +210,22 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       await evalOn(id, REVEAL);
       await evalOn(id, `(function(){ this.text = ${JSON.stringify(text)}; return 1 }).call(this)`);
     },
+    // Good for twenty minutes after the last block, between what is exact there and what is offered.
+    abovelimit: async (line) => {
+      const [sel, operation] = line.split(" ");
+      const { exact, suggested } = await app(`backend.positions[0].${operation}`);
+      const amount = BigInt(exact) - (BigInt(exact) - BigInt(suggested)) * 2n / 3n;
+      if (amount <= BigInt(suggested)) throw new Error("not above the limit");
+      const id = await need(sel);
+      await evalOn(id, REVEAL);
+      await evalOn(id, `(function(){ this.text = "${amount}"; return 1 }).call(this)`);
+    },
+    // Until the last block is this many minutes old.
+    blockage: async (minutes) => {
+      const block = Number(await app("backend.protocol.snapshot.timestamp"));
+      await poll(`no block for ${minutes} minutes`, async () => Date.now() - block >= Number(minutes) * 60000);
+      console.log(`     ${((Date.now() - block) / 60000).toFixed(1)} minutes after the last block`);
+    },
     network: async (what) => {
       const ids = what === "flap" ? await app("backend.stablecoinHoldings.map(function(h) { return h.id })") : [];
       if (what === "flap" && ids.length !== 1) throw new Error("the account isn't known");

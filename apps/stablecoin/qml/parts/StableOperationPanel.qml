@@ -52,7 +52,7 @@ StableCard {
     // The refusal was about the amount to close with, and the app takes a new one itself.
     property bool renewing: false
     readonly property string unreadHoldings: backend && T.clean(backend.holdingsError) !== ""
-        ? qsTr("Your token accounts couldn't be read, so the app doesn't know what you can use. It keeps trying.") : ""
+        ? qsTr("Some of your token accounts couldn't be read, so the app doesn't know what you can use. It keeps trying.") : ""
     // Without this it would make a second account for a stablecoin the user already holds.
     readonly property bool mayHaveHolding: operation === "mint" && !stablecoinHolding && unreadHoldings !== ""
 
@@ -269,6 +269,15 @@ StableCard {
         visible: root.blocker !== "" && root.unreadHoldings !== ""
         text: qsTr("Try again now")
         onClicked: root.backend.refreshProtocol()
+    }
+    // Something can be done with the accounts that were read, but one may be missing.
+    LogosNotice {
+        objectName: "stableHoldingsIncomplete"
+        Layout.fillWidth: true
+        shown: root.blocker === "" && root.backend !== null && T.clean(root.backend.holdingsError) === "holdings_incomplete"
+        severity: LogosNotice.Warning
+        title: qsTr("Some of your accounts could not be read")
+        message: T.explain("holdings_incomplete")
     }
     LogosNotice {
         objectName: "stableOperationWarning"

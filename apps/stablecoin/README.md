@@ -29,11 +29,13 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 
 ## Known limits
 
-- **A network pause of about 15 minutes can cost a fee.** The app checks that an amount still
-  holds 15 minutes after the last block it has read, and an amount it offers holds for 30. So
-  an offered amount that is sent 15 minutes after that block, and a typed amount a little above
-  the named limit, have only 15 minutes to land. If they take longer, the program can refuse
-  them: nothing changes in the position, but the network fee is still charged.
+- **A block that takes more than 15 minutes can cost a fee.** When you press the button, the app
+  checks that the amount still holds 15 minutes from then, and what it offers holds for 30. It
+  counts from this device's clock if that is ahead of the last block, so a pause of the network
+  before the press is counted. If the block then comes later than those 15 minutes, the program
+  can refuse the amount: nothing changes in the position, but the network fee is still charged.
+  The same can happen after a shorter wait if this device's clock is behind, or if the network
+  has already been paused for more than a day, because the app counts at most a day.
 - **Somebody else can change the terms before an amount lands.** The app counts on the rates
   as they are, and on anybody starting a fee or a price that stands still. A new redemption
   rate, which follows from the price feed, and new terms by the administrator can't be known

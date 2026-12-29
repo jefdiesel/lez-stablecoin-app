@@ -73,7 +73,8 @@ class StablecoinUiBackend
     // The wallet's public token holdings, largest first: { id, balance }.
     PROP(QVariantList collateralHoldings READONLY)
     PROP(QVariantList stablecoinHoldings READONLY)
-    // Set when the holdings could not be read; they are then old, or missing.
+    // Set when the holdings could not be read; they are then old, or missing. holdings_incomplete:
+    // those above were read, and some account wasn't, so another one may exist.
     PROP(QString holdingsError READONLY)
     // The running or last user action: { kind, ownerId, state, steps, error, reason,
     // canStopWaiting }. state is running, done, failed, or unknown: a transaction that

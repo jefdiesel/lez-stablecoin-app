@@ -1,0 +1,44 @@
+# The network makes no block for half an hour, so its own clock stands still. An amount a little
+# above the named limit, and one the app offered, are both good at first and sent too late.
+# Needs a block every 40 minutes, the first one not yet due.
+step An amount a little above the limit is still good now
+timeout 180000
+check stablePositionCard :: visible
+caughtup
+remember
+press stableAction_withdraw
+abovelimit stableAmount withdraw
+check stableOperationSubmit :: enabled === true
+absent stableOperationError
+look typed
+
+step Twelve minutes after the last block it is refused and nothing is sent
+timeout 900000
+blockage 12
+timeout 120000
+press stableOperationSubmit
+check stableOperationError :: message.indexOf("Nothing was sent") >= 0 && message.indexOf("Use a little less") > 0
+absent stableFlow
+chain h === b.h && n === b.n && p.collateral === b.p.collateral && p.debt === b.p.debt
+look typed-refused
+
+step What the app offers now is good
+typefrom stableAmount backend.positions[0].withdraw.suggested
+check stableOperationSubmit :: enabled === true
+absent stableOperationError
+look offered
+
+step Twenty-nine minutes after the last block that is refused as well
+timeout 1200000
+blockage 29
+timeout 120000
+press stableOperationSubmit
+check stableOperationError :: message.indexOf("Nothing was sent") >= 0 && message.indexOf("Use a little less") > 0
+absent stableFlow
+chain h === b.h && n === b.n && p.collateral === b.p.collateral && p.debt === b.p.debt
+look offered-refused
+
+step And a new offer is good again
+typefrom stableAmount backend.positions[0].withdraw.suggested
+check stableOperationSubmit :: enabled === true
+press stableOperationCancel

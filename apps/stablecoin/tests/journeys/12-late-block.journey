@@ -18,7 +18,7 @@ step After fifteen minutes it no longer goes on by itself, and says so
 timeout 900000
 expect stablecoinApp :: backend.flow.state === "unknown" && backend.flow.goesOn === false
 chain h === b.h && n === b.n
-check stableFlowStopHint :: text.indexOf("doesn't send the next step by itself any more") > 0
+check stableFlowStopHint :: text.indexOf("next step isn't sent from here by itself") > 0
 check stableFlowStop :: visible
 absent stableFlowResume
 look past-limit

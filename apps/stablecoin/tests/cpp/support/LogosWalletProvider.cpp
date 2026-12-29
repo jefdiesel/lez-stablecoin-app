@@ -12,6 +12,8 @@ bool walletBalancesUnread = false;
 // Only the payer's, and whether the other account could pay as well.
 bool walletPayerUnread = false;
 bool walletMeFunded = false;
+// It has more than the payer.
+bool walletMeRich = false;
 
 namespace {
 
@@ -25,6 +27,8 @@ WalletSnapshot opened()
             account.balance.clear();
     if (walletMeFunded)
         snapshot.accounts[1].balance = QStringLiteral("88888888888");
+    if (walletMeRich)
+        snapshot.accounts[1].balance = QStringLiteral("999999999999");
     if (walletPayerUnread)
         snapshot.accounts[0].balance.clear();
     snapshot.sequencerAddress = walletSequencerAddress;

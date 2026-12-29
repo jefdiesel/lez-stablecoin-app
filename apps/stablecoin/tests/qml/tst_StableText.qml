@@ -108,7 +108,8 @@ TestCase {
                             "wallet_submission_failed", "fee_payer_required", "fee_payer_unread", "fee_payer_short", "repayment_too_small", "would_revert",
                             "preview_changed", "earlier_transaction", "submission_unknown", "restored", "receipt_unavailable",
                             "outcome_unreadable", "aside_failed", "transaction_replaced", "other_chain", "interrupted", "not_recorded",
-                            "position_changed", "mint_too_late", "operation_unresolved"])
+                            "position_changed", "mint_too_late", "operation_unresolved", "fee_payer_changed", "position_unseen",
+                            "holdings_incomplete", "holdings_unread"])
             verify(T.explain(code, "").indexOf("Something went wrong") < 0, code)
         verify(T.explain("wallet_submission_failed", "nonce too low").indexOf("nonce too low") > 0)
         const short = T.explain("fee_payer_short", "wallet FFI error 21")

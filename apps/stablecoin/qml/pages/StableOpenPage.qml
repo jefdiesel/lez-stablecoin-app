@@ -132,7 +132,7 @@ ColumnLayout {
                 label: qsTr("Collateral to lock, in units")
                 hint: root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
                     : root.backend && T.clean(root.backend.holdingsError) !== ""
-                        ? qsTr("Your token accounts couldn't be read, so the app doesn't know what you have. It keeps trying.")
+                        ? qsTr("Some of your token accounts couldn't be read, so the app doesn't know what you have. It keeps trying.")
                         : qsTr("This wallet holds none of the collateral token, so it can't open a position yet. Send some to one of its public accounts first. The Protocol page has the token's ID.")
                 maximum: root.collateralHolding ? root.collateralHolding.balance : ""
                 onAmountChanged: {
@@ -197,6 +197,15 @@ ColumnLayout {
                 visible: root.mayHaveHolding
                 text: qsTr("Try again now")
                 onClicked: root.backend.refreshProtocol()
+            }
+            // Something can be done with the accounts that were read, but one may be missing.
+            LogosNotice {
+                objectName: "stableOpenHoldingsIncomplete"
+                Layout.fillWidth: true
+                shown: root.collateralHolding && !root.mayHaveHolding && root.backend !== null && T.clean(root.backend.holdingsError) === "holdings_incomplete"
+                severity: LogosNotice.Warning
+                title: qsTr("Some of your accounts could not be read")
+                message: T.explain("holdings_incomplete")
             }
             LogosNotice {
                 objectName: "stableOpenWarning"
