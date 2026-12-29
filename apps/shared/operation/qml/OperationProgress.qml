@@ -60,6 +60,10 @@ Rectangle {
         return count
     }
 
+    // Several copies of an app can run, and only one of them sends the steps. The others see the
+    // same action through its note, and can't tell what that one does next.
+    readonly property bool maySendElsewhere: failed && (flow.error === "interrupted" || flow.error === "records_taken")
+
     readonly property bool stepsLeft: Number(flow.current || 0) + 1 < (flow.steps || []).length
 
     readonly property string title: running ? titleOf(flow.kind)
@@ -186,7 +190,7 @@ Rectangle {
             shown: root.failed || root.unknown
             severity: root.unknown || root.unread ? LogosNotice.Warning : LogosNotice.Error
             message: root.explain(root.flow.error, root.flow.reason)
-                + (root.doneCount === 0 ? "" : " " + (root.failed && !root.unread
+                + (root.doneCount === 0 ? "" : " " + (root.failed && !root.unread && !root.maySendElsewhere
                     ? qsTr("The steps marked done are final. The others changed nothing.")
                     : qsTr("The steps marked done are final.")))
         }
@@ -201,7 +205,7 @@ Rectangle {
                 : (root.flow.goesOn === true && root.unknown
                     ? qsTr("If it is confirmed within fifteen minutes of being sent, the app goes on with the next step.") + " "
                     : root.unknown && root.stepsLeft
-                    ? qsTr("The app doesn't send the next step by itself any more. Once this one is confirmed, you can go on from here.") + " "
+                    ? qsTr("The next step isn't sent from here by itself. Another running copy of the app may still send it. Once this one is confirmed, look at the current state first, then go on from here if something is left.") + " "
                     : root.running && root.stepsLeft
                     ? qsTr("If this takes more than fifteen minutes, the app won't send the next step by itself.") + " " : "")
                 + (root.flow.mayBeIncluded === true
