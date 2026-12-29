@@ -19,7 +19,8 @@ check stableFlow :: visible
 look done
 press stableManage
 check stablePositionCard :: visible
-chain p.debt > 159n * U && p.debt < 161n * U
-check stableDebt :: full.indexOf("16000") === 0 && full.split(".")[0].length === 21
+recall
+chain n - b.n === 1 && s - b.s === 10n * U && p.debt - b.p.debt > 9n * U && p.debt - b.p.debt <= 10n * U
+check stableDebt :: full.split(".")[0].length === 21
 absent stableFlowError
 look once

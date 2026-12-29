@@ -8,6 +8,7 @@
 //   type <sel> <text> scroll the field into view and set its text
 //   secret <sel>      type the text of the file $JOURNEY_SECRET
 //   remember          keep the balances and the position the page shows, as `b`
+//   recall            what the last journey at this width remembered, for after a restart
 //   chain <js>        poll until true. p: the position on the page, or null; c, s: what the
 //                     wallet holds of the collateral and of the stablecoin; n: the fee payer's
 //                     nonce, one more for each transaction; h: the last block; b: remembered; U: 10^18
@@ -88,6 +89,7 @@ const CARDS = `(function () {
 
 export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
   let b = null;
+  const remembered = () => `${process.env.JOURNEY_OUTAGE}.remembered`;
   const app = async (js) => JSON.parse(await evalOn(await need("stablecoinApp"), `JSON.stringify(${js})`));
   const now = async () => {
     const { owner, payer, collateral, stablecoins } = await app(
@@ -150,13 +152,20 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
     },
     presstwice: async (button) => {
       // Without waiting for anything. If it can't be pressed, the page has to say why.
-      const panel = '{ kind: backend.flow.kind || "", state: backend.flow.state || "" }';
+      // An action that ended earlier can still be shown.
+      const newest = 'backend.flow.steps ? JSON.stringify([backend.flow.kind, backend.flow.steps.map(function(s) { return s.transactionId || "" })]) : ""';
+      const before = await app(newest);
+      const started = async () => { const now = await app(newest); return now !== "" && now !== before; };
       let id = await findShown(button);
-      const pressable = id && (await evalOn(id, "enabled")) === true;
+      // The page may just have moved: a notice about the network comes and goes at the top.
+      await evalOn(id, REVEAL);
+      const pressable = (await evalOn(id, "enabled")) === true;
       if (pressable) await click(id);
+      await shot("pressed");
+      console.log(`     pressed: ${pressable}`);
       let how = "";
       await poll("an answer to the press", async () => {
-        if ((await app(panel)).kind !== "") return (how = "sent");
+        if (await started()) return (how = "sent");
         return (await findShown("stableOperationError")) && (how = "refused");
       });
       if (how === "sent") return console.log("     first press: sent");
@@ -172,7 +181,7 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       await evalOn(id, REVEAL);
       await sleep(300);
       await click(id);
-      await poll("the second press to send", async () => (await app(panel)).kind !== "");
+      await poll("the second press to send", started);
       console.log("     second press: sent");
     },
     absent: async (sel) => { await poll(`${sel} absent`, async () => !(await findShown(sel))); },
@@ -189,7 +198,13 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       try { await evalOn(id, `(function(){ this.text = ${JSON.stringify(text)}; return 1 }).call(this)`); }
       catch { throw new Error("couldn't type the secret"); }
     },
-    remember: async () => { b = await now(); },
+    remember: async () => {
+      b = await now();
+      writeFileSync(remembered(), JSON.stringify(b, (_, value) => (typeof value === "bigint" ? `${value}n` : value)));
+    },
+    recall: async () => {
+      b = JSON.parse(readFileSync(remembered(), "utf8"), (_, value) => (/^\d+n$/.test(value) ? BigInt(value.slice(0, -1)) : value));
+    },
     chain: async (js) => {
       const holds = new Function("p", "c", "s", "n", "h", "b", "U", `return (${js})`);
       let seen = "";

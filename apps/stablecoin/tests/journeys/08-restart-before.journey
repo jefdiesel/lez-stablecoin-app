@@ -5,6 +5,7 @@ timeout 120000
 check stablePositionCard :: visible
 # The chain has just been restarted. 14 is the press that doesn't wait.
 caughtup
+remember
 press stableAction_mint
 type stableAmount 10000000000000000000
 check stableOperationSubmit :: enabled === true

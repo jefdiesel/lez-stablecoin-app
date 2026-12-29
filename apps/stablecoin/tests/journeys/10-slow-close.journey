@@ -1,5 +1,5 @@
-# Repay all and close with a block about every nine minutes: up to three of them. No step may
-# be called a failure, and each is sent once.
+# Repay all and close with a block about every nine minutes, one for each of its three
+# transactions. No step may be called a failure, and each is sent once.
 step The preview
 timeout 120000
 check stablePositionCard :: visible
@@ -37,6 +37,6 @@ timeout 1500000
 settled close
 timeout 60000
 chain p === null
-chain c - b.c === b.p.collateral && b.s - s >= b.p.debt && b.s - s < b.p.debt + b.p.debt / 1000n && n - b.n === 2
+chain c - b.c === b.p.collateral && b.s - s >= b.p.debt && b.s - s < b.p.debt + b.p.debt / 1000n && n - b.n === 3
 check stableNoPosition :: title === "This position is closed"
 look closed
