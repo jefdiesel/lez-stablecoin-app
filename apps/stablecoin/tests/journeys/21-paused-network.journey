@@ -23,6 +23,7 @@ chain h === b.h && n === b.n && p.collateral === b.p.collateral && p.debt === b.
 look typed-refused
 
 step What the app offers now is good
+scrollto stableAmount
 typefrom stableAmount backend.positions[0].withdraw.suggested
 check stableOperationSubmit :: enabled === true
 absent stableOperationError
@@ -39,6 +40,7 @@ chain h === b.h && n === b.n && p.collateral === b.p.collateral && p.debt === b.
 look offered-refused
 
 step And a new offer is good again
+scrollto stableAmount
 typefrom stableAmount backend.positions[0].withdraw.suggested
 check stableOperationSubmit :: enabled === true
 press stableOperationCancel

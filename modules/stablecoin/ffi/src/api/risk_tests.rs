@@ -1482,6 +1482,29 @@ fn a_wrong_device_clock_blocks_nobody() {
             (&json!(true), &Value::Null)
         );
     }
+    // A full repayment needs a day of the fee more than the debt. Without that, part of it goes.
+    let repaying = |amount: u128, balance: u128| {
+        let mut request = preview_request(e.clone(), h, "repay", (0, amount));
+        request.clock = clock(block);
+        request.device_time = Some(json!(u64::MAX.to_string()));
+        request.user_stablecoin_holding_id = Some(account_id_hex(id(8)));
+        request.user_stablecoin_holding = Some(read(
+            Actor::new(id(8), TOKEN),
+            token_core::TokenState::Holding(token_core::TokenHolding {
+                definition_id: e.parameters.stablecoin_definition_id,
+                balance,
+            })
+            .encode(),
+        ));
+        let p = operation_preview(request).unwrap();
+        p["allowed"] == true && p["violationLater"].is_null()
+    };
+    let debt = offered(&ahead["repay"]["full"]);
+    let all = offered(&ahead["repay"]["fullWithAllowance"]);
+    assert!(all > debt && all < debt + debt / 1_000);
+    assert!(repaying(all, all));
+    assert!(!repaying(all, debt));
+    assert!(repaying(debt / 2, debt));
 }
 
 /// Sixth review, 4: an account that can't be read is named, and hides no other.

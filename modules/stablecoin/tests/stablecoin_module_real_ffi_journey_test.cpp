@@ -336,7 +336,7 @@ LOGOS_TEST(positions_lists_public_owners_and_reports_accounts_it_could_not_read)
     LOGOS_ASSERT_EQ(listed.at("unreadAccounts"), json::array({unreadable}));
 }
 
-LOGOS_TEST(token_holdings_are_complete_or_an_error) {
+LOGOS_TEST(token_holdings_name_what_could_not_be_read) {
     Fixture f;
     f.seedEngine();
     const std::string holds_collateral(64, '8');

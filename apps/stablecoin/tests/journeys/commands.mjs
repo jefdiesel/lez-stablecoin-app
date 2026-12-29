@@ -98,7 +98,10 @@ const CARDS = `(function () {
 
 export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
   let b = null;
+  // The action shown when the journey last looked: it can stay for a moment after the next press.
+  let shownBefore = "";
   const remembered = () => `${process.env.JOURNEY_OUTAGE}.remembered`;
+  const newest = 'backend.flow.steps ? JSON.stringify([backend.flow.kind, backend.flow.steps.map(function(s) { return s.transactionId || "" })]) : ""';
   const app = async (js) => JSON.parse(await evalOn(await need("stablecoinApp"), `JSON.stringify(${js})`));
   const now = async () => {
     const { owner, payer, collateral, stablecoins } = await app(
@@ -164,7 +167,6 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
     presstwice: async (button) => {
       // Without waiting for anything. If it can't be pressed, the page has to say why.
       // An action that ended earlier can still be shown.
-      const newest = 'backend.flow.steps ? JSON.stringify([backend.flow.kind, backend.flow.steps.map(function(s) { return s.transactionId || "" })]) : ""';
       const before = await app(newest);
       const started = async () => { const now = await app(newest); return now !== "" && now !== before; };
       let id = await findShown(button);
@@ -288,6 +290,7 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
     },
     remember: async () => {
       b = await now();
+      shownBefore = await app(newest);
       writeFileSync(remembered(), JSON.stringify(b, (_, value) => (typeof value === "bigint" ? `${value}n` : value)));
     },
     recall: async () => {
@@ -314,12 +317,14 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       if (report.smallTargets.length) console.log(`     ${name}: small targets ${JSON.stringify(report.smallTargets)}`);
     },
     settled: async (kind) => {
+      let flow;
       await poll(`${kind} to end`, async () => {
-        const flow = await app("backend.flow");
+        const seen = await app(newest);
+        flow = await app("backend.flow");
+        if (seen === "" || seen === shownBefore) throw new Error("not started");
         if (flow.kind !== kind || flow.state === "running" || flow.state === "unknown") throw new Error(`${flow.kind} ${flow.state} ${flow.error}`);
         return true;
       });
-      const flow = await app("backend.flow");
       if (flow.state !== "done") throw new Error(`${kind} ended as ${flow.state}: ${flow.error} ${flow.reason}`);
     },
   };

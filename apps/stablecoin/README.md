@@ -35,7 +35,9 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
   before the press is counted. If the block then comes later than those 15 minutes, the program
   can refuse the amount: nothing changes in the position, but the network fee is still charged.
   The same can happen after a shorter wait if this device's clock is behind, or if the network
-  has already been paused for more than a day, because the app counts at most a day.
+  has already been paused for more than a day, because the app counts at most a day. If this
+  device's clock is ahead, the limits are a little lower, and repaying in full needs a little
+  more than the debt, by a day of the fee at most.
 - **Somebody else can change the terms before an amount lands.** The app counts on the rates
   as they are, and on anybody starting a fee or a price that stands still. A new redemption
   rate, which follows from the price feed, and new terms by the administrator can't be known

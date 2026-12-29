@@ -290,10 +290,13 @@ Newest last. Each entry is what was decided and why.
     minutes from the last block, perhaps long past. The module now takes the later of that clock
     and this device's. The debt and the ratio on the page are still those of the last block, as the
     time beside them says. A device clock that is behind changes nothing. One that is ahead can't
-    be told from a pause, so it counts, but for a day at most: that makes the limits smaller by a
-    day of fee and price movement, and no device with a wrong clock is kept from using its position.
+    be told from a pause, so it counts, but for a day at most. However wrong the clock is, the
+    limits are then smaller by a day of fee and price movement and no more, and repaying in full
+    takes a day of the fee more in the account than the debt: at 5% a year, about 0.014% of it.
+    Somebody who holds less than that can still repay part of the debt and add collateral.
 48. **The payer at the press is the payer.** The wallet reads its balances while the app checks what
-    the user pressed, and can then take another account to pay, or lose the balance of this one.
+    the user pressed. If nobody chose a payer, that can make another account the one with the
+    most, and so the payer; or the balance of this one can't be read any more.
     The app takes the payer once, looks again just before it hands over the action, and sends
     nothing if it is another account or its balance is unread. A balance that merely changed doesn't
     stop it: the network refuses a payer that has too little (37).
