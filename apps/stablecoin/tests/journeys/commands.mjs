@@ -20,9 +20,18 @@
 //   outage            ask for the network to be stopped, and return the moment it is back
 //   presstwice <sel>  press at once. Either it sends, or the page says why not, on the screen,
 //                     with nothing sent on the chain; then the next press sends
+//   typefrom <sel> <js>  type what the app itself names, like the limit of an amount
+//   network <what>    tell this app's proxy.mjs: pass, hold, or flap, which cuts some reads of the
+//                     account that holds the stablecoin
+//   held              poll until a transaction is kept back
+//   keepsaccount <times>  refresh so often; the account that holds the stablecoin must never go
+//                     missing from the app's list, whatever reads fail
+//   mintonce <amount> <tries>  press for a mint until one is done, also after attempts that failed
+//                     or were given up. The network works again after so many tries, or once the
+//                     app says that it doesn't know. A mint that would create an account fails
 //   settled <kind>    poll until the app says how the action ended, and that it is "done"
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const rpc = process.env.STABLECOIN_SEQUENCER_RPC_URL;
 const U = 10n ** 18n;
@@ -191,6 +200,67 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
       await poll(`${sel} to show`, async () => (id = await findShown(sel)) !== null);
       await evalOn(id, REVEAL);
       await evalOn(id, `(function(){ this.text = ${JSON.stringify(text)}; return 1 }).call(this)`);
+    },
+    typefrom: async (line) => {
+      const sel = line.slice(0, line.indexOf(" ")), text = await app(line.slice(sel.length + 1));
+      if (!/^[1-9][0-9]*$/.test(text)) throw new Error(`not an amount: ${text}`);
+      const id = await need(sel);
+      await evalOn(id, REVEAL);
+      await evalOn(id, `(function(){ this.text = ${JSON.stringify(text)}; return 1 }).call(this)`);
+    },
+    network: async (what) => {
+      const ids = what === "flap" ? await app("backend.stablecoinHoldings.map(function(h) { return h.id })") : [];
+      if (what === "flap" && ids.length !== 1) throw new Error("the account isn't known");
+      writeFileSync(`${process.env.JOURNEY_OUTAGE}.proxy`, [what, ...ids].join(" "));
+    },
+    held: async () => { await poll("a transaction to be kept back", async () => existsSync(`${process.env.JOURNEY_OUTAGE}.proxy.held`)); },
+    keepsaccount: async (times) => {
+      const read = () => app("({ held: backend.stablecoinHoldings.length, error: backend.holdingsError })");
+      await poll("the account to be read once", async () => (await read()).held === 1);
+      let unread = 0;
+      for (let i = 0; i < Number(times); i++) {
+        await app("backend.refreshProtocol() === null");
+        for (let t0 = Date.now(), counted = false; Date.now() - t0 < 1500; await sleep(150)) {
+          const { held, error } = await read();
+          if (held !== 1) throw new Error(`refresh ${i + 1}: ${held} accounts, error "${error}"`);
+          if (error && !counted) { counted = true; unread++; }
+        }
+      }
+      if (!unread) throw new Error("no read failed, so this says nothing");
+      console.log(`     ${times} refreshes, ${unread} could not read the account and said so`);
+    },
+    mintonce: async (line) => {
+      const [amount, tries] = line.split(" ");
+      const press = async (sel) => {
+        const id = await findShown(sel);
+        if (!id || (await evalOn(id, "enabled")) !== true) return false;
+        await evalOn(id, REVEAL);
+        await sleep(300);
+        await click(id);
+        return true;
+      };
+      const control = `${process.env.JOURNEY_OUTAGE}.proxy`;
+      const pass = () => writeFileSync(control, "pass");
+      let presses = 0, more = "";
+      const said = [];
+      await poll("a mint to end well", async () => {
+        const { state, error, steps } = await app('({ state: backend.flow.state || "", error: backend.flow.error || "", steps: (backend.flow.steps || []).map(function(s) { return s.name }) })');
+        if (steps.length > 1) { more = steps.join(", "); return true; }
+        if (state === "done") return true;
+        if (state === "running") return false;
+        if (state === "unknown") { pass(); await press("stableFlowStop"); return false; }
+        if (state) { if (await press("stableFlowDismiss")) said.push(error || state); return false; }
+        if (presses >= Number(tries)) pass();
+        const field = await findShown("stableAmount");
+        if (!field) { await press("stableAction_mint"); return false; }
+        if ((await evalOn(field, "text")).replace(/[^0-9]/g, "") !== amount)
+          await evalOn(field, `(function(){ this.text = ${JSON.stringify(amount)}; return 1 }).call(this)`);
+        if (await press("stableOperationSubmit")) { presses++; await sleep(500); }
+        return false;
+      });
+      console.log(`     ${presses} presses, the others ended as: ${JSON.stringify(said)}`);
+      if (more) throw new Error(`the mint wants to create an account first: ${more}`);
+      pass();
     },
     secret: async (sel) => {
       const id = await need(sel);

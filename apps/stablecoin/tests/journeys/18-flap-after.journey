@@ -1,0 +1,35 @@
+# The user keeps trying to mint while the account that holds the stablecoin often can't be read.
+# It must never be taken for one that doesn't exist: a second one would cost a fee.
+# In the end there is one mint more, into the same account.
+step The wallet opens on a bad connection
+eval backend.loadUiModule("stablecoin_ui")
+timeout 300000
+expectvisible stablecoinApp
+press walletConnectButton
+expectvisible unlockWalletPasswordField
+secret unlockWalletPasswordField
+press unlockWalletButton
+expect stablecoinApp :: backend.positionsLoaded === true && backend.positions.length === 1
+
+step The account is never taken for a missing one
+timeout 300000
+keepsaccount 40
+
+step The mint is pressed until one is done
+timeout 900000
+press stableManage
+check stablePositionCard :: visible
+mintonce 10000000000000000000 6
+look done
+
+step It is one transaction, into the account the user has
+timeout 120000
+settled mint
+caughtup
+recall
+check stablecoinApp :: backend.flow.steps.length === 1
+check stablecoinApp :: backend.stablecoinHoldings.length === 1
+timeout 60000
+chain n - b.n === 1 && s - b.s === 10n * U && p.debt - b.p.debt > 9n * U && p.debt - b.p.debt <= 10n * U
+press stableFlowDismiss
+absent stableFlow

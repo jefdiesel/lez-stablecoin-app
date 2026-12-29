@@ -1,0 +1,30 @@
+# The fee has stood still for longer than seven days. The user withdraws up to the limit the app
+# names. After the press and before the block, somebody else has the fee accrued, and it runs
+# again. proxy.mjs keeps the transaction back until round.sh has done that.
+step The fee stands still, and the app names a limit
+timeout 300000
+check stablePositionCard :: visible
+check stablecoinApp :: backend.protocol.isFeePaused === true
+caughtup
+remember
+press stableAction_withdraw
+typefrom stableAmount backend.positions[0].withdraw.suggested
+check stablePreview :: visible
+check stableOperationSubmit :: enabled === true
+look preview
+
+step It is sent, and the fee starts again before it lands
+network hold
+press stableOperationSubmit
+held
+expect stablecoinApp :: backend.flow.kind === "withdraw" && backend.flow.steps[0].status === "submitting"
+
+step It is applied all the same
+timeout 600000
+settled withdraw
+timeout 60000
+chain p.collateral < b.p.collateral && p.collateral + c === b.p.collateral + b.c && p.debt === b.p.debt && n - b.n === 1
+check stablecoinApp :: backend.protocol.isFeePaused === false
+look done
+press stableFlowDismiss
+absent stableFlow

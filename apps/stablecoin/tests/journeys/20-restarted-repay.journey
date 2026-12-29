@@ -1,0 +1,26 @@
+# The same with "All" of a repayment: what the app fills in has to clear the debt although the
+# fee starts again in between, or the program refuses the rest as too small a debt.
+step The fee stands still, and All fills in the debt
+timeout 300000
+check stablePositionCard :: visible
+check stablecoinApp :: backend.protocol.isFeePaused === true
+caughtup
+remember
+press stableAction_repay
+press stableAmountMax
+check stablePreview :: visible
+check stableOperationSubmit :: enabled === true
+look preview
+
+step It is sent, and the fee starts again before it lands
+network hold
+press stableOperationSubmit
+held
+expect stablecoinApp :: backend.flow.kind === "repay" && backend.flow.steps[0].status === "submitting"
+
+step It clears the debt
+timeout 600000
+settled repay
+timeout 60000
+chain p.debt === 0n && p.collateral === b.p.collateral && b.s - s >= b.p.debt && n - b.n === 1
+look done

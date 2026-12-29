@@ -1,0 +1,9 @@
+# The connection starts to come and go: some reads of the account that holds the stablecoin
+# fail, and everything else works. Restart Basecamp after this one, so that the app
+# doesn't know the account yet, and play 18. proxy.mjs cuts the reads.
+step The position and the account for the stablecoin are known
+timeout 240000
+check stablePositionCard :: visible
+caughtup
+remember
+network flap
