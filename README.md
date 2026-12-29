@@ -9,10 +9,10 @@ This is independent work for [RFP-033](https://github.com/logos-co/rfp), built o
 **Status: a first version. Not audited. Not for real funds.**
 
 - **Works:** open, deposit, withdraw, mint and repay, and repay-and-close in one action (three transactions, can be resumed). A preview before each action, a warning margin you set, a projection, and the rule behind every refusal.
-- **Tested** in headless Basecamp 0.4.2 on local LEZ v0.4.1 chains, with development-mode proofs, at three window sizes. That includes slow blocks, outages and restarts.
+- **Tested** in headless Basecamp 0.4.2 on local LEZ v0.4.1 chains, with development-mode proofs, at three window sizes. That includes slow blocks, outages, restarts and half an hour without a block.
 - **On the public testnet:** one loan from opening to closing, against Logos's own stablecoin. [Every transaction](apps/stablecoin/TESTNET.md).
 - **Not built:** private accounts, recovery from seed, history, liquidated positions. The packages are unsigned.
-- AI agents wrote most of the code, and a separate AI agent reviewed the first version (`17da476`). The commits after it have been tested, not separately reviewed.
+- AI agents wrote most of the code, and separate AI agents reviewed it up to `e9aaf30`. The code commits after that, up to `b952afa`, fix what the last review found. They have been tested, not separately reviewed.
 
 **What was added:** [`apps/stablecoin`](apps/stablecoin/README.md) (the app), and in [`modules/stablecoin`](modules/stablecoin/README.md) the calls for previews, limits and projections. The stablecoin program itself is unchanged. [`MAP.md`](apps/stablecoin/MAP.md) goes through the RFP item by item, and [`DECISIONS.md`](apps/stablecoin/DECISIONS.md) says why it works the way it does.
 
