@@ -228,6 +228,23 @@ Item {
             compare(typeof fake.started.collateralAmount, "string")
         }
 
+        function test_a_preview_that_could_not_be_read_is_asked_again_data() { return [{ tag: "account_read_failed" }, { tag: "backend_error" }] }
+        function test_a_preview_that_could_not_be_read_is_asked_again(data) {
+            open()
+            fake.answer = { status: "error", error: data.tag }
+            press("stableManage")
+            press("stableAction_withdraw")
+            shown("stableAmount").text = "1000"
+            tryVerify(function() { return shown("stableOperationError") !== null })
+            verify(!shown("stableOperationSubmit").enabled)
+            fake.answer = { status: "ok", preview: preview(true, "") }
+            tryVerify(function() { return shown("stableOperationSubmit").enabled }, 9000)
+            compare(shown("stableOperationError"), null)
+            const asked = fake.asked.length
+            wait(5500)
+            compare(fake.asked.length, asked, "an answered question is not asked again")
+        }
+
         function test_a_broken_rule_is_named_and_blocks() {
             open()
             fake.answer = { status: "ok", preview: preview(false, "position_undercollateralized") }

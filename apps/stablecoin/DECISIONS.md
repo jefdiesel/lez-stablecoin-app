@@ -275,3 +275,7 @@ Newest last. Each entry is what was decided and why.
     the most when it can't read the balance of the chosen one, and the user would pay from an
     account they didn't choose. This app keeps the account that was chosen or shown, says that
     its balance couldn't be read, and sends nothing until it can. The shared code is unchanged.
+46. **A preview that couldn't be read is asked again by itself.** The question to the module follows
+    what the user types, so after one failed read the form stayed shut until the amount was
+    changed. It now asks every five seconds until it has an answer. An answer that says no is
+    an answer, and isn't asked again.

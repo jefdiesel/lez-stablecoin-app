@@ -30,9 +30,23 @@ QtObject {
 
     property int serial: 0
 
+    // Waiting for the answer to `request`. A second question would throw the first one away.
+    property bool asking: false
+
     onRequestChanged: ask()
 
+    // The question stays the same while nobody types, so without this a form would stay shut
+    // after one read that failed.
+    property Timer again: Timer {
+        interval: 5000
+        repeat: true
+        running: root.request !== null && !root.asking
+            && (root.error === "account_read_failed" || root.error === "backend_error")
+        onTriggered: root.send()
+    }
+
     function ask() {
+        root.asking = false
         ++root.serial
         root.answered = null
         root.preview = null
@@ -50,27 +64,34 @@ QtObject {
 
     property Timer delay: Timer {
         interval: 300
-        onTriggered: {
-            const asked = root.request
-            const serial = root.serial
-            if (!asked || !root.backend)
+        onTriggered: root.send()
+    }
+
+    function send() {
+        const asked = root.request
+        const serial = root.serial
+        if (!asked || !root.backend)
+            return
+        root.asking = true
+        root.runtime.watch(root.backend.previewOperation(asked.preview || asked), function(result) {
+            if (serial !== root.serial)
                 return
-            root.runtime.watch(root.backend.previewOperation(asked.preview || asked), function(result) {
-                if (serial !== root.serial)
-                    return
-                if (result.status !== "ok") {
-                    root.error = result.error || "backend_error"
-                    return
-                }
-                root.preview = result.preview
-                root.answered = asked
-                if (result.preview.allowed)
-                    root.askFee(asked, serial)
-            }, function(failure) {
-                if (serial === root.serial)
-                    root.error = "backend_error"
-            })
-        }
+            root.asking = false
+            if (result.status !== "ok") {
+                root.error = result.error || "backend_error"
+                return
+            }
+            root.error = ""
+            root.preview = result.preview
+            root.answered = asked
+            if (result.preview.allowed)
+                root.askFee(asked, serial)
+        }, function(failure) {
+            if (serial !== root.serial)
+                return
+            root.asking = false
+            root.error = "backend_error"
+        })
     }
 
     // What startOperation takes: the request, and what the user saw when they agreed.
@@ -82,6 +103,7 @@ QtObject {
     function replace(preview) {
         const asked = root.request
         ++root.serial
+        root.asking = false
         root.preview = preview
         root.answered = asked
         root.error = ""
