@@ -28,9 +28,9 @@ check stableOperationSubmit :: enabled === true
 absent stableOperationError
 look offered
 
-step Twenty-nine minutes after the last block that is refused as well
+step Thirty minutes after the last block that is refused as well
 timeout 1200000
-blockage 29
+blockage 30
 timeout 120000
 press stableOperationSubmit
 check stableOperationError :: message.indexOf("Nothing was sent") >= 0 && message.indexOf("Use a little less") > 0
