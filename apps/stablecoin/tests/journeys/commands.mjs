@@ -116,11 +116,13 @@ export default ({ evalOn, findShown, need, poll, sleep, click, shot }) => {
   };
   return {
     press: async (sel) => {
-      let id;
-      await poll(`${sel} to be enabled`, async () => (id = await findShown(sel)) && (await evalOn(id, "enabled")) === true);
-      await evalOn(id, REVEAL);
-      await sleep(300);
-      await click(id);
+      await poll(`${sel} to be enabled`, async () => {
+        const id = await findShown(sel);
+        if (!id || (await evalOn(id, "enabled")) !== true) return false;
+        // A refresh makes the rows of a list anew: then it is found again.
+        try { await evalOn(id, REVEAL); await sleep(300); await click(id); return true; }
+        catch (e) { if (/not found/i.test(e.message)) return false; throw e; }
+      });
     },
     check: async (line) => {
       const at = line.indexOf(" :: ");
