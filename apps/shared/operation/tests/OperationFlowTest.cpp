@@ -130,6 +130,23 @@ private slots:
         QCOMPARE(::error(flow), error);
         QVERIFY(signers.record.isEmpty());
     }
+    void aStepWithNothingLeftToDoIsPassedOver()
+    {
+        QStringList sent;
+        OperationFlow::Calls given = calls([&](const QString& step) { sent << step; return ok(QStringLiteral("tx")); },
+                                           [](const QString&) { return receipt(QStringLiteral("applied")); });
+        given.check = [](const QString& step, const QVariantMap&) {
+            return QVariantMap { { QStringLiteral("status"), QStringLiteral("ok") }, { QStringLiteral("skip"), step == QStringLiteral("rest") } };
+        };
+        OperationFlow flow(given);
+        flow.pollMilliseconds = 1;
+        flow.start(QStringLiteral("close"), QStringLiteral("owner"),
+                   { QStringLiteral("repay"), QStringLiteral("rest"), QStringLiteral("close") }, {});
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+        QCOMPARE(sent, (QStringList { QStringLiteral("repay"), QStringLiteral("close") }));
+        QCOMPARE(stepStatus(flow, 1), QStringLiteral("done"));
+    }
+
     void noAnswerToTheSendStaysUnknown()
     {
         OperationFlow flow(calls([](const QString&) { return QVariantMap(); },

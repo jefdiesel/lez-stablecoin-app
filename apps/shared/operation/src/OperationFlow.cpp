@@ -241,6 +241,10 @@ void OperationFlow::submitCurrent()
             fail(error.isEmpty() ? QStringLiteral("check_unanswered") : error, text(answer, "reason"));
             return;
         }
+        if (answer.value(QStringLiteral("skip")).toBool()) {
+            applied({});
+            return;
+        }
     }
 
     // First what will tell later whether it went through, then the transaction: after a

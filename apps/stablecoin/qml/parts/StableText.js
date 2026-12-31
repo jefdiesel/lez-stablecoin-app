@@ -208,7 +208,7 @@ function explain(code, reason) {
     case "private_native_none":
         return qsTr("None of your private accounts holds enough of the network's token for a fee. Open the Privacy page and move some there first.")
     case "private_native_short":
-        return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position.") + shortText(reason)
+        return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position. Move some there on the Privacy page.") + shortText(reason)
     case "private_collateral_short":
         return qsTr("Your private accounts don't hold that much collateral.") + shortText(reason)
     case "private_stablecoin_short":

@@ -53,7 +53,8 @@ public:
         std::function<QVariantMap(const QString& transactionId)> receipt;
         // Whether a step still holds. Asked before every step after the first, because the
         // caller's own checks were at the click. { status: ok }, or an error, and then the
-        // step is not sent; no answer is one too (check_unanswered). May be left out.
+        // step is not sent; no answer is one too (check_unanswered). With skip: true there is
+        // nothing left for this step to do, and the flow goes on. May be left out.
         std::function<QVariantMap(const QString& step, const QVariantMap& context)> check = {};
     };
 

@@ -1372,6 +1372,15 @@ QVariantMap StablecoinUiBackend::checkPrivately(const QString& step, const QVari
             ? PrivatePath::plan(request, request.value(QStringLiteral("accounts")).toMap(), chain) : PrivatePath::Plan();
         if (problem.isEmpty() && plan.names().value(0) == step)
             break;
+        // The repayment took all that was set ready for it, or moving what is left of the fees
+        // would cost more than it brings.
+        static const QStringList cleaning { QStringLiteral("purse"), QStringLiteral("sweep"), QStringLiteral("refund") };
+        if (problem.isEmpty() && plan.error.isEmpty() && cleaning.contains(step) && !plan.names().contains(step)
+            && (plan.steps.isEmpty() || cleaning.contains(plan.names().first()))) {
+            QVariantMap result = okResult();
+            result[QStringLiteral("skip")] = true;
+            return result;
+        }
         // The receipt is there, and the node that was asked can still be a block behind.
         if (tries == CHAIN_TRIES) {
             QVariantMap result = errorResult(!problem.isEmpty() ? problem

@@ -174,10 +174,13 @@ struct Planner {
     }
     void fund()
     {
-        // The network sets a fee aside before it knows what a transaction takes. One without a
-        // proof takes less than half of that.
-        const int proofs = plan.proofs();
-        const Amount need = feeEach * Amount(proofs) + feeEach / 2 * Amount(plan.steps.size() - proofs) + feeEach;
+        // What each is likely to take, in halves of a plain proven transfer, and what the network
+        // sets aside beyond that for the last one. Measured on a local chain; see DECISIONS.md.
+        Amount halves = 0;
+        for (const PrivatePath::Step& step : std::as_const(plan.steps))
+            halves += !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
+        const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
+        const Amount need = (likely == 0 ? feeEach : likely) * halves / 2 + feeEach;
         const Amount have = held(payer, NATIVE);
         if (plan.steps.isEmpty() || have >= need || !plan.error.isEmpty())
             return;

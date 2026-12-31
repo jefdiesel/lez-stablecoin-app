@@ -14,6 +14,7 @@
 #include <csignal>
 #include <sys/resource.h>
 #include <QTemporaryDir>
+#include <QJsonDocument>
 #include <QtTest>
 
 #include <memory>
@@ -1306,6 +1307,8 @@ private slots:
         QCOMPARE(app.note(own).value(QStringLiteral("goal")).toString(), QString());
 
         QCOMPARE(app.start(app.agreedPrivately("close", 0, 100, own)), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(app.state() != QStringLiteral("running"), 40000);
+        QVERIFY2(app.error().isEmpty(), QJsonDocument::fromVariant(app.backend->flow()).toJson(QJsonDocument::Compact).constData());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 40000);
         QVERIFY(!chain().positions.contains(own));
         QCOMPARE(total(&FakeChain::Funds::collateral, true), 700);
@@ -1414,6 +1417,8 @@ private slots:
         App app(*logos);
         QTRY_COMPARE(app.backend->privateFunds().value(QStringLiteral("owners")).toStringList(), QStringList { own });
         QCOMPARE(app.start(app.agreedPrivately("close", 0, 40, own)), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(app.state() != QStringLiteral("running"), 40000);
+        QVERIFY2(app.error().isEmpty(), QJsonDocument::fromVariant(app.backend->flow()).toJson(QJsonDocument::Compact).constData());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 40000);
         QCOMPARE(total(&FakeChain::Funds::collateral, true), 1000);
         QCOMPARE(total(&FakeChain::Funds::stablecoin, true), 10);
