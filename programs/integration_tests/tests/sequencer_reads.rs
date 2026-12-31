@@ -28,13 +28,13 @@ fn a_deployed_program_is_put_together_and_checked_against_its_header() {
         .to_loader_actor_state()
     };
     let (first, last) = binary.user_elf.split_at(1000);
-    let load = |header, last| {
+    let load_pinned = |header, last, pinned| {
         let chain = BTreeMap::from([
             (program, header),
             (one, part(first, Some(two))),
             (two, last),
         ]);
-        deployed_program(program, |account| {
+        deployed_program(program, pinned, |account| {
             chain
                 .get(&account)
                 .cloned()
@@ -43,6 +43,14 @@ fn a_deployed_program_is_put_together_and_checked_against_its_header() {
         .map_err(|error| error.0)
     };
 
+    // A node that lies serves a program of its own and the header that fits it.
+    let other = Some([7; 8]);
+    assert_eq!(
+        load_pinned(header(image_id), part(last, None), other),
+        Err("program_not_the_pinned_one")
+    );
+    assert!(load_pinned(header(image_id), part(last, None), Some(image_id)).is_ok());
+    let load = |header, last| load_pinned(header, last, None);
     let loaded = load(header(image_id), part(last, None)).expect("the program is whole");
     assert_eq!(loaded["elf"], hex::encode(TOKEN_ELF));
     assert_eq!(

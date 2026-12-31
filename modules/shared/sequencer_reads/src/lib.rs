@@ -29,7 +29,8 @@ use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
 
 /// A code to show or to act on: `account_read_failed`, `invalid_account_id`,
-/// `invalid_transaction_id`, `program_header_unavailable` or `program_binary_mismatch`.
+/// `invalid_transaction_id`, `program_header_unavailable`, `program_binary_mismatch` or
+/// `program_not_the_pinned_one`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadError(pub &'static str);
 
@@ -46,6 +47,7 @@ pub type ReadResult = Result<Value, ReadError>;
 const READ_FAILED: ReadError = ReadError("account_read_failed");
 const NO_PROGRAM: ReadError = ReadError("program_header_unavailable");
 const OTHER_PROGRAM: ReadError = ReadError("program_binary_mismatch");
+const NOT_PINNED: ReadError = ReadError("program_not_the_pinned_one");
 
 const ANSWER_TIME: Duration = Duration::from_secs(5);
 /// A part of a program has some 100 KB, and a busy network sends it slowly.
@@ -208,18 +210,27 @@ fn read_account(request: &PublicAccountRequest, config: Option<WalletConfig>) ->
     )?)
 }
 
-/// The program deployed at `program`, as the wallet takes it: `{imageIdHex, elf}` in hex. `state`
-/// reads the loader's state of an account. What it returns is put together again and must have the
-/// image ID its header names, so that a damaged program is never run. The header itself is taken
-/// on the node's word: the network checks a private transaction against its own.
+/// The program deployed at `program`, as the wallet takes it: `{imageIdHex, elf, pinned}`, in hex.
+/// `state` reads the loader's state of an account. What it returns is put together again and must
+/// have the image ID its header names, so that a damaged program is never run.
+///
+/// The header comes from the same node as the parts, so a node that lies can make the two agree.
+/// `pinned` is the image ID the caller knows this program by, from somewhere else: any other is
+/// refused before its parts are read. Without one the header is taken on the node's word, and only
+/// the network is left to refuse a private transaction that ran other code.
 ///
 /// # Errors
-/// `program_header_unavailable`, or `program_binary_mismatch` if the parts don't make that program.
+/// `program_header_unavailable`, `program_not_the_pinned_one`, or `program_binary_mismatch` if the
+/// parts don't make the program of the header.
 pub fn deployed_program(
     program: AccountId,
+    pinned: Option<ProgramId>,
     mut state: impl FnMut(AccountId) -> Result<Vec<u8>, ReadError>,
 ) -> ReadResult {
     let header = ProgramHeader::from_loader_actor_state(&state(program)?).ok_or(NO_PROGRAM)?;
+    if pinned.is_some_and(|image_id| image_id != header.image_id) {
+        return Err(NOT_PINNED);
+    }
     let mut bytecode = Vec::new();
     let mut next = Some(header.program_first_segment);
     for _ in 0..MAX_PROGRAM_SEGMENTS {
@@ -243,6 +254,7 @@ pub fn deployed_program(
     Ok(json!({
         "imageIdHex": hex::encode(image_id.map(u32::to_le_bytes).concat()),
         "elf": hex::encode(binary.encode()),
+        "pinned": pinned.is_some(),
     }))
 }
 
@@ -250,9 +262,13 @@ pub fn deployed_program(
 ///
 /// # Errors
 /// As [`deployed_program`], and as [`read_public_account`] for a part that can't be read.
-pub fn read_program(request: &PublicAccountRequest, wallet_config: &str) -> ReadResult {
+pub fn read_program(
+    request: &PublicAccountRequest,
+    pinned: Option<ProgramId>,
+    wallet_config: &str,
+) -> ReadResult {
     let program = account_id(&request.id).ok_or(ReadError("invalid_account_id"))?;
-    deployed_program(program, |account| {
+    deployed_program(program, pinned, |account| {
         let response = rpc(
             &request.sequencer,
             self::wallet_config(wallet_config),
@@ -269,6 +285,17 @@ pub fn read_program(request: &PublicAccountRequest, wallet_config: &str) -> Read
             .as_ref()
             .to_vec())
     })
+}
+
+/// An image ID from its 64 lowercase hexadecimal characters.
+#[must_use]
+pub fn image_id(value: &str) -> Option<ProgramId> {
+    let bytes = account_id(value)?.into_value();
+    let mut words = [0_u32; 8];
+    for (word, bytes) in words.iter_mut().zip(bytes.chunks_exact(4)) {
+        *word = u32::from_le_bytes(bytes.try_into().ok()?);
+    }
+    Some(words)
 }
 
 fn rpc(
@@ -640,7 +667,7 @@ mod tests {
             program_first_segment: id(2),
             immutable: true,
         };
-        let read = |header: ProgramHeader, second: ProgramSegment| {
+        let read_pinned = |header: ProgramHeader, second: ProgramSegment, pinned| {
             let states = [
                 (id(1), header.to_loader_actor_state()),
                 (id(2), part(&elf[..60], Some(id(3))).to_loader_actor_state()),
@@ -649,11 +676,12 @@ mod tests {
             if std::env::var_os("SHOW_PROGRAM").is_some() {
                 println!("{states:?}");
             }
-            deployed_program(id(1), |account| {
+            deployed_program(id(1), pinned, |account| {
                 let found = states.iter().find(|(id, _)| *id == account);
                 Ok(found.map(|(_, state)| state.clone()).unwrap_or_default())
             })
         };
+        let read = |header, second| read_pinned(header, second, None);
         let program = read(header(image_id), part(&elf[60..], None)).expect("the program");
         let expected = hex::encode(ProgramBinary::new(&elf, V1COMPAT_ELF).encode());
         assert_eq!(program["elf"], expected);
@@ -673,6 +701,17 @@ mod tests {
             read(header(image_id), part(&elf[60..], Some(id(4)))),
             Err(NO_PROGRAM)
         );
+        // A node that serves another program, with a header that fits it.
+        let known = Some([7; 8]);
+        assert_eq!(
+            read_pinned(header(image_id), part(&elf[60..], None), known),
+            Err(NOT_PINNED)
+        );
+        let pinned = read_pinned(header(image_id), part(&elf[60..], None), Some(image_id));
+        assert_eq!(pinned.expect("the program")["pinned"], true);
+        assert_eq!(program["pinned"], false);
+        let text = program["imageIdHex"].as_str().expect("text");
+        assert_eq!(super::image_id(text), Some(image_id));
         // Parts in a circle end.
         assert_eq!(
             read(header(image_id), part(&elf[60..], Some(id(2)))),
@@ -687,7 +726,7 @@ mod tests {
             id: env::var("PROGRAM").unwrap(),
             sequencer: env::var("SEQUENCER").unwrap(),
         };
-        let read = read_program(&request, "NO_WALLET_CONFIG").unwrap();
+        let read = read_program(&request, None, "NO_WALLET_CONFIG").unwrap();
         println!(
             "{} {}",
             read["imageIdHex"],
