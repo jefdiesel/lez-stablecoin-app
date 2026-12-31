@@ -97,7 +97,7 @@ ColumnLayout {
         const request = { operation: "open", ownerId: ownerId, collateralAmount: collateral.amount,
             stablecoinAmount: mint.amount === "" ? "0" : mint.amount }
         if (hidden)
-            request.private = true
+            request.fromPrivate = true
         else
             request.userCollateralHoldingId = collateralHolding.id
         if (!hidden && stablecoinHolding)

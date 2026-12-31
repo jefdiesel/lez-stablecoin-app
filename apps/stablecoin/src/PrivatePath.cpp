@@ -45,6 +45,8 @@ struct Planner {
     const QVariantMap& accounts;
     const PrivatePath::Chain& chain;
     QString owner;
+    // The owner, unless the request names another public account.
+    QString payer;
     Amount feeEach;
     PrivatePath::Plan plan;
 
@@ -63,8 +65,9 @@ struct Planner {
     void add(const QString& name, const QString& method, QVariantMap args, bool proof)
     {
         args[QStringLiteral("ownerId")] = owner;
+        args[QStringLiteral("signerId")] = owner;
         if (!args.contains(QStringLiteral("feePayerId")))
-            args[QStringLiteral("feePayerId")] = owner;
+            args[QStringLiteral("feePayerId")] = payer;
         plan.steps << PrivatePath::Step { name, method, args, proof };
     }
     void holding(const QString& name, const QString& id, const QString& asset, bool proof)
@@ -162,7 +165,7 @@ struct Planner {
         }
         const Amount spare = held(owner, NATIVE);
         // What stays pays for sending the rest.
-        if (spare > feeEach * 2 && feeEach > 0 && asked(NATIVE)) {
+        if (payer == owner && spare > feeEach * 2 && feeEach > 0 && asked(NATIVE)) {
             const QString wanted = text(request, QStringLiteral("nativeAmount"));
             const Amount most = spare - feeEach;
             transfer(QStringLiteral("refund"), NATIVE, owner, account(PrivatePath::CHANGE),
@@ -172,10 +175,10 @@ struct Planner {
     void fund()
     {
         const Amount need = feeEach * Amount(plan.steps.size());
-        const Amount have = held(owner, NATIVE);
+        const Amount have = held(payer, NATIVE);
         if (plan.steps.isEmpty() || have >= need || !plan.error.isEmpty())
             return;
-        const Amount best = feeEach * Amount(plan.steps.size() + SPARE) * 2;
+        const Amount best = feeEach * Amount(plan.steps.size() + SPARE);
         const QList<QVariantMap> savings = largestFirst(NATIVE);
         const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
         // The payer needs its own fee on top.
@@ -186,9 +189,9 @@ struct Planner {
             return;
         }
         const QList<PrivatePath::Step> rest = std::exchange(plan.steps, {});
-        const QString payer = text(savings.first(), QStringLiteral("accountId"));
-        transfer(QStringLiteral("fund"), NATIVE, payer, owner, much,
-                 { { QStringLiteral("feePayerId"), payer }, { QStringLiteral("signerId"), owner } });
+        const QString source = text(savings.first(), QStringLiteral("accountId"));
+        transfer(QStringLiteral("fund"), NATIVE, source, payer, much,
+                 { { QStringLiteral("feePayerId"), source } });
         plan.steps << rest;
     }
 
@@ -288,7 +291,9 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain)
 
 Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& chain)
 {
-    Planner planner { request, accounts, chain, text(request, QStringLiteral("ownerId")),
+    const QString owner = text(request, QStringLiteral("ownerId"));
+    const QString payer = text(request, QStringLiteral("payer"));
+    Planner planner { request, accounts, chain, owner, payer.isEmpty() ? owner : payer,
                       amount(text(request, QStringLiteral("feeEach"))), {} };
     planner.run();
     return planner.plan;

@@ -22,7 +22,7 @@ StableCard {
     objectName: "stableFinish"
     title: operation === "close" ? qsTr("Finish closing") : qsTr("Take it back")
 
-    function request() { return { operation: root.operation, ownerId: root.ownerId, private: true, isClosed: root.operation === "close" } }
+    function request() { return { operation: root.operation, ownerId: root.ownerId, fromPrivate: true, isClosed: root.operation === "close" } }
     function ask(name, owner) {
         root.operation = name
         root.ownerId = T.clean(owner)

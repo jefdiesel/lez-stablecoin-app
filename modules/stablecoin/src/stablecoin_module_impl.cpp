@@ -624,10 +624,15 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
     const bool private_payer = private_ids.count(payer) != 0;
     if (!private_payer) extra.push_back(payer);
     for (const auto& id : extra) {
-        bool signs = false;
+        // The wallet finds what the payer holds only when it is named under the native token,
+        // whatever else it is named under.
+        bool named = false;
         for (std::size_t i = 0; i < accounts.size(); ++i)
-            if (accounts[i] == id) signs = grants[i] = true;
-        if (signs) continue;
+            if (accounts[i] == id) {
+                grants[i] = true;
+                named = named || id != payer || programs[i] == NATIVE_PROGRAM;
+            }
+        if (named) continue;
         accounts.push_back(id);
         programs.push_back(NATIVE_PROGRAM);
         grants.push_back(true);

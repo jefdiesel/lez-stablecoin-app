@@ -125,7 +125,7 @@ QtObject {
                 return
             root.estimating = false
             root.tested = true
-            if (asked.private === true) {
+            if (asked.fromPrivate === true) {
                 root.steps = result.steps || []
                 root.setAside = String(result.setAside || "")
                 root.fee = String(result.estimatedFee || "")

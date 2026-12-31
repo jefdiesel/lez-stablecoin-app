@@ -58,7 +58,8 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain);
 // What is left of an operation. `request` has operation (open, deposit, withdraw, mint, repay,
 // close, or hide: what the account holds goes to private accounts, or only the `assets` named,
 // and of the native token no more than nativeAmount), ownerId, the amounts as for the public way, maximumBurn for closing, and feeEach: what the network sets aside for
-// one transaction. `accounts` are the four above.
+// one transaction. For hide a `payer` may be named, a public account that pays instead of the
+// owner. `accounts` are the four above.
 Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& chain);
 
 // Decimal strings up to u128. An amount that isn't one counts as zero.

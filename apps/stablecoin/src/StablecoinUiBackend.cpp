@@ -249,7 +249,7 @@ void pause(int milliseconds)
     loop.exec();
 }
 
-const QString PRIVATE = QStringLiteral("private");
+const QString PRIVATE = QStringLiteral("fromPrivate");
 const QString GOAL = QStringLiteral("goal");
 
 } // namespace
@@ -1109,13 +1109,13 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     if (hidden) {
         PrivatePath::Chain chain;
         QString problem = readChain(request, chain);
-        if (problem.isEmpty())
-            problem = feeForEach(chain, request);
         if (problem.isEmpty() && !prepareAccounts(request, chain))
             problem = QStringLiteral("account_not_made");
         // The accounts made just now have to be read as well.
         if (problem.isEmpty())
             problem = readChain(request, chain);
+        if (problem.isEmpty())
+            problem = feeForEach(chain, request);
         if (!problem.isEmpty())
             return errorResult(problem);
         const PrivatePath::Plan plan = PrivatePath::plan(request, request.value(QStringLiteral("accounts")).toMap(), chain);
@@ -1154,7 +1154,9 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         return errorResult(closing ? QStringLiteral("position_not_found") : QStringLiteral("bad_request"));
     request = withSettings(request);
     request.remove(QStringLiteral("dryRun"));
-    request[QStringLiteral("feePayerId")] = payer;
+    // Its nonce is watched beside the owner's.
+    request[QStringLiteral("feePayerId")] = hidden && request.contains(QStringLiteral("payer"))
+        ? text(request, "payer") : payer;
     request[QStringLiteral("recordKey")] = m_recordKey;
     // The reads above let other calls in, and the wallet's own reads of its balances.
     if (const QString why = blocker(); !why.isEmpty())
@@ -1224,6 +1226,10 @@ QString StablecoinUiBackend::readChain(const QVariantMap& request, PrivatePath::
     chain.debt = text(position, "normalizedDebtAmount");
 
     QVariantList ids { owner };
+    // A public account that isn't a position's own may hold nothing to pay with.
+    const QString payer = text(request, "operation") == QStringLiteral("hide") ? feePayer() : QString();
+    if (!payer.isEmpty() && !ids.contains(payer))
+        ids << payer;
     const QVariantMap accounts = request.value(QStringLiteral("accounts")).toMap();
     for (const QVariant& id : accounts)
         ids << id;
@@ -1245,7 +1251,7 @@ bool StablecoinUiBackend::prepareAccounts(QVariantMap& request, const PrivatePat
     QVariantMap note = positionNotes().value(owner).toMap();
     QVariantMap accounts;
     for (const QString& which : { PrivatePath::TILL, PrivatePath::COINS, PrivatePath::BACK, PrivatePath::CHANGE })
-        if (note.contains(which))
+        if (!text(note, which.toLatin1().constData()).isEmpty())
             accounts[which] = note.value(which);
     for (const QString& which : PrivatePath::accountsFor(request, chain)) {
         if (accounts.contains(which))
@@ -1271,16 +1277,30 @@ QString StablecoinUiBackend::feeForEach(const PrivatePath::Chain& chain, QVarian
     QString payer;
     QString most = QStringLiteral("0");
     for (const QVariantMap& saved : chain.savings)
-        if (PrivatePath::isZero(PrivatePath::difference(most, text(saved, "native")))
-            && !PrivatePath::isZero(text(saved, "native"))) {
+        if (!PrivatePath::isZero(PrivatePath::difference(text(saved, "native"), most))) {
             payer = text(saved, "accountId");
             most = text(saved, "native");
         }
-    const QString own = text(chain.funds.value(owner), "native");
-    const bool fromOwner = payer.isEmpty() && !chain.savings.isEmpty() && !PrivatePath::isZero(own);
-    if (fromOwner) {
-        payer = owner;
-        trial[QStringLiteral("toId")] = text(chain.savings.first(), "accountId");
+    request.remove(QStringLiteral("payer"));
+    const bool hides = text(request, "operation") == QStringLiteral("hide");
+    if (payer.isEmpty() || hides) {
+        // From the public account itself, or the one that pays for the wallet, to a private one.
+        const QString change = text(request.value(QStringLiteral("accounts")).toMap(), "change");
+        const QString to = !change.isEmpty() ? change : text(chain.savings.value(0), "accountId");
+        const QString wallets = hides ? m_logos->lez_core.account_id_to_base58(feePayer()) : QString();
+        const QString own = text(chain.funds.value(owner), "native");
+        // Never for a position's account: that would show whose it is.
+        const QString goal = text(positionNotes().value(owner).toMap(), "goal");
+        const bool ofPosition = chain.hasPosition || goal == QStringLiteral("open") || goal == QStringLiteral("close");
+        const bool other = !ofPosition && !wallets.isEmpty() && wallets != owner
+            && PrivatePath::isZero(PrivatePath::difference(own, text(chain.funds.value(wallets), "native")));
+        const QString from = other ? wallets : owner;
+        if (!to.isEmpty() && !PrivatePath::isZero(text(chain.funds.value(from), "native"))) {
+            payer = from;
+            trial[QStringLiteral("toId")] = to;
+            if (other && request.value(QStringLiteral("assets")).toStringList() != QStringList { QStringLiteral("native") })
+                request[QStringLiteral("payer")] = wallets;
+        }
     }
     if (payer.isEmpty())
         return QStringLiteral("private_native_none");
@@ -1314,6 +1334,12 @@ QVariantMap StablecoinUiBackend::estimatePrivately(QVariantMap request)
     }();
     PrivatePath::Chain chain;
     QString problem = readChain(request, chain);
+    // Trying this out takes an account to move it to.
+    if (problem.isEmpty() && text(request, "operation") == QStringLiteral("hide")) {
+        if (!prepareAccounts(request, chain))
+            return errorResult(QStringLiteral("account_not_made"));
+        problem = readChain(request, chain);
+    }
     if (problem.isEmpty())
         problem = feeForEach(chain, request);
     if (!problem.isEmpty())
@@ -1495,7 +1521,7 @@ void StablecoinUiBackend::readPrivateFunds()
                                    { QStringLiteral("stablecoin"), text(row, "stablecoin") } };
         }
     }
-    shown[QStringLiteral("public")] = loose;
+    shown[QStringLiteral("exposed")] = loose;
     shown[QStringLiteral("owners")] = owners;
     shown[QStringLiteral("waiting")] = waiting;
     shown[QStringLiteral("unfinished")] = unfinished;

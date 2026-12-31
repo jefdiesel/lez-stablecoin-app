@@ -129,7 +129,7 @@ StableCard {
         else
             request.collateralAmount = amount
         if (hidden)
-            request.private = true
+            request.fromPrivate = true
         if (!hidden && (usesCollateral || closing) && collateralHolding)
             request.userCollateralHoldingId = collateralHolding.id
         if (!hidden && !usesCollateral && stablecoinHolding)

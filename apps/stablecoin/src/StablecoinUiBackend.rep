@@ -81,7 +81,7 @@ class StablecoinUiBackend
     // may or may not go through. Each step is { name, status, transactionId, feePaid }.
     PROP(QVariantMap flow READONLY)
     // What the private way needs to show: { native, collateral, stablecoin: totals of the
-    // wallet's private accounts; public: [{ id, native, collateral, stablecoin }] for public
+    // wallet's private accounts; exposed: [{ id, native, collateral, stablecoin }] for public
     // accounts that hold any and belong to no position; owners: positions paid for privately;
     // waiting: owner to collateral that is on its account but not in the position;
     // unfinished: [{ ownerId, operation, collateralAmount, stablecoinAmount }] }.
@@ -103,8 +103,8 @@ class StablecoinUiBackend
     //            userCollateralHoldingId, userStablecoinHoldingId }
     SLOT(QVariantMap previewOperation(QVariantMap request))
     // The network fee of the action's first transaction, by the wallet's dry run.
-    // With `private` set in the request: { estimatedFee, setAside, steps: [{ name, proof }] },
-    // or an error with shortBy. The same request with `private` starts it from private
+    // With `fromPrivate` set in the request: { estimatedFee, setAside, steps: [{ name, proof }] },
+    // or an error with shortBy. The same request starts it from private
     // accounts; its operation may also be "hide" (see PrivatePath.h).
     SLOT(QVariantMap estimateFee(QVariantMap request))
     SLOT(QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds))

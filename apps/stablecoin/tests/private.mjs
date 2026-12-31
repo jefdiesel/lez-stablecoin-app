@@ -1,0 +1,186 @@
+// The private way through the app, against a local chain: money goes to private accounts, a
+// position is opened and closed from them, and everything is private again in the end.
+// Environment as for positions.mjs. PRIVATE_PART picks one part: fund, open, change or close.
+//
+// Every transaction and what the accounts held before and after are written to
+// <output>/private.json, for the table in DECISIONS.md.
+
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  backend, blocksPass, chainBalance, chainPosition, click, equal, evaluate, finish, openApp, output, reveal, run, shot, shown,
+  test, type, waitShown,
+} from "./support.mjs";
+
+const COLLATERAL = process.env.PRIVATE_COLLATERAL || "900000000000000000000";
+const MINT = process.env.PRIVATE_MINT || "100000000000000000000";
+const PATIENCE = Number(process.env.PRIVATE_TIMEOUT || 5400000);
+const log = resolve(output, "private.json");
+const parts = (process.env.PRIVATE_PART || "fund,open,change,close").split(",");
+
+async function note(entry) {
+  await mkdir(output, { recursive: true });
+  const all = JSON.parse(await readFile(log, "utf8").catch(() => "[]"));
+  all.push({ at: new Date().toISOString(), ...entry });
+  await writeFile(log, JSON.stringify(all, null, 2));
+  console.log(JSON.stringify(entry));
+}
+const funds = (app) => backend(app, "backend.privateFunds");
+let previous = "";
+async function done(app, kind) {
+  const since = Date.now();
+  let last = "";
+  let flow;
+  await app.waitFor(async () => {
+    flow = await backend(app, "backend.flow");
+    const now = JSON.stringify([flow.current, flow.state]);
+    if (now !== last) { last = now; console.log(`  ${Math.round((Date.now() - since) / 1000)}s ${flow.state} ${flow.steps?.[flow.current]?.name ?? ""} ${flow.error || ""}`); }
+    // A finished flow stays until the next one starts.
+    if (flow.state !== "running" && JSON.stringify(flow) === previous) throw new Error("not started");
+    if (flow.kind !== kind || flow.state === "running") throw new Error(`${flow.kind} ${flow.state}`);
+  }, { timeout: PATIENCE, interval: 500, description: `${kind} to finish` });
+  previous = JSON.stringify(flow);
+  await note({ kind, seconds: Math.round((Date.now() - since) / 1000), flow, proofSeconds: await backend(app, "backend.proofSeconds") });
+  if (flow.state !== "done") { await shot(app, `private-${kind}-failed`); throw new Error(`${kind}: ${flow.error} ${flow.reason}`); }
+  return flow;
+}
+async function settled(app) {
+  await blocksPass(1);
+  const root = await waitShown(app, "stablecoinApp");
+  await evaluate(app, root, "(function () { backend.refreshProtocol(); return true })()");
+  await new Promise((r) => setTimeout(r, 4000));
+  return funds(app);
+}
+async function tab(app, name) { await click(app, name); }
+
+// One balance of one public account.
+async function hide(app, id, asset, amount) {
+  await tab(app, "stablePrivacyTab");
+  const matches = (await app.findByProperty("objectName", `stableHide_${asset}`)).matches || [];
+  let button = null;
+  for (const match of matches)
+    if (await evaluate(app, match.id, `(function () { var p = parent; while (p && p.asset === undefined) p = p.parent; return p !== null && p.visible && p.ownerId === ${JSON.stringify(id)} })()`).catch(() => false) === true) button = match.id;
+  if (button === null) throw new Error(`no way to move ${asset} of ${id}`);
+  if (amount) {
+    const set = await evaluate(app, button, `(function () { var p = parent; while (p.asset === undefined) p = p.parent; for (var i = 0; i < p.children.length; ++i) if (p.children[i].fieldName === "stableHideAmount") { p.children[i].set(${JSON.stringify(amount)}); return true } return false })()`);
+    equal(set, true, "the amount field");
+  }
+  const press = async () => {
+    await app.waitFor(async () => { if ((await evaluate(app, button, "enabled")) !== true) throw new Error("disabled"); }, { timeout: 120000, interval: 300, description: "the button" });
+    await evaluate(app, button, `(function () { clicked(); return true })()`);
+  };
+  await press();
+  await app.waitFor(async () => {
+    const plan = JSON.parse(await evaluate(app, button, `JSON.stringify((function () { var p = parent; while (p.asset === undefined) p = p.parent; return { plan: p.plan, problem: p.problem } })())`));
+    if (plan.problem) throw Object.assign(new Error(plan.problem), { fatal: true });
+    if (!plan.plan) throw new Error("no plan yet");
+    await note({ estimate: `hide ${asset}`, plan: plan.plan });
+  }, { timeout: 300000, interval: 500, description: "the plan" });
+  await shot(app, `private-hide-${asset}`);
+  await press();
+  await done(app, "hide");
+}
+
+test("private: money moves to private accounts", async (app) => {
+  if (!parts.includes("fund")) return;
+  await openApp(app);
+  const before = await settled(app);
+  await note({ funds: before });
+  const holder = before.exposed.find((row) => row.collateral !== "" && row.collateral !== "0");
+  const payer = before.exposed.slice().sort((a, b) => b.native.length - a.native.length || (b.native > a.native ? 1 : -1))[0];
+  await hide(app, holder.id, "collateral");
+  await settled(app);
+  await hide(app, payer.id, "native", String(BigInt(payer.native) / 2n));
+  const after = await settled(app);
+  await note({ funds: after });
+  equal(after.collateral, holder.collateral, "the private collateral");
+});
+
+test("private: a position opens and mints", async (app) => {
+  if (!parts.includes("open")) return;
+  await openApp(app);
+  await tab(app, "stablePositionsTab");
+  // An opening that was cut short goes on from what the chain has.
+  const begun = (await settled(app)).unfinished.length > 0;
+  await note({ resumes: begun });
+  if (begun) {
+    await shot(app, "private-unfinished");
+    await click(app, "stableResume");
+  } else {
+    await click(app, (await backend(app, "backend.positions")).length === 0 ? "stableOpenFirst" : "stableOpenPosition");
+    await type(app, "stableOpenCollateral", COLLATERAL);
+    await type(app, "stableOpenMint", MINT);
+  }
+  await waitShown(app, "stablePrivateSteps", 300000);
+  await shot(app, "private-open-amounts");
+  await reveal(app, "stablePrivateSteps");
+  await shot(app, "private-open-steps");
+  await click(app, "stableOpenSubmit", 300000);
+  await done(app, "open");
+  await shot(app, "private-open-done");
+  const now = await settled(app);
+  await note({ funds: now, positions: await backend(app, "backend.positions") });
+  equal(now.stablecoin, MINT, "the private stablecoins");
+  const owner = now.owners[0];
+  equal(chainPosition(owner).collateral, BigInt(COLLATERAL), "chain: collateral");
+  equal(chainBalance(owner), 0n, "chain: nothing waits on the account");
+});
+
+async function change(app, owner, operation, amount) {
+  const root = await waitShown(app, "stablecoinApp");
+  await evaluate(app, root, `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
+  await waitShown(app, "stablePositionCard");
+  await click(app, `stableAction_${operation}`);
+  await type(app, "stableAmount", amount);
+  await waitShown(app, "stablePrivateSteps", 300000);
+  await reveal(app, "stablePrivateSteps");
+  await shot(app, `private-${operation}-steps`);
+  await click(app, "stableOperationSubmit", 300000);
+  await done(app, operation);
+  await shot(app, `private-${operation}-done`);
+}
+
+test("private: a position changes from private accounts", async (app) => {
+  if (!parts.includes("change")) return;
+  await openApp(app);
+  const before = await settled(app);
+  const other = before.exposed.find((row) => row.stablecoin !== "" && row.stablecoin !== "0");
+  if (other) await hide(app, other.id, "stablecoin");
+  await tab(app, "stablePositionsTab");
+  const owner = before.owners[0];
+  const was = chainPosition(owner);
+  const tenth = BigInt(COLLATERAL) / 10n;
+  await change(app, owner, "deposit", String(tenth));
+  equal(chainPosition(owner).collateral, was.collateral + tenth, "chain: collateral after adding");
+  await change(app, owner, "withdraw", String(tenth * 2n));
+  equal(chainPosition(owner).collateral, was.collateral - tenth, "chain: collateral after withdrawing");
+  await change(app, owner, "repay", String(BigInt(MINT) / 4n));
+  equal(chainPosition(owner).normalizedDebt < was.normalizedDebt, true, "chain: a smaller debt");
+  const now = await settled(app);
+  await note({ funds: now });
+  equal(BigInt(now.collateral), BigInt(before.collateral) + tenth, "the private collateral");
+  equal(chainBalance(owner), 0n, "chain: nothing waits on the account");
+});
+
+test("private: the position closes, and nothing stays public", async (app) => {
+  if (!parts.includes("close")) return;
+  await openApp(app);
+  await tab(app, "stablePositionsTab");
+  const owner = (await funds(app)).owners[0];
+  const root = await waitShown(app, "stablecoinApp");
+  await evaluate(app, root, `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
+  await click(app, "stableAction_close");
+  await waitShown(app, "stablePrivateSteps", 300000);
+  await reveal(app, "stablePrivateSteps");
+  await shot(app, "private-close-steps");
+  await click(app, "stableOperationSubmit", 300000);
+  const flow = await done(app, "close");
+  await shot(app, "private-close-done");
+  const now = await settled(app);
+  await note({ funds: now, positions: await backend(app, "backend.positions"), flow });
+  equal(chainPosition(owner), null, "chain: the position");
+  equal(chainBalance(owner), 0n, "chain: collateral on the account");
+  equal((now.unfinished || []).length, 0, "unfinished actions");
+});
+
+run();

@@ -79,7 +79,7 @@ ColumnLayout {
     Detail {
         objectName: "stablePreviewFeePayer"
         label: qsTr("Network fee paid by")
-        account: root.request && root.request.private === true ? T.clean(root.request.ownerId)
+        account: root.request && root.request.fromPrivate === true ? T.clean(root.request.ownerId)
             : root.backend ? T.clean(root.backend.feePayerId) : ""
     }
     Detail {

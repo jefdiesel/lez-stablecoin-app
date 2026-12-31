@@ -93,12 +93,12 @@ ColumnLayout {
 
             StableCard {
                 objectName: "stablePublicFunds"
-                visible: root.known && (root.funds.public || []).length > 0
+                visible: root.known && (root.funds.exposed || []).length > 0
                 title: qsTr("In your public accounts")
                 Say { text: qsTr("Anyone can see these. Moving something names the private account it goes to, once. Spending from that account later doesn't.") }
 
                 Repeater {
-                    model: root.funds.public || []
+                    model: root.funds.exposed || []
                     ColumnLayout {
                         id: account
                         required property var modelData

@@ -32,7 +32,7 @@ ColumnLayout {
     onBalanceChanged: { plan = null; problem = "" }
 
     function request() {
-        const asked = { operation: "hide", ownerId: root.ownerId, assets: [root.asset], private: true }
+        const asked = { operation: "hide", ownerId: root.ownerId, assets: [root.asset], fromPrivate: true }
         if (root.asset === "native" && amount.amount !== "")
             asked.nativeAmount = amount.amount
         return asked
