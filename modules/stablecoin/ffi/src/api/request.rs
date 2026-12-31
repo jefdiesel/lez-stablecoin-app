@@ -418,3 +418,44 @@ fn zero_nonce<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
         Err(serde::de::Error::custom("only one position per owner"))
     }
 }
+
+/// Which token a transfer or a holding is about.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Asset {
+    /// The network's own, which pays fees. Every account can receive it.
+    Native,
+    Collateral,
+    Stablecoin,
+}
+
+/// What accounts hold, public ones and the wallet's private ones alike.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountFundsRequest {
+    pub stablecoin_program_id: String,
+    pub engine: AccountRead,
+    pub accounts: Vec<AccountRead>,
+}
+
+/// An empty holding of `asset` on an account that has no token state yet.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HoldingPlanRequest {
+    pub stablecoin_program_id: String,
+    pub engine: AccountRead,
+    pub asset: Asset,
+    pub account: AccountRead,
+}
+
+/// `amount` of `asset` from one account to another. A token needs `to` to hold it already.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferPlanRequest {
+    pub stablecoin_program_id: String,
+    pub engine: AccountRead,
+    pub asset: Asset,
+    pub from: AccountRead,
+    pub to: AccountRead,
+    pub amount: Value,
+}

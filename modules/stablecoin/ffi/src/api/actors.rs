@@ -1,3 +1,4 @@
+use borsh::BorshSerialize;
 use clock_core::clock_actor;
 use lee_core::account::{AccountId, Actor};
 use serde_json::json;
@@ -50,8 +51,12 @@ impl Plan {
     }
 
     pub fn message(self, message: Message) -> StablecoinResult {
-        let bytes =
-            borsh::to_vec(&message).map_err(|_| StablecoinApiError::new("backend_error"))?;
+        self.encoded(&message)
+    }
+
+    /// A message of another program: the token program's or the native token's.
+    pub fn encoded(self, message: &impl BorshSerialize) -> StablecoinResult {
+        let bytes = borsh::to_vec(message).map_err(|_| StablecoinApiError::new("backend_error"))?;
         Ok(json!({
             "rootMention": 0,
             "accountIds": self.mentions.iter().map(|(a,_)| account_id_hex(a.account_id)).collect::<Vec<_>>(),

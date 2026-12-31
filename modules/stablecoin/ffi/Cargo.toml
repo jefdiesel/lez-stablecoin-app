@@ -14,6 +14,7 @@ hex = "0.4"
 lee_core = { workspace = true }
 program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 risc0-binfmt = { version = "=3.0.6", default-features = false }
+risc0-zkos-v1compat = "=2.2.3"
 sequencer_reads = { path = "../../shared/sequencer_reads" }
 serde = { workspace = true }
 serde_json = { workspace = true }

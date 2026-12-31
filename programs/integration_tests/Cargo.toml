@@ -94,6 +94,8 @@ programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git
 [dev-dependencies]
 serde = { workspace = true }
 stablecoin_ffi = { path = "../../modules/stablecoin/ffi" }
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+risc0-binfmt = { version = "=3.0.6", default-features = false }
 # `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit`, for the cycle measurements.
 fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 amm_ffi = { path = "../../modules/amm/ffi" }

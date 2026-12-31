@@ -6,14 +6,15 @@ use std::{
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::{
-    self, AccrueStabilityFeePlanRequest, ClosingStepRequest, CurrentGlobalStateRequest,
-    DecodePositionRequest, DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
-    DecodeStabilityFeeAccumulatorRequest, DepositCollateralPlanRequest,
-    InitializeProgramPlanRequest, OpenPositionPlanRequest, OperationPreviewRequest,
-    PositionAddressesRequest, PositionInfoRequest, PositionOverviewRequest,
-    PositionProjectionRequest, ProgramInfoRequest, ProtocolStateRequest,
-    RedemptionRateUpdateQuoteRequest, RefreshGlobalsPlanRequest, RepayDebtPlanRequest,
-    StablecoinResult, TokenHoldingsRequest, UpdateRedemptionRatePlanRequest,
+    self, AccountFundsRequest, AccrueStabilityFeePlanRequest, ClosingStepRequest,
+    CurrentGlobalStateRequest, DecodePositionRequest, DecodeProtocolParametersRequest,
+    DecodeRedemptionPriceStateRequest, DecodeStabilityFeeAccumulatorRequest,
+    DepositCollateralPlanRequest, HoldingPlanRequest, InitializeProgramPlanRequest,
+    OpenPositionPlanRequest, OperationPreviewRequest, PositionAddressesRequest,
+    PositionInfoRequest, PositionOverviewRequest, PositionProjectionRequest, ProgramInfoRequest,
+    ProtocolStateRequest, RedemptionRateUpdateQuoteRequest, RefreshGlobalsPlanRequest,
+    RepayDebtPlanRequest, StablecoinResult, TokenHoldingsRequest, TransferPlanRequest,
+    UpdateRedemptionRatePlanRequest,
 };
 
 #[derive(Serialize)]
@@ -173,6 +174,46 @@ pub unsafe extern "C" fn stablecoin_read_receipt(request_json: *const c_char) ->
 pub unsafe extern "C" fn stablecoin_token_holdings(request_json: *const c_char) -> *mut c_char {
     // SAFETY: Forwarded from this function's caller contract.
     unsafe { call::<TokenHoldingsRequest>(request_json, api::token_holdings) }
+}
+
+#[unsafe(no_mangle)]
+/// Names what each account holds: the native token, the collateral and the stablecoin.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_account_funds(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<AccountFundsRequest>(request_json, api::account_funds) }
+}
+
+#[unsafe(no_mangle)]
+/// Plans an empty holding of the collateral or the stablecoin.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_holding_plan(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<HoldingPlanRequest>(request_json, api::holding_plan) }
+}
+
+#[unsafe(no_mangle)]
+/// Plans a transfer of the native token, the collateral or the stablecoin.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_transfer_plan(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<TransferPlanRequest>(request_json, api::transfer_plan) }
+}
+
+#[unsafe(no_mangle)]
+/// Reads a deployed program from the chain, for a transaction that runs it on this device.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_read_program(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call(request_json, crate::public_account::read_program) }
 }
 
 #[unsafe(no_mangle)]

@@ -6,6 +6,7 @@ mod debt;
 mod decode;
 mod display;
 mod freeze;
+mod funds;
 mod health;
 mod insight;
 mod plan;
@@ -41,6 +42,7 @@ pub use decode::{
     decode_protocol_parameters, decode_redemption_price_state, decode_stability_fee_accumulator,
 };
 pub use freeze::{freeze_plan, unfreeze_plan};
+pub use funds::{account_funds, deployed_program, holding_plan, transfer_plan};
 pub use health::position_health;
 pub use insight::{
     holds_position, next_closing_step, operation_preview, position_overview, position_projection,
@@ -56,19 +58,19 @@ pub use program::program_info;
 pub use projection::current_global_state;
 pub use quote::redemption_rate_update_quote;
 pub use request::{
-    AccrueStabilityFeePlanRequest, AdminPlanContext, ClosePositionPlanRequest, ClosingStepRequest,
-    CurrentGlobalStateRequest, DecodePositionRequest, DecodeProtocolParametersRequest,
-    DecodeRedemptionPriceStateRequest, DecodeStabilityFeeAccumulatorRequest,
-    DepositCollateralPlanRequest, FreezeAuthorityPlanRequest, GenerateDebtPlanRequest,
-    InitializeProgramPlanRequest, OpenPositionPlanRequest, OperationPreviewRequest,
-    PositionAddressesRequest, PositionHealthRequest, PositionInfoRequest, PositionOverviewRequest,
-    PositionProjectionRequest, ProgramInfoRequest, ProtocolStateRequest,
-    RedemptionRateUpdateQuoteRequest, RefreshGlobalsPlanRequest, RepayDebtPlanRequest,
-    SetAdminPlanRequest, SetControllerGainsPlanRequest, SetDebtLimitsPlanRequest,
-    SetFreezeAuthorityPlanRequest, SetMarketPriceOraclePlanRequest,
-    SetMinimumCollateralizationRatioPlanRequest, SetStabilityFeePerMillisecondPlanRequest,
-    SetTimingParametersPlanRequest, TokenHoldingsRequest, UpdateRedemptionRatePlanRequest,
-    WithdrawCollateralPlanRequest,
+    AccountFundsRequest, AccrueStabilityFeePlanRequest, AdminPlanContext, ClosePositionPlanRequest,
+    ClosingStepRequest, CurrentGlobalStateRequest, DecodePositionRequest,
+    DecodeProtocolParametersRequest, DecodeRedemptionPriceStateRequest,
+    DecodeStabilityFeeAccumulatorRequest, DepositCollateralPlanRequest, FreezeAuthorityPlanRequest,
+    GenerateDebtPlanRequest, HoldingPlanRequest, InitializeProgramPlanRequest,
+    OpenPositionPlanRequest, OperationPreviewRequest, PositionAddressesRequest,
+    PositionHealthRequest, PositionInfoRequest, PositionOverviewRequest, PositionProjectionRequest,
+    ProgramInfoRequest, ProtocolStateRequest, RedemptionRateUpdateQuoteRequest,
+    RefreshGlobalsPlanRequest, RepayDebtPlanRequest, SetAdminPlanRequest,
+    SetControllerGainsPlanRequest, SetDebtLimitsPlanRequest, SetFreezeAuthorityPlanRequest,
+    SetMarketPriceOraclePlanRequest, SetMinimumCollateralizationRatioPlanRequest,
+    SetStabilityFeePerMillisecondPlanRequest, SetTimingParametersPlanRequest, TokenHoldingsRequest,
+    TransferPlanRequest, UpdateRedemptionRatePlanRequest, WithdrawCollateralPlanRequest,
 };
 use serde_json::Value;
 pub use withdraw::withdraw_collateral_plan;

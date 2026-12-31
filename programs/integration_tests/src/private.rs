@@ -146,6 +146,7 @@ pub struct PrivateCall<'a> {
     recoveries: Vec<RecipientEncryption>,
     promoted: Vec<AccountId>,
     presentation: SenderPresentation,
+    settle_at: Option<u64>,
 }
 
 impl<'a> PrivateCall<'a> {
@@ -168,6 +169,7 @@ impl<'a> PrivateCall<'a> {
             recoveries: Vec::new(),
             promoted: Vec::new(),
             presentation: SenderPresentation::Canonical,
+            settle_at: None,
         }
     }
 
@@ -229,6 +231,14 @@ impl<'a> PrivateCall<'a> {
         self
     }
 
+    /// Ends the block between the proof and settlement, with the clock at `time`: real proofs take
+    /// minutes, and the chain goes on meanwhile.
+    #[must_use]
+    pub fn settled_at(mut self, time: u64) -> Self {
+        self.settle_at = Some(time);
+        self
+    }
+
     /// Proves the call against `state` and settles it there.
     ///
     /// # Errors
@@ -238,6 +248,34 @@ impl<'a> PrivateCall<'a> {
         state: &mut V03State,
         programs: &[(AccountId, &'static [u8])],
     ) -> Result<(), LeeError> {
+        self.submit_seen(state, programs).1
+    }
+
+    /// [`Self::submit`], with the bytes of the transaction as everyone sees it: empty if there was
+    /// no proof.
+    pub fn submit_seen(
+        self,
+        state: &mut V03State,
+        programs: &[(AccountId, &'static [u8])],
+    ) -> (Vec<u8>, Result<(), LeeError>) {
+        let settle_at = self.settle_at;
+        let transaction = match self.prove(state, programs) {
+            Ok(transaction) => transaction,
+            Err(error) => return (Vec::new(), Err(error)),
+        };
+        if let Some(time) = settle_at {
+            crate::tick(state, time);
+        }
+        let seen = borsh::to_vec(&transaction).expect("borsh serialization is infallible");
+        let settled = state.transition_from_privacy_preserving_transaction(&transaction, 1, 0);
+        (seen, settled)
+    }
+
+    fn prove(
+        self,
+        state: &V03State,
+        programs: &[(AccountId, &'static [u8])],
+    ) -> Result<PrivacyPreservingTransaction, LeeError> {
         let Self {
             root,
             private,
@@ -247,6 +285,7 @@ impl<'a> PrivateCall<'a> {
             recoveries,
             promoted,
             presentation,
+            settle_at: _,
         } = self;
         let catalog: ProgramCatalog = programs
             .iter()
@@ -337,11 +376,7 @@ impl<'a> PrivateCall<'a> {
             .collect();
         let message = Message::from_circuit_output(nonces, output);
         let witness_set = privacy_witness_for(&message, proof, &signers);
-        state.transition_from_privacy_preserving_transaction(
-            &PrivacyPreservingTransaction::new(message, witness_set),
-            1,
-            0,
-        )
+        Ok(PrivacyPreservingTransaction::new(message, witness_set))
     }
 }
 
