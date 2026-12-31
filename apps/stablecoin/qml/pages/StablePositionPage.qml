@@ -30,6 +30,7 @@ ColumnLayout {
     signal explained(Item notice)
     signal toTop()
 
+    readonly property string waitingCollateral: backend && backend.privateFunds.waiting ? T.clean(backend.privateFunds.waiting[ownerId]) : ""
     readonly property var standing: position ? position.standing : ({})
     readonly property var actions: position ? position.actions : ({})
     // A transaction on its way, or one nobody knows the outcome of.
@@ -104,6 +105,26 @@ ColumnLayout {
         message: root.unread ? qsTr("The position couldn't be read just now. The app keeps trying.")
             : root.waiting ? qsTr("The position is being read again.")
             : qsTr("The app can't confirm that they include your last transaction. It keeps trying. Anything you do now is checked against the network first.")
+    }
+
+    // Collateral that reached the position's account and never got into the position.
+    LogosNotice {
+        objectName: "stableWaitingCollateral"
+        Layout.fillWidth: true
+        shown: root.position !== null && !root.busy && root.waitingCollateral !== ""
+        severity: LogosNotice.Warning
+        title: qsTr("%1 collateral is waiting on this position's account").arg(T.amount(root.waitingCollateral))
+        message: qsTr("It isn't in the position. Add the same amount with Add collateral to use it, or move it back to a private account. Closing brings it back too.")
+    }
+    StableHide {
+        visible: root.position !== null && !root.busy && root.waitingCollateral !== ""
+        asset: "collateral"
+        ownerId: root.ownerId
+        balance: root.waitingCollateral
+        backend: root.backend
+        runtime: root.runtime
+        blocked: root.busy
+        onStarted: root.toTop()
     }
 
     GridLayout {

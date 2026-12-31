@@ -102,6 +102,19 @@ Item {
             onStopRequested: root.runtime.watch(root.backend.stopWaiting(), function() {}, function() {})
         }
 
+        StableProving {
+            Layout.fillWidth: true
+            since: root.backend ? root.backend.provingSince : ""
+            usual: root.backend ? root.backend.proofSeconds : 0
+        }
+        StableFinish {
+            id: finish
+            Layout.fillWidth: true
+            visible: bar.currentIndex === 0 && root.view === "list" && ownerId !== ""
+            backend: root.backend
+            runtime: root.runtime
+        }
+
         // Here as well as beside every button that sends: the first thing seen after a start.
         StableEarlier {
             Layout.fillWidth: true
@@ -118,6 +131,21 @@ Item {
                 root.show("open")
             }
             onSelected: function(ownerId) { root.show("position", ownerId) }
+            onResumeRequested: function(begun) {
+                if (begun.operation === "close" && begun.hasPosition !== true) {
+                    finish.ask("close", begun.ownerId)
+                } else if (begun.operation === "close") {
+                    root.show("position", begun.ownerId)
+                    positionPage.choose("close")
+                } else if (begun.hasPosition === true) {
+                    root.show("position", begun.ownerId)
+                    positionPage.choose("mint")
+                } else {
+                    openPage.resume(begun)
+                    root.show("open")
+                }
+            }
+            onTakeBackRequested: function(ownerId) { finish.ask("hide", ownerId) }
         }
         StableOpenPage {
             id: openPage
@@ -144,9 +172,17 @@ Item {
             onExplained: function(notice) { page.show(notice) }
             onToTop: page.contentY = 0
         }
-        StableProtocolPage {
+        StablePrivacyPage {
             Layout.fillWidth: true
             visible: bar.currentIndex === 1
+            windowClass: page.windowClass
+            backend: root.backend
+            runtime: root.runtime
+            onStarted: page.contentY = 0
+        }
+        StableProtocolPage {
+            Layout.fillWidth: true
+            visible: bar.currentIndex === 2
             windowClass: page.windowClass
             backend: root.backend
             runtime: root.runtime

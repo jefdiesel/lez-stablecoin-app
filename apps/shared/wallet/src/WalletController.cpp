@@ -341,11 +341,22 @@ void WalletController::refresh()
     refreshSnapshot();
 }
 
+void WalletController::setPaused(bool paused)
+{
+    if (m_paused == paused)
+        return;
+    m_paused = paused;
+    if (paused)
+        m_snapshotPollTimer->stop();
+    else if (m_state.isWalletOpen && !m_state.initialSync)
+        scheduleSnapshotPoll(false);
+}
+
 // Background refreshes keep syncStatus at "ready", so the UI does not treat
 // every poll as a reconnect.
 void WalletController::refreshSnapshot()
 {
-    if (!m_state.isWalletOpen || m_state.initialSync || m_refreshInFlight)
+    if (!m_state.isWalletOpen || m_state.initialSync || m_refreshInFlight || m_paused)
         return;
 
     m_snapshotPollTimer->stop();
@@ -474,7 +485,7 @@ void WalletController::applySyncProgress(const WalletSyncProgress& progress)
 // height first and skips the full sync (and its wallet save) when nothing is new.
 void WalletController::pollSnapshot()
 {
-    if (!m_state.isWalletOpen || m_refreshInFlight)
+    if (!m_state.isWalletOpen || m_refreshInFlight || m_paused)
         return;
 
     const quint64 generation = m_operationGeneration;
@@ -492,7 +503,7 @@ void WalletController::pollSnapshot()
 
 void WalletController::scheduleSnapshotPoll(bool retry)
 {
-    if (!m_state.isWalletOpen)
+    if (!m_state.isWalletOpen || m_paused)
         return;
 
     const int delay = retry ? m_snapshotRetryDelayMs : SNAPSHOT_POLL_INTERVAL_MS;

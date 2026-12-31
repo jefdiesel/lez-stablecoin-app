@@ -18,6 +18,9 @@ QtObject {
     property string fee: ""
     property string feeNote: ""
     property bool estimating: false
+    // Of the private way: its transactions, and what goes to the position's account for fees.
+    property var steps: []
+    property string setAside: ""
     // The request that `preview` answers. Only that one may be submitted.
     property var answered: null
     // Set once the wallet has answered as well, whatever it said.
@@ -56,6 +59,8 @@ QtObject {
         root.feeNote = ""
         root.estimating = false
         root.tested = false
+        root.steps = []
+        root.setAside = ""
         if (root.request && root.backend && root.runtime)
             delay.restart()
         else
@@ -120,6 +125,19 @@ QtObject {
                 return
             root.estimating = false
             root.tested = true
+            if (asked.private === true) {
+                root.steps = result.steps || []
+                root.setAside = String(result.setAside || "")
+                root.fee = String(result.estimatedFee || "")
+                if (result.status !== "ok") {
+                    root.error = String(result.error || "backend_error")
+                    root.reason = String(result.shortBy || "")
+                    root.answered = null
+                } else if (root.fee !== "" && result.transactions !== "1") {
+                    root.feeNote = qsTr("The fee is for one transaction; there are %1.").arg(result.transactions)
+                }
+                return
+            }
             if (result.status !== "ok") {
                 root.feeNote = result.error === "estimate_unavailable"
                     ? qsTr("The first transaction gives your account a stablecoin balance. Its fee can't be estimated.")

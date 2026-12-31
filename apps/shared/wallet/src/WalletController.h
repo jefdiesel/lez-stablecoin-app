@@ -65,6 +65,9 @@ public:
 
     void start();
     QString createAccount(bool isPublic);
+    // While the wallet proves a transaction it answers nothing else for minutes. Paused, it
+    // isn't asked for its accounts, so that its silence isn't taken for a failure.
+    void setPaused(bool paused);
     void refresh();
     QString balance(const QString& accountId, bool isPublic);
     // Selects the fee payer; only a funded public wallet account is accepted.
@@ -107,6 +110,7 @@ private:
     QTimer* m_snapshotPollTimer;
     int m_snapshotRetryDelayMs = 1000;
     int m_refreshFailures = 0;
+    bool m_paused = false;
     bool m_refreshInFlight = false;
     bool m_started = false;
     QVector<WalletAccount> m_accounts;

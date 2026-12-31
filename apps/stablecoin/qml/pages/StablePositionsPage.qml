@@ -22,7 +22,11 @@ ColumnLayout {
 
     signal openRequested()
     signal selected(string ownerId)
+    // An opening or a closing that stopped partway.
+    signal resumeRequested(var begun)
+    signal takeBackRequested(string ownerId)
 
+    readonly property bool busy: backend !== null && (backend.flow.state === "running" || backend.flow.state === "unknown")
     readonly property bool connected: backend !== null && backend.isWalletOpen
     readonly property var openAction: backend && backend.protocol.actions ? backend.protocol.actions.open : null
     readonly property var rows: {
@@ -79,6 +83,44 @@ ColumnLayout {
         severity: LogosNotice.Warning
         title: qsTr("Some accounts could not be read")
         message: root.backend ? qsTr("%1 of this wallet's accounts did not answer. A position on one of them would be missing from this list.").arg(root.backend.unreadAccounts.length) : ""
+    }
+
+    Repeater {
+        model: root.connected && !root.busy ? root.backend.privateFunds.unfinished || [] : []
+        StableCard {
+            id: begun
+            required property var modelData
+            objectName: "stableUnfinished"
+            title: begun.modelData.operation === "close" ? qsTr("Closing isn't finished") : qsTr("Opening isn't finished")
+            LogosText {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.palette.textSecondary
+                text: begun.modelData.operation === "close"
+                    ? qsTr("Something of position %1 is still on public accounts of yours. The app reads from the chain what is done and does the rest.").arg(T.shortId(begun.modelData.ownerId))
+                    : qsTr("Account %1 is ready for a position of %2 collateral. The app reads from the chain what is done and does the rest.")
+                        .arg(T.shortId(begun.modelData.ownerId)).arg(T.amount(begun.modelData.collateralAmount))
+            }
+            LogosButtonRow {
+                Layout.fillWidth: true
+                leftActions: [
+                    LogosButton {
+                        objectName: "stableTakeBack"
+                        visible: begun.modelData.operation === "open" && begun.modelData.hasPosition !== true
+                        text: qsTr("Take it back")
+                        onClicked: root.takeBackRequested(T.clean(begun.modelData.ownerId))
+                    }
+                ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "stableResume"
+                        variant: LogosButton.Variant.Primary
+                        text: qsTr("Go on")
+                        onClicked: root.resumeRequested(begun.modelData)
+                    }
+                ]
+            }
+        }
     }
 
     LogosCardGrid {

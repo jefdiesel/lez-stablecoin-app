@@ -57,6 +57,11 @@ Item {
                 Accessible.name: qsTr("Open %1").arg(text)
             }
             LogosTabButton {
+                objectName: "stablePrivacyTab"
+                text: qsTr("Privacy")
+                Accessible.name: qsTr("Open %1").arg(text)
+            }
+            LogosTabButton {
                 objectName: "stableProtocolTab"
                 text: qsTr("Protocol")
                 Accessible.name: qsTr("Open %1").arg(text)

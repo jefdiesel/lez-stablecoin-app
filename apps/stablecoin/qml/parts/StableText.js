@@ -205,9 +205,65 @@ function explain(code, reason) {
     case "not_initialized":
         return qsTr("The stablecoin program is deployed but has not been set up yet.")
     case "position_not_found": return qsTr("This position no longer exists.")
+    case "private_native_none":
+        return qsTr("None of your private accounts holds enough of the network's token for a fee. Open the Privacy page and move some there first.")
+    case "private_native_short":
+        return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position.") + shortText(reason)
+    case "private_collateral_short":
+        return qsTr("Your private accounts don't hold that much collateral.") + shortText(reason)
+    case "private_stablecoin_short":
+        return qsTr("Your private accounts don't hold enough stablecoins. The fee makes a full repayment cost a little more than you minted.") + shortText(reason)
+    case "owner_in_use":
+        return qsTr("This position was opened from public accounts, and its account can't take collateral from private ones. Use your public accounts for it.")
+    case "account_not_made": return qsTr("The wallet could not create the accounts this needs. Nothing was sent.")
+    case "estimate_unavailable": return qsTr("The wallet couldn't work out the fee. Nothing was sent. Try again.")
     case "operation_running": return qsTr("Another action is still running.")
     case "operation_unresolved": return qsTr("The last transaction isn't settled yet. Wait until it is, or stop waiting for it first.")
     default: return qsTr("Something went wrong (%1).").arg(code)
+    }
+}
+
+function shortText(missing) {
+    return clean(missing) !== "" && !isZero(missing) ? " " + qsTr("You are short by %1.").arg(breakable(owed(missing))) : ""
+}
+
+function assetName(asset) {
+    switch (clean(asset)) {
+    case "native": return qsTr("Network token")
+    case "collateral": return qsTr("Collateral")
+    case "stablecoin": return qsTr("Stablecoins")
+    default: return ""
+    }
+}
+
+// Before the first proof here nobody knows how fast this computer is.
+function proofTime(proofs, seconds) {
+    var minutes = Math.max(1, Math.round(proofs * (seconds > 0 ? seconds : 300) / 60))
+    return minutes === 1 ? qsTr("about 1 minute") : qsTr("about %1 minutes").arg(minutes)
+}
+
+// What anybody can read in the step afterwards. Checked against the transactions themselves:
+// see DECISIONS.md.
+function becomesPublic(name) {
+    switch (clean(name)) {
+    case "fund": return qsTr("Public: the position's new account and the amount it gets. Not where it came from.")
+    case "keep": return qsTr("Public: the position's account can now hold the collateral token.")
+    case "supply": return qsTr("Public: how much collateral the position's account gets. Not where it came from.")
+    case "open": return qsTr("Public: the position and its collateral.")
+    case "purse":
+    case "back": return qsTr("Public: that the position's account paid for a private account. Not which one.")
+    case "mint": return qsTr("Public: the amount, and the new private account it goes to.")
+    case "till": return qsTr("Public: a second account, paid for by the position's.")
+    case "settle": return qsTr("Public: the amount set ready for the repayment. Not where it came from.")
+    case "repay": return qsTr("Public: the repayment.")
+    case "deposit": return qsTr("Public: the added collateral.")
+    case "withdraw": return qsTr("Public: the amount, and the new private account it goes to.")
+    case "close": return qsTr("Public: that the position is closed.")
+    case "sweep":
+    case "hidecoins":
+    case "unlock":
+    case "refund": return qsTr("Public: the amount, and the private account it goes to.")
+    default: return ""
     }
 }
 
@@ -262,6 +318,7 @@ function operationTitle(operation) {
     case "mint": return qsTr("Mint stablecoins")
     case "repay": return qsTr("Repay debt")
     case "close": return qsTr("Repay all and close")
+    case "hide": return qsTr("Move to private")
     default: return ""
     }
 }
@@ -275,6 +332,17 @@ function stepTitle(name) {
     case "withdraw": return qsTr("Return the collateral to you")
     case "repay": return qsTr("Repay the debt")
     case "close": return qsTr("Close the empty position")
+    case "fund": return qsTr("Give the position's account its fees")
+    case "keep": return qsTr("Prepare the position's account for collateral")
+    case "supply": return qsTr("Bring the collateral from a private account")
+    case "purse": return qsTr("Prepare a private account for stablecoins")
+    case "back": return qsTr("Prepare a private account for collateral")
+    case "till": return qsTr("Prepare an account to repay from")
+    case "settle": return qsTr("Bring stablecoins from a private account")
+    case "sweep":
+    case "hidecoins": return qsTr("Move the stablecoins to a private account")
+    case "unlock": return qsTr("Move the collateral to a private account")
+    case "refund": return qsTr("Move the network token to a private account")
     default: return clean(name)
     }
 }

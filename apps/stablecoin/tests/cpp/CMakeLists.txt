@@ -24,6 +24,7 @@ add_executable(stablecoin_ui_backend_test
     support/LogosWalletProvider.cpp
     ${BACKEND_SOURCE_DIR}/StablecoinUiBackend.h
     ${BACKEND_SOURCE_DIR}/StablecoinUiBackend.cpp
+    ${BACKEND_SOURCE_DIR}/PrivatePath.cpp
     ${WALLET_SOURCE_DIR}/LogosWalletProvider.h
     ${WALLET_SOURCE_DIR}/WalletProvider.cpp
     ${WALLET_SOURCE_DIR}/WalletAccountModel.h
@@ -37,3 +38,9 @@ target_include_directories(stablecoin_ui_backend_test PRIVATE
 target_link_libraries(stablecoin_ui_backend_test PRIVATE
     logos_operation Qt6::Core Qt6::Network Qt6::RemoteObjects Qt6::Test)
 add_test(NAME stablecoin_ui_backend COMMAND stablecoin_ui_backend_test)
+
+# What is left to do for a private position, worked out from the chain.
+add_executable(stablecoin_private_path_test PrivatePathTest.cpp ${BACKEND_SOURCE_DIR}/PrivatePath.cpp)
+target_include_directories(stablecoin_private_path_test PRIVATE ${BACKEND_SOURCE_DIR})
+target_link_libraries(stablecoin_private_path_test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME stablecoin_private_path COMMAND stablecoin_private_path_test)

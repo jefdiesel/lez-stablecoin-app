@@ -1,0 +1,297 @@
+#include "PrivatePath.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace {
+
+using Amount = unsigned __int128;
+constexpr Amount LARGEST = ~Amount(0);
+// Transactions a new owner is given fees for beyond those of the opening: closing takes up
+// to nine. What isn't used comes back.
+constexpr int SPARE = 9;
+
+Amount amount(const QString& text)
+{
+    Amount value = 0;
+    for (const QChar digit : text) {
+        const int number = digit.unicode() - '0';
+        if (number < 0 || number > 9 || value > (LARGEST - Amount(number)) / 10)
+            return 0;
+        value = value * 10 + Amount(number);
+    }
+    return value;
+}
+
+QString text(Amount value)
+{
+    QString digits;
+    do {
+        digits.prepend(QLatin1Char('0' + int(value % 10)));
+        value /= 10;
+    } while (value != 0);
+    return digits;
+}
+
+QString text(const QVariantMap& map, const QString& key) { return map.value(key).toString(); }
+
+const QString NATIVE = QStringLiteral("native");
+const QString COLLATERAL = QStringLiteral("collateral");
+const QString STABLECOIN = QStringLiteral("stablecoin");
+
+// Works out one plan.
+struct Planner {
+    const QVariantMap& request;
+    const QVariantMap& accounts;
+    const PrivatePath::Chain& chain;
+    QString owner;
+    Amount feeEach;
+    PrivatePath::Plan plan;
+
+    QVariantMap row(const QString& id) const { return chain.funds.value(id); }
+    Amount held(const QString& id, const QString& asset) const { return amount(text(row(id), asset)); }
+    bool canTake(const QString& id, const QString& asset) const { return !row(id).value(asset).isNull(); }
+    QString account(const QString& which) const { return text(accounts, which); }
+
+    void fail(const QString& error, Amount missing = 0)
+    {
+        if (!plan.error.isEmpty())
+            return;
+        plan.error = error;
+        plan.shortBy = missing == 0 ? QString() : text(missing);
+    }
+    void add(const QString& name, const QString& method, QVariantMap args, bool proof)
+    {
+        args[QStringLiteral("ownerId")] = owner;
+        if (!args.contains(QStringLiteral("feePayerId")))
+            args[QStringLiteral("feePayerId")] = owner;
+        plan.steps << PrivatePath::Step { name, method, args, proof };
+    }
+    void holding(const QString& name, const QString& id, const QString& asset, bool proof)
+    {
+        if (!canTake(id, asset) && !plan.names().contains(name))
+            add(name, QStringLiteral("prepareHolding"),
+                { { QStringLiteral("asset"), asset }, { QStringLiteral("accountId"), id } }, proof);
+    }
+    void transfer(const QString& name, const QString& asset, const QString& from, const QString& to, Amount much,
+                  const QVariantMap& more = {})
+    {
+        QVariantMap args { { QStringLiteral("asset"), asset }, { QStringLiteral("fromId"), from },
+                           { QStringLiteral("toId"), to }, { QStringLiteral("amount"), text(much) } };
+        args.insert(more);
+        add(name, QStringLiteral("transferFunds"), args, true);
+    }
+    QList<QVariantMap> largestFirst(const QString& asset) const
+    {
+        QList<QVariantMap> found;
+        for (const QVariantMap& saved : chain.savings)
+            if (amount(text(saved, asset)) > 0)
+                found << saved;
+        std::stable_sort(found.begin(), found.end(), [&](const QVariantMap& a, const QVariantMap& b) {
+            return amount(text(a, asset)) > amount(text(b, asset));
+        });
+        return found;
+    }
+    // Private savings to a public account of the position until it holds `wanted`.
+    void gather(const QString& name, const QString& asset, const QString& to, Amount wanted, const QString& error)
+    {
+        Amount have = held(to, asset);
+        for (const QVariantMap& saved : largestFirst(asset)) {
+            if (have >= wanted)
+                return;
+            const Amount part = std::min(amount(text(saved, asset)), wanted - have);
+            transfer(name, asset, text(saved, QStringLiteral("accountId")), to, part);
+            have += part;
+        }
+        if (have < wanted)
+            fail(error, wanted - have);
+    }
+    void position(const QString& name, const QString& method, QVariantMap args, bool proof = false)
+    {
+        add(name, method, args, proof);
+    }
+    void supply(Amount wanted)
+    {
+        if (!canTake(owner, COLLATERAL) && !row(owner).value(QStringLiteral("canHold"), true).toBool())
+            fail(QStringLiteral("owner_in_use"));
+        holding(QStringLiteral("keep"), owner, COLLATERAL, false);
+        gather(QStringLiteral("supply"), COLLATERAL, owner, wanted, QStringLiteral("private_collateral_short"));
+    }
+    void mint(const QString& much)
+    {
+        const QString to = account(PrivatePath::COINS);
+        holding(QStringLiteral("purse"), to, STABLECOIN, true);
+        position(QStringLiteral("mint"), QStringLiteral("generateDebt"),
+                 { { QStringLiteral("amount"), much }, { QStringLiteral("userStablecoinHoldingId"), to } }, true);
+    }
+    void repay(Amount much, const QString& method, const QVariantMap& more)
+    {
+        const QString till = account(PrivatePath::TILL);
+        holding(PrivatePath::TILL, till, STABLECOIN, false);
+        gather(QStringLiteral("settle"), STABLECOIN, till, much, QStringLiteral("private_stablecoin_short"));
+        QVariantMap args { { QStringLiteral("userStablecoinHoldingId"), till } };
+        args.insert(more);
+        position(QStringLiteral("repay"), method, args);
+    }
+    void withdraw(const QString& much)
+    {
+        const QString to = account(PrivatePath::BACK);
+        holding(PrivatePath::BACK, to, COLLATERAL, true);
+        position(QStringLiteral("withdraw"), QStringLiteral("withdrawCollateral"),
+                 { { QStringLiteral("amount"), much }, { QStringLiteral("userCollateralHoldingId"), to } }, true);
+    }
+    // What public accounts of the position still hold goes to private ones.
+    void hideRest(bool repaying)
+    {
+        const QStringList only = request.value(QStringLiteral("assets")).toStringList();
+        const auto asked = [&](const QString& asset) { return only.isEmpty() || only.contains(asset); };
+        const QString back = account(PrivatePath::BACK), coins = account(PrivatePath::COINS);
+        if (const Amount left = held(owner, COLLATERAL); left > 0 && asked(COLLATERAL)) {
+            holding(PrivatePath::BACK, back, COLLATERAL, true);
+            transfer(QStringLiteral("unlock"), COLLATERAL, owner, back, left);
+        }
+        if (const Amount left = held(owner, STABLECOIN); left > 0 && asked(STABLECOIN)) {
+            holding(QStringLiteral("purse"), coins, STABLECOIN, true);
+            transfer(QStringLiteral("hidecoins"), STABLECOIN, owner, coins, left);
+        }
+        // A full repayment takes a little more than the debt, so that the fee can't outgrow it.
+        const QString till = account(PrivatePath::TILL);
+        if (const Amount left = held(till, STABLECOIN); (left > 0 || repaying) && asked(STABLECOIN)) {
+            holding(QStringLiteral("purse"), coins, STABLECOIN, true);
+            transfer(QStringLiteral("sweep"), STABLECOIN, till, coins, left);
+        }
+        const Amount spare = held(owner, NATIVE);
+        // What stays pays for sending the rest.
+        if (spare > feeEach * 2 && feeEach > 0 && asked(NATIVE)) {
+            const QString wanted = text(request, QStringLiteral("nativeAmount"));
+            const Amount most = spare - feeEach;
+            transfer(QStringLiteral("refund"), NATIVE, owner, account(PrivatePath::CHANGE),
+                     wanted.isEmpty() ? most : std::min(most, amount(wanted)));
+        }
+    }
+    void fund()
+    {
+        const Amount need = feeEach * Amount(plan.steps.size());
+        const Amount have = held(owner, NATIVE);
+        if (plan.steps.isEmpty() || have >= need || !plan.error.isEmpty())
+            return;
+        const Amount best = feeEach * Amount(plan.steps.size() + SPARE) * 2;
+        const QList<QVariantMap> savings = largestFirst(NATIVE);
+        const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
+        // The payer needs its own fee on top.
+        const Amount most = saved > feeEach ? saved - feeEach : 0;
+        const Amount much = std::min(best, most);
+        if (have + much < need) {
+            fail(QStringLiteral("private_native_short"), need - have - much);
+            return;
+        }
+        const QList<PrivatePath::Step> rest = std::exchange(plan.steps, {});
+        const QString payer = text(savings.first(), QStringLiteral("accountId"));
+        transfer(QStringLiteral("fund"), NATIVE, payer, owner, much,
+                 { { QStringLiteral("feePayerId"), payer }, { QStringLiteral("signerId"), owner } });
+        plan.steps << rest;
+    }
+
+    void run()
+    {
+        const QString operation = text(request, QStringLiteral("operation"));
+        const QString collateral = text(request, QStringLiteral("collateralAmount"));
+        const QString stablecoins = text(request, QStringLiteral("stablecoinAmount"));
+        const bool owes = chain.hasPosition && amount(chain.debt) > 0;
+        const bool locked = chain.hasPosition && amount(chain.collateral) > 0;
+        const auto withOwner = [&](const char* key) {
+            return QVariantMap { { QLatin1String(key), collateral }, { QStringLiteral("userCollateralHoldingId"), owner } };
+        };
+        if (operation == QStringLiteral("open")) {
+            if (!chain.hasPosition) {
+                supply(amount(collateral));
+                position(operation, QStringLiteral("openPosition"), withOwner("initialCollateralAmount"));
+            }
+            if (amount(stablecoins) > 0 && !owes)
+                mint(stablecoins);
+        } else if (operation == QStringLiteral("deposit")) {
+            supply(amount(collateral));
+            position(operation, QStringLiteral("depositCollateral"), withOwner("amount"));
+        } else if (operation == QStringLiteral("withdraw")) {
+            withdraw(collateral);
+        } else if (operation == QStringLiteral("mint")) {
+            mint(stablecoins);
+        } else if (operation == QStringLiteral("repay")) {
+            repay(amount(stablecoins), QStringLiteral("repayDebt"), { { QStringLiteral("amount"), stablecoins } });
+        } else if (operation == QStringLiteral("close")) {
+            const auto next = [&](const char* step) {
+                return QVariantMap { { QStringLiteral("expectedStep"), QLatin1String(step) },
+                                     { QStringLiteral("maximumBurn"), request.value(QStringLiteral("maximumBurn")) } };
+            };
+            if (owes)
+                repay(amount(text(request, QStringLiteral("maximumBurn"))), QStringLiteral("repayAndCloseStep"), next("repay"));
+            if (locked)
+                withdraw(chain.collateral);
+            if (chain.hasPosition)
+                position(operation, QStringLiteral("repayAndCloseStep"), next("close"));
+            hideRest(owes);
+        } else if (operation == QStringLiteral("hide")) {
+            hideRest(false);
+        }
+        fund();
+    }
+};
+
+} // namespace
+
+namespace PrivatePath {
+
+QString sum(const QString& a, const QString& b) { return text(amount(a) + amount(b)); }
+QString difference(const QString& a, const QString& b)
+{
+    return amount(a) > amount(b) ? text(amount(a) - amount(b)) : QStringLiteral("0");
+}
+QString times(const QString& a, int factor) { return text(amount(a) * Amount(factor)); }
+bool isZero(const QString& value) { return amount(value) == 0; }
+
+QStringList Plan::names() const
+{
+    QStringList found;
+    for (const Step& step : steps)
+        found << step.name;
+    return found;
+}
+
+int Plan::proofs() const
+{
+    return int(std::count_if(steps.begin(), steps.end(), [](const Step& step) { return step.proof; }));
+}
+
+QStringList accountsFor(const QVariantMap& request, const Chain& chain)
+{
+    const QString operation = text(request, QStringLiteral("operation"));
+    const QVariantMap owner = chain.funds.value(text(request, QStringLiteral("ownerId")));
+    if (operation == QStringLiteral("open"))
+        return amount(text(request, QStringLiteral("stablecoinAmount"))) > 0 ? QStringList { COINS } : QStringList();
+    if (operation == QStringLiteral("mint"))
+        return { COINS };
+    if (operation == QStringLiteral("withdraw"))
+        return { BACK };
+    if (operation == QStringLiteral("repay"))
+        return { TILL };
+    if (operation == QStringLiteral("close"))
+        return { TILL, COINS, BACK, CHANGE };
+    if (operation != QStringLiteral("hide"))
+        return {};
+    QStringList found { CHANGE, TILL };
+    if (amount(text(owner, COLLATERAL)) > 0)
+        found << BACK;
+    if (amount(text(owner, STABLECOIN)) > 0)
+        found << COINS;
+    return found;
+}
+
+Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& chain)
+{
+    Planner planner { request, accounts, chain, text(request, QStringLiteral("ownerId")),
+                      amount(text(request, QStringLiteral("feeEach"))), {} };
+    planner.run();
+    return planner.plan;
+}
+
+} // namespace PrivatePath

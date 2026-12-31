@@ -1,0 +1,105 @@
+import QtQuick
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+
+import "StableText.js" as T
+
+// One balance of a public account, and the way to a private one: first what it takes, then
+// the button that sends it.
+ColumnLayout {
+    id: root
+
+    property string asset: ""
+    property string ownerId: ""
+    property string balance: ""
+    property var backend: null
+    property var runtime: null
+    property bool blocked: false
+
+    // Set while the person looks at what it takes.
+    property var plan: null
+    property bool working: false
+    property string problem: ""
+
+    signal started()
+
+    visible: !T.isZero(balance)
+    Layout.fillWidth: true
+    spacing: Theme.spacing.small
+
+    onBalanceChanged: { plan = null; problem = "" }
+
+    function request() {
+        const asked = { operation: "hide", ownerId: root.ownerId, assets: [root.asset], private: true }
+        if (root.asset === "native" && amount.amount !== "")
+            asked.nativeAmount = amount.amount
+        return asked
+    }
+    function ask() {
+        root.problem = ""
+        root.working = true
+        root.runtime.watch(root.backend.estimateFee(root.request()), function(result) {
+            root.working = false
+            if (result.status === "ok")
+                root.plan = result
+            else
+                root.problem = T.explain(result.error, result.shortBy)
+        }, function() {
+            root.working = false
+            root.problem = T.explain("account_read_failed")
+        })
+    }
+    function send() {
+        root.problem = ""
+        root.working = true
+        const asked = Object.assign(root.request(), { earlier: (root.backend.earlierTransactions || []).length })
+        root.runtime.watch(root.backend.startOperation(asked), function(result) {
+            root.working = false
+            root.plan = null
+            if (result.status === "ok")
+                root.started()
+            else
+                root.problem = T.explain(result.error, result.shortBy)
+        }, function(error) {
+            root.working = false
+            root.problem = String(error)
+        })
+    }
+
+    StableValue {
+        label: T.assetName(root.asset)
+        value: T.amount(root.balance)
+        full: root.balance
+    }
+    StableAmountField {
+        id: amount
+        visible: root.asset === "native" && root.plan === null
+        fieldName: "stableHideAmount"
+        label: qsTr("How much to move")
+        hint: qsTr("Leave it empty to move all but one fee.")
+        onAmountChanged: root.problem = ""
+    }
+    StablePrivateSteps {
+        Layout.fillWidth: true
+        visible: root.plan !== null
+        steps: root.plan ? root.plan.steps : []
+        setAside: root.plan ? T.clean(root.plan.setAside) : ""
+        proofSeconds: root.backend ? root.backend.proofSeconds : 0
+    }
+    LogosNotice {
+        Layout.fillWidth: true
+        objectName: "stableHideError"
+        shown: root.problem !== ""
+        severity: LogosNotice.Error
+        message: root.problem
+    }
+    LogosButton {
+        objectName: "stableHide_" + root.asset
+        enabled: !root.blocked && !root.working && !amount.invalid
+        variant: root.plan ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+        text: root.working ? qsTr("Checking…") : root.plan ? qsTr("Move it now") : qsTr("Move to private")
+        onClicked: root.plan ? root.send() : root.ask()
+    }
+}

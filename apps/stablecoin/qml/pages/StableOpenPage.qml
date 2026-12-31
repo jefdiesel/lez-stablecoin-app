@@ -26,6 +26,11 @@ ColumnLayout {
     readonly property var openAction: protocol.actions ? protocol.actions.open : ({})
     readonly property var collateralHolding: backend && backend.collateralHoldings.length > 0 ? backend.collateralHoldings[0] : null
     readonly property var stablecoinHolding: backend && backend.stablecoinHoldings.length > 0 ? backend.stablecoinHoldings[0] : null
+    // From private accounts unless the person chooses otherwise.
+    property bool hidden: true
+    readonly property var privateFunds: backend ? backend.privateFunds : ({})
+    // What can be locked, the way chosen.
+    readonly property string available: hidden ? T.clean(privateFunds.collateral) : collateralHolding ? T.clean(collateralHolding.balance) : ""
     property string ownerId: ""
     property string startError: ""
 
@@ -50,7 +55,7 @@ ColumnLayout {
     property bool preparing: false
     property bool starting: false
     // Minting then would make a second account for a stablecoin the user may already hold.
-    readonly property bool mayHaveHolding: backend !== null && !stablecoinHolding && T.clean(backend.holdingsError) !== ""
+    readonly property bool mayHaveHolding: backend !== null && !hidden && !stablecoinHolding && T.clean(backend.holdingsError) !== ""
         && mint.amount !== "" && !T.isZero(mint.amount)
     readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
 
@@ -59,6 +64,15 @@ ColumnLayout {
         mint.clear()
         startError = ""
         ownerId = ""
+        hidden = true
+    }
+    // Goes on with an opening that stopped, on the account it began with.
+    function resume(begun) {
+        reset()
+        ownerId = T.clean(begun.ownerId)
+        collateral.set(begun.collateralAmount)
+        if (!T.isZero(begun.stablecoinAmount))
+            mint.set(begun.stablecoinAmount)
     }
 
     // The account that will own the position is only created once there is an amount.
@@ -78,11 +92,15 @@ ColumnLayout {
     }
 
     readonly property string requestKey: {
-        if (ownerId === "" || !collateralHolding || collateral.amount === "" || T.isZero(collateral.amount) || mint.invalid)
+        if (ownerId === "" || (!hidden && !collateralHolding) || collateral.amount === "" || T.isZero(collateral.amount) || mint.invalid)
             return ""
         const request = { operation: "open", ownerId: ownerId, collateralAmount: collateral.amount,
-            stablecoinAmount: mint.amount === "" ? "0" : mint.amount, userCollateralHoldingId: collateralHolding.id }
-        if (stablecoinHolding)
+            stablecoinAmount: mint.amount === "" ? "0" : mint.amount }
+        if (hidden)
+            request.private = true
+        else
+            request.userCollateralHoldingId = collateralHolding.id
+        if (!hidden && stablecoinHolding)
             request.userStablecoinHoldingId = stablecoinHolding.id
         return JSON.stringify(request)
     }
@@ -126,15 +144,35 @@ ColumnLayout {
             Layout.preferredWidth: 600
             title: qsTr("Your amounts")
 
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.small
+                LogosButton {
+                    objectName: "stableFromPrivate"
+                    text: qsTr("From private accounts")
+                    variant: root.hidden ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                    onClicked: root.hidden = true
+                }
+                LogosButton {
+                    objectName: "stableFromPublic"
+                    text: qsTr("From public accounts")
+                    variant: root.hidden ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary
+                    onClicked: root.hidden = false
+                }
+            }
+
             StableAmountField {
                 id: collateral
                 fieldName: "stableOpenCollateral"
                 label: qsTr("Collateral to lock, in units")
-                hint: root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
+                hint: root.hidden ? (root.available === "" ? qsTr("Reading your private accounts.")
+                        : T.isZero(root.available) ? qsTr("Your private accounts hold no collateral. The Privacy page moves some there from a public account.")
+                        : qsTr("Your private accounts hold %1.").arg(T.amount(root.available)))
+                    : root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
                     : root.backend && T.clean(root.backend.holdingsError) !== ""
                         ? qsTr("Some of your token accounts couldn't be read, so the app doesn't know what you have. It keeps trying.")
                         : qsTr("This wallet holds none of the collateral token, so it can't open a position yet. Send some to one of its public accounts first. The Protocol page has the token's ID.")
-                maximum: root.collateralHolding ? root.collateralHolding.balance : ""
+                maximum: root.available
                 onAmountChanged: {
                     // The limit was for the amount before.
                     limit.value = null
@@ -178,6 +216,14 @@ ColumnLayout {
                 feeNote: previewer.feeNote
                 estimating: previewer.estimating
             }
+            StablePrivateSteps {
+                Layout.fillWidth: true
+                objectName: "stablePrivateSteps"
+                visible: previewer.steps.length > 0
+                steps: previewer.steps
+                setAside: previewer.setAside
+                proofSeconds: root.backend ? root.backend.proofSeconds : 0
+            }
 
             LogosNotice {
                 id: errorNotice
@@ -202,7 +248,7 @@ ColumnLayout {
             LogosNotice {
                 objectName: "stableOpenHoldingsIncomplete"
                 Layout.fillWidth: true
-                shown: root.collateralHolding && !root.mayHaveHolding && root.backend !== null && T.clean(root.backend.holdingsError) === "holdings_incomplete"
+                shown: !root.hidden && root.collateralHolding && !root.mayHaveHolding && root.backend !== null && T.clean(root.backend.holdingsError) === "holdings_incomplete"
                 severity: LogosNotice.Warning
                 title: qsTr("Some of your accounts could not be read")
                 message: T.explain("holdings_incomplete")
@@ -277,13 +323,14 @@ ColumnLayout {
                 protocol: root.protocol
             }
             StableCard {
-                title: qsTr("This position will be public")
+                title: root.hidden ? qsTr("What others can see") : qsTr("This position will be public")
                 LogosText {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.primaryText
-                    text: qsTr("It gets its own new public account in your wallet, so anyone can see its size and ratio. A private account isn't offered: nobody else could reach a position there, so the protocol could never clear its debt.")
+                    text: root.hidden ? qsTr("The position itself: its size, its ratio and every change to it. It has a new public account of its own, so that the protocol can clear its debt. What they can't see is which private account paid for it. The Privacy page has the details.")
+                        : qsTr("It gets its own new public account in your wallet, so anyone can see its size and ratio. A private account isn't offered: nobody else could reach a position there, so the protocol could never clear its debt.")
                 }
                 StableValue {
                     visible: root.ownerId !== ""

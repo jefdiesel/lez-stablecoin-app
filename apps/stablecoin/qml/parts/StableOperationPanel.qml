@@ -26,6 +26,11 @@ StableCard {
     readonly property var standing: position.standing || ({})
     readonly property var collateralHolding: backend && backend.collateralHoldings.length > 0 ? backend.collateralHoldings[0] : null
     readonly property var stablecoinHolding: backend && backend.stablecoinHoldings.length > 0 ? backend.stablecoinHoldings[0] : null
+    // Paid for from private accounts: everything goes back the same way.
+    readonly property var privateFunds: backend ? backend.privateFunds : ({})
+    readonly property bool hidden: (privateFunds.owners || []).indexOf(T.clean(position.ownerId)) >= 0
+    readonly property string collateralBalance: hidden ? T.clean(privateFunds.collateral) : collateralHolding ? T.clean(collateralHolding.balance) : ""
+    readonly property string stablecoinBalance: hidden ? T.clean(privateFunds.stablecoin) : stablecoinHolding ? T.clean(stablecoinHolding.balance) : ""
     readonly property bool owes: !T.isZero(standing.normalizedDebtAmount)
     // A transaction on its way, or one nobody knows the outcome of.
     readonly property bool busy: backend && (backend.flow.state === "running" || backend.flow.state === "unknown")
@@ -54,9 +59,11 @@ StableCard {
     readonly property string unreadHoldings: backend && T.clean(backend.holdingsError) !== ""
         ? qsTr("Some of your token accounts couldn't be read, so the app doesn't know what you can use. It keeps trying.") : ""
     // Without this it would make a second account for a stablecoin the user already holds.
-    readonly property bool mayHaveHolding: operation === "mint" && !stablecoinHolding && unreadHoldings !== ""
+    readonly property bool mayHaveHolding: !hidden && operation === "mint" && !stablecoinHolding && unreadHoldings !== ""
 
     readonly property string blocker: {
+        if (hidden)
+            return ""
         if ((operation === "deposit" || operation === "withdraw" || (closing && !T.isZero(standing.collateralAmount))) && !collateralHolding)
             return unreadHoldings !== "" ? unreadHoldings : qsTr("This wallet has no account that holds the collateral token, so there is nowhere to move it from or to.")
         if ((operation === "repay" || (closing && owes)) && !stablecoinHolding)
@@ -72,7 +79,7 @@ StableCard {
 
     readonly property string hint: {
         switch (operation) {
-        case "deposit": return qsTr("You have %1 in this wallet.").arg(collateralHolding ? T.amount(collateralHolding.balance) : "0")
+        case "deposit": return qsTr("You have %1 %2.").arg(collateralBalance === "" ? "0" : T.amount(collateralBalance)).arg(hidden ? qsTr("in private accounts") : qsTr("in this wallet"))
         case "withdraw":
         case "mint":
             if (!limits) return ""
@@ -84,7 +91,7 @@ StableCard {
                     : limits.feeErodesLimit === true && limits.limit !== "none"
                     ? qsTr("The limit is %1 if you send it within the next %2. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested)).arg(limits.usableText)
                     : qsTr("The limit is %1.").arg(T.amount(limits.suggested)))
-        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee, enough if you send it within the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinHolding ? T.amount(stablecoinHolding.balance) : "0").arg(limits.usableText) : ""
+        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee, enough if you send it within the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinBalance === "" ? "0" : T.amount(stablecoinBalance)).arg(limits.usableText) : ""
         }
         return ""
     }
@@ -121,9 +128,11 @@ StableCard {
             request.stablecoinAmount = closing ? "" : amount
         else
             request.collateralAmount = amount
-        if ((usesCollateral || closing) && collateralHolding)
+        if (hidden)
+            request.private = true
+        if (!hidden && (usesCollateral || closing) && collateralHolding)
             request.userCollateralHoldingId = collateralHolding.id
-        if (!usesCollateral && stablecoinHolding)
+        if (!hidden && !usesCollateral && stablecoinHolding)
             request.userStablecoinHoldingId = stablecoinHolding.id
         // Closing is shown as its first step: the full repayment, or without debt the
         // withdrawal of all collateral.
@@ -209,7 +218,7 @@ StableCard {
         maximumText: root.operation === "repay" ? qsTr("All") : root.operation === "deposit" ? qsTr("Max") : qsTr("Suggest")
         maximum: {
             switch (root.operation) {
-            case "deposit": return root.collateralHolding ? root.collateralHolding.balance : ""
+            case "deposit": return root.collateralBalance
             case "withdraw":
             case "mint": return root.limits ? root.limits.withMargin : ""
             case "repay": return root.limits ? root.limits.fullWithAllowance : ""
@@ -249,6 +258,14 @@ StableCard {
         fee: previewer.fee
         feeNote: previewer.feeNote
         estimating: previewer.estimating
+    }
+    StablePrivateSteps {
+        Layout.fillWidth: true
+        objectName: "stablePrivateSteps"
+        visible: previewer.steps.length > 0
+        steps: previewer.steps
+        setAside: previewer.setAside
+        proofSeconds: root.backend ? root.backend.proofSeconds : 0
     }
 
     LogosNotice {

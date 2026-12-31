@@ -13,6 +13,7 @@
 
 #include "rep_StablecoinUiBackend_source.h"
 
+#include "PrivatePath.h"
 #include "WalletAccountModel.h"
 #include "logos_module_context.h"
 
@@ -105,6 +106,25 @@ private:
     QVariantMap checkStep(const QString& step, const QVariantMap& request);
     // Sends one step, or tries it out if the request says dryRun.
     QVariantMap submitStep(const QString& step, QVariantMap& request);
+
+    // The private way. The notes say which accounts belong to which position and what was
+    // begun. Without them, as after a recovery, nothing is lost: what an account holds is read
+    // from the chain, and new accounts take the place of forgotten ones.
+    QVariantMap positionNotes() const;
+    void saveNote(const QString& ownerId, const QVariantMap& note);
+    void forgetNote(const QString& ownerId);
+    // Notes the accounts the request needs, making those that don't exist.
+    bool prepareAccounts(QVariantMap& request, const PrivatePath::Chain& chain);
+    // Everything a plan is made from, read now. An error code, or empty.
+    QString readChain(const QVariantMap& request, PrivatePath::Chain& chain);
+    // What the network sets aside for one transaction now, by the wallet's dry run.
+    QString feeForEach(const PrivatePath::Chain& chain, QVariantMap& request);
+    QVariantMap estimatePrivately(QVariantMap request);
+    QVariantMap submitPrivately(const QString& step, const QVariantMap& request);
+    QVariantMap checkPrivately(const QString& step, const QVariantMap& request);
+    // Reads what privateFunds shows.
+    void readPrivateFunds();
+    bool isProving() const { return !provingSince().isEmpty(); }
 
     // modules(), shared with the wallet provider. Set in onContextReady().
     LogosModules* m_logos = nullptr;

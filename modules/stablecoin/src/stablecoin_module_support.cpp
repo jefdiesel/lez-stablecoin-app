@@ -256,8 +256,14 @@ nlohmann::json dryRunResult(const std::string& raw_response) {
     }
     const auto& report = reply.at("dry_run");
     const auto reverted = jsonString(report, "revert_reason");
+    // Decimal strings without leading zeros: the longer one is the larger.
+    std::string aside;
+    for (const char* key : {"fee_at_head", "reserve_at_head", "headroom_reserve"}) {
+        const auto amount = jsonString(report, key);
+        if (amount.size() > aside.size() || (amount.size() == aside.size() && amount > aside)) aside = amount;
+    }
     return {{"status", "ok"}, {"error", ""}, {"dryRun", true},
-            {"estimatedFee", jsonString(report, "fee_at_head")},
+            {"estimatedFee", jsonString(report, "fee_at_head")}, {"setAside", aside},
             {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};
 }
 
