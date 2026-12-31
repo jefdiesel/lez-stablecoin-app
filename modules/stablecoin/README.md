@@ -8,6 +8,8 @@ Set `STABLECOIN_PROGRAM_ID` on the module host to the deployed program **account
 
 For local TWAP price previews, set `TWAP_ORACLE_PROGRAM_ID` on the module host to the deployed TWAP program's header account address in base58 or 64-character hex. The module interprets storage as TWAP only for that producer. With this setting unset, all producers use on-chain price reads. Direct Rust and C FFI clients can supply the same trusted program address as the optional `twapOracleProgramId` field in lowercase hex.
 
+A private transaction runs its programs on this device, so the module reads their code from the chain. The header that names a program's image comes from the same node as the code. The module therefore knows the images of the stablecoin and the token program of the public testnet from [`DEPLOYMENTS.md`](../../DEPLOYMENTS.md) and refuses any other with `program_not_the_pinned_one`. If the administrator replaces one of these programs, private transactions stop until the module has its new image. The host can name images itself in `STABLECOIN_PROGRAM_IMAGES`: `address=image`, both in hex, separated by commas. For a program without a known image only the header is checked.
+
 `programInfo()` returns `programId`, `engineId`, `stablecoinDefinitionId`, `surplusHoldingId` and `clockId`. Each has a lowercase hexadecimal companion, such as `engineIdHex`. `imageIdHex` is empty unless a binary was checked.
 
 ## Changes for 0.4 callers

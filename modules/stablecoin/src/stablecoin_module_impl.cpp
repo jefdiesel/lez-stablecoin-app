@@ -31,6 +31,7 @@ using json = nlohmann::json;
 
 constexpr char STABLECOIN_PROGRAM_BIN_ENV[] = "STABLECOIN_PROGRAM_BIN";
 constexpr char STABLECOIN_PROGRAM_ID_ENV[] = "STABLECOIN_PROGRAM_ID";
+constexpr char STABLECOIN_PROGRAM_IMAGES_ENV[] = "STABLECOIN_PROGRAM_IMAGES";
 std::mutex programInfoMutex;
 
 // The wallet simulates and proves before it sends, which can take longer than the
@@ -588,7 +589,9 @@ std::vector<std::uint8_t> StablecoinModuleImpl::programBinary(const std::string&
         error = "program_header_unavailable";
         return {};
     }
-    const auto loaded = callStablecoin(stablecoin_read_program, {{"id", program_id}, {"sequencer", sequencer}});
+    const char* images = std::getenv(STABLECOIN_PROGRAM_IMAGES_ENV);
+    const auto loaded = callStablecoin(stablecoin_read_program,
+        {{"id", program_id}, {"sequencer", sequencer}, {"images", images ? images : ""}});
     if (!loaded.ok) {
         error = stablecoin_module::detail::stableFfiError(loaded.error);
         return {};

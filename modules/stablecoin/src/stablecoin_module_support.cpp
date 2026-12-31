@@ -187,6 +187,8 @@ std::string stableFfiError(const std::string& error) {
         "position_not_found",
         "position_undercollateralized",
         "program_binary_mismatch",
+        "program_not_the_pinned_one",
+        "invalid_program_images",
         "program_header_unavailable",
         "protocol_frozen",
         "rate_update_too_soon",

@@ -2,6 +2,7 @@
 
 mod account;
 mod ffi;
+mod pins;
 mod public_account;
 
 pub mod api;

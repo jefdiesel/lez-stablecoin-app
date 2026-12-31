@@ -132,6 +132,12 @@ function explain(code, reason) {
         return qsTr("The app has read your balances now. Nothing was sent. Press the button again.")
     case "fee_payer_required":
         return qsTr("No public account in this wallet can pay the network fee. Fund one, then choose it as the fee payer in the wallet menu.")
+    case "program_header_unavailable":
+    case "program_binary_mismatch":
+    case "program_not_the_pinned_one":
+        return qsTr("The program's code couldn't be read from the network, or isn't the code this app knows it by. The app doesn't run it, and nothing was sent.")
+    case "invalid_program_images":
+        return qsTr("The list of program images set on this computer can't be read. Nothing was sent.")
     case "wallet_submission_failed":
         return clean(reason) !== ""
             ? qsTr("The wallet tested the transaction and did not send it: %1").arg(reason)
