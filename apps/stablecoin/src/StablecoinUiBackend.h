@@ -40,6 +40,8 @@ public:
     void onContextReady() override;
 
     WalletAccountModel* accountModel() const;
+    // What was begun the private way, by the position's account.
+    QVariantMap positionNotes() const;
 
 public slots:
     QString createAccountPublic() override;
@@ -110,7 +112,6 @@ private:
     // The private way. The notes say which accounts belong to which position and what was
     // begun. Without them, as after a recovery, nothing is lost: what an account holds is read
     // from the chain, and new accounts take the place of forgotten ones.
-    QVariantMap positionNotes() const;
     void saveNote(const QString& ownerId, const QVariantMap& note);
     void forgetNote(const QString& ownerId);
     // Notes the accounts the request needs, making those that don't exist.

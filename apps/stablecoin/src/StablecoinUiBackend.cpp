@@ -1154,9 +1154,9 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         return errorResult(closing ? QStringLiteral("position_not_found") : QStringLiteral("bad_request"));
     request = withSettings(request);
     request.remove(QStringLiteral("dryRun"));
-    // Its nonce is watched beside the owner's.
-    request[QStringLiteral("feePayerId")] = hidden && request.contains(QStringLiteral("payer"))
-        ? text(request, "payer") : payer;
+    // Its nonce is watched beside the owner's. The owner signs every step of the private way,
+    // whoever pays, and the wallet's payer may be busy with something else.
+    request[QStringLiteral("feePayerId")] = hidden ? owner : payer;
     request[QStringLiteral("recordKey")] = m_recordKey;
     // The reads above let other calls in, and the wallet's own reads of its balances.
     if (const QString why = blocker(); !why.isEmpty())

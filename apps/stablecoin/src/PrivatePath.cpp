@@ -174,11 +174,14 @@ struct Planner {
     }
     void fund()
     {
-        const Amount need = feeEach * Amount(plan.steps.size());
+        // The network sets a fee aside before it knows what a transaction takes. One without a
+        // proof takes less than half of that.
+        const int proofs = plan.proofs();
+        const Amount need = feeEach * Amount(proofs) + feeEach / 2 * Amount(plan.steps.size() - proofs) + feeEach;
         const Amount have = held(payer, NATIVE);
         if (plan.steps.isEmpty() || have >= need || !plan.error.isEmpty())
             return;
-        const Amount best = feeEach * Amount(plan.steps.size() + SPARE);
+        const Amount best = need + feeEach * Amount(SPARE);
         const QList<QVariantMap> savings = largestFirst(NATIVE);
         const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
         // The payer needs its own fee on top.

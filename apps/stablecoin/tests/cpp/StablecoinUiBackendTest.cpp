@@ -26,6 +26,7 @@ extern bool walletBalancesUnread;
 extern bool walletPayerUnread;
 extern bool walletMeFunded;
 extern bool walletMeRich;
+extern QMap<QString, bool> walletOthers;
 
 namespace {
 
@@ -109,6 +110,24 @@ struct App {
             = backend->previewOperation(first).value(QStringLiteral("preview")).toMap();
         return request;
     }
+    // The same questions as the private way asks them, about a position with its own account.
+    QVariantMap agreedPrivately(const char* operation, int collateral, int stablecoin, const QString& owner)
+    {
+        const bool closing = qstrcmp(operation, "close") == 0;
+        QVariantMap request { { QStringLiteral("operation"), QLatin1String(operation) }, { QStringLiteral("ownerId"), owner },
+                              { QStringLiteral("collateralAmount"), QString::number(collateral) },
+                              { QStringLiteral("stablecoinAmount"), QString::number(closing ? 0 : stablecoin) },
+                              { QStringLiteral("fromPrivate"), true }, { QStringLiteral("earlier"), earlier() } };
+        QVariantMap first = request;
+        if (closing) {
+            first[QStringLiteral("operation")] = QStringLiteral("repay");
+            first[QStringLiteral("stablecoinAmount")] = QString::number(stablecoin);
+            request[QStringLiteral("preview")] = first;
+        }
+        request[QStringLiteral("shown")] = backend->previewOperation(first).value(QStringLiteral("preview")).toMap();
+        return request;
+    }
+    QVariantMap note(const QString& owner) const { return backend->positionNotes().value(owner).toMap(); }
     int earlier() const { return int(backend->property("earlierTransactions").toList().size()); }
     QString recordsError() const { return backend->property("recordsError").toString(); }
     QString start(const QVariantMap& request)
@@ -129,6 +148,32 @@ private:
     std::unique_ptr<LogosModules> logos;
     FakeChain& chain() { return logos->chain; }
 
+    // Savings on private accounts, and an account of its own for the position.
+    QString savings()
+    {
+        walletOthers = { { QStringLiteral("saved"), false }, { QStringLiteral("coins"), false }, { QStringLiteral("own"), true } };
+        chain().funds[QStringLiteral("saved")] = { true, 1000, 700, -1 };
+        chain().funds[QStringLiteral("coins")] = { true, 0, -1, 50 };
+        chain().funds[QStringLiteral("own")] = {};
+        chain().nonces[QStringLiteral("own")] = 0;
+        chain().beforeFunds = [this] { showNewAccounts(); };
+        return QStringLiteral("own");
+    }
+    // What is private and what isn't, over all accounts.
+    int total(int FakeChain::Funds::*asset, bool hidden)
+    {
+        int sum = 0;
+        for (const FakeChain::Funds& funds : std::as_const(chain().funds))
+            if (funds.hidden == hidden && funds.*asset > 0) sum += funds.*asset;
+        return sum;
+    }
+    // Accounts the backend makes on the way are private when the wallet says so.
+    void showNewAccounts()
+    {
+        for (auto other = walletOthers.cbegin(); other != walletOthers.cend(); ++other)
+            if (!other.value()) chain().funds[other.key()].hidden = true;
+    }
+
 private slots:
     void init()
     {
@@ -140,6 +185,7 @@ private slots:
         walletSequencerAddress = QStringLiteral("http://127.0.0.1:1");
         walletAccountsCreated = 0;
         walletBalancesUnread = walletPayerUnread = walletMeFunded = walletMeRich = false;
+        walletOthers.clear();
         chain().positions[ME] = { 300, 100 };
         chain().nonces = { { ME, 7 }, { QStringLiteral("payer"), 3 } };
     }
@@ -1241,6 +1287,149 @@ private slots:
         QTRY_COMPARE(chain().accepted.size(), 1);
         QCOMPARE(chain().accepted.first().step, QStringLiteral("mint"));
         QCOMPARE(chain().accepted.first().amount, 50);
+    }
+
+    // ---- the private way ---
+
+    void aPrivatePositionOpensAndClosesAndEverythingComesBack()
+    {
+        const QString own = savings();
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 100, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 30000);
+        QCOMPARE(chain().positions[own].collateral, 300);
+        QCOMPARE(chain().positions[own].debt, 100);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, true), 150);
+        // Every step was signed by the position's own account, none by the wallet's payer.
+        for (const FakeChain::Sent& sent : std::as_const(chain().accepted)) QCOMPARE(sent.owner, own);
+        QCOMPARE(app.note(own).value(QStringLiteral("goal")).toString(), QString());
+
+        QCOMPARE(app.start(app.agreedPrivately("close", 0, 100, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 40000);
+        QVERIFY(!chain().positions.contains(own));
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 700);
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, true), 50);
+        QCOMPARE(total(&FakeChain::Funds::collateral, false), 0);
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, false), 0);
+        QVERIFY(total(&FakeChain::Funds::native, false) <= FakeChain::FEE);
+    }
+
+    // The application was gone in the middle of a proof. Nothing had been sent, and what had
+    // been done before isn't done again.
+    void anOpeningCutShortDuringAProofGoesOnWithoutPayingTwice()
+    {
+        const QString own = savings();
+        {
+            App app(*logos);
+            QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+            QTRY_COMPARE(chain().accepted.size(), 2);
+            // The wallet's process ended with it, before it had sent anything.
+            chain().duringProof = [this] { chain().refuseNext = QStringLiteral("submission_unknown"); };
+            QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+        }
+        const int after = int(chain().accepted.size());
+        const int funded = chain().funds[own].native;
+        App again(*logos);
+        QTRY_COMPARE(again.state(), QStringLiteral("unknown"));
+        QCOMPARE(again.start(again.agreedPrivately("open", 300, 0, own)), QStringLiteral("operation_unresolved"));
+        QTRY_VERIFY(again.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        again.backend->stopWaiting();
+        QCOMPARE(again.note(own).value(QStringLiteral("goal")).toString(), QStringLiteral("open"));
+        QCOMPARE(again.start(again.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(again.state(), QStringLiteral("done"), 20000);
+        QCOMPARE(chain().positions[own].collateral, 300);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
+        QCOMPARE(chain().accepted.size(), after + 2);
+        QVERIFY(chain().funds[own].native < funded);
+    }
+
+    // Sent, but the answer never came. It goes through, once.
+    void aProvenTransactionWithoutAnAnswerIsNotSentAgain()
+    {
+        const QString own = savings();
+        chain().includeAtOnce = false;
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        chain().includePending();
+        QTRY_COMPARE(chain().accepted.size(), 2);
+        chain().lostAnswer = QStringLiteral("submission_unknown");
+        chain().includePending();
+        QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+        QCOMPARE(chain().accepted.size(), 3);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("operation_unresolved"));
+        chain().includePending();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 5000);
+        chain().includeAtOnce = true;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
+        QCOMPARE(chain().accepted.size(), 4);
+        QCOMPARE(chain().positions[own].collateral, 300);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
+    }
+
+    // Two that were made for the same place: the network takes one.
+    void givenUpOnAndSentAgainOnlyOneGoesThrough()
+    {
+        const QString own = savings();
+        chain().includeAtOnce = false;
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        app.backend->stopWaiting();
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_VERIFY(app.state() == QStringLiteral("unknown") || app.state() == QStringLiteral("failed"));
+        QCOMPARE(chain().accepted.size(), 1);
+        const int saved = chain().funds[QStringLiteral("saved")].native;
+        chain().includePending();
+        QVERIFY(chain().funds[QStringLiteral("saved")].native < saved);
+        QCOMPARE(chain().nonces[own], 1);
+    }
+
+    // The wallet's other account is busy elsewhere; that says nothing about this one.
+    void theWalletsPayerDoesNotSettleAPrivateTransaction()
+    {
+        const QString own = savings();
+        chain().includeAtOnce = false;
+        chain().receiptsUnavailable = true;
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE(chain().accepted.size(), 1);
+        chain().nonces[QStringLiteral("payer")] += 3;
+        QTest::qWait(700);
+        QVERIFY(app.state() == QStringLiteral("running") || app.state() == QStringLiteral("unknown"));
+        QVERIFY(app.error() != QStringLiteral("replaced"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
+    // The settings are gone, as on a new computer. The position is found by what is on the
+    // chain, and closing still ends in private accounts.
+    void withoutItsNoteAPositionStillClosesPrivately()
+    {
+        const QString own = savings();
+        chain().positions[own] = { 300, 40 };
+        chain().funds[own] = { false, 200, 0, -1 };
+        App app(*logos);
+        QTRY_COMPARE(app.backend->privateFunds().value(QStringLiteral("owners")).toStringList(), QStringList { own });
+        QCOMPARE(app.start(app.agreedPrivately("close", 0, 40, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 40000);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 1000);
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, true), 10);
+        QCOMPARE(total(&FakeChain::Funds::collateral, false), 0);
+    }
+
+    void whatIsShortIsSaidAndNothingIsSent()
+    {
+        const QString own = savings();
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 900, 0, own)), QStringLiteral("private_collateral_short"));
+        chain().funds[QStringLiteral("saved")].native = 15;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("private_native_short"));
+        chain().funds[QStringLiteral("saved")].native = 0;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("private_native_none"));
+        QCOMPARE(chain().accepted.size(), 0);
     }
 
     void lockingTheWalletTakesItsActionOffTheScreenAndOpeningBringsItBack()

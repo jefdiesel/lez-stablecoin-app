@@ -36,7 +36,23 @@ struct FakeChain {
         int payerNonce = 0;
         int amount = 0;
         QString id;
+        // What it moves besides the position, for the private way. False: it can't.
+        std::function<bool()> moves;
     };
+    // What an account holds for the private way. -1: no holding of that token yet.
+    struct Funds {
+        bool hidden = false;
+        int native = 0;
+        int collateral = -1;
+        int stablecoin = -1;
+    };
+    static constexpr int FEE = 5;
+    QMap<QString, Funds> funds;
+    // The proof takes this long, and what happens at its end instead of an answer.
+    std::function<void()> duringProof;
+    int proofs = 0;
+    // Runs before what accounts hold is read: the wallet's new ones appear.
+    std::function<void()> beforeFunds;
 
     QMap<QString, Position> positions;
     QMap<QString, int> nonces;
@@ -103,16 +119,19 @@ struct FakeChain {
     void apply(const Sent& sent)
     {
         ++nonces[sent.owner];
-        if (sent.owner != QStringLiteral("payer"))
+        if (sent.owner != QStringLiteral("payer") && !sent.moves)
             ++nonces[QStringLiteral("payer")];
-        if (revertNext) {
+        if (revertNext || (sent.moves && !sent.moves())) {
             revertNext = false;
             receipts[sent.id] = QStringLiteral("reverted");
             return;
         }
         receipts[sent.id] = QStringLiteral("applied");
         Position& position = positions[sent.owner];
-        if (sent.step == QStringLiteral("open") || sent.step == QStringLiteral("deposit"))
+        if (sent.step == QStringLiteral("transfer") || sent.step == QStringLiteral("prepare")) {
+            if (position.collateral == 0 && position.debt == 0)
+                positions.remove(sent.owner);
+        } else if (sent.step == QStringLiteral("open") || sent.step == QStringLiteral("deposit"))
             position.collateral += sent.amount;
         else if (sent.step == QStringLiteral("withdraw"))
             position.collateral -= sent.amount;
@@ -132,7 +151,8 @@ struct FakeChain {
         for (const Sent& sent : block)
             apply(sent);
     }
-    QVariantMap send(const QString& step, const QString& owner, int amount, logos::CallError* error, Timeout timeout)
+    QVariantMap send(const QString& step, const QString& owner, int amount, logos::CallError* error, Timeout timeout,
+                     const std::function<bool()>& moves = {})
     {
         lastTimeout = timeout.ms;
         const auto refuse = [&](const QString& code) {
@@ -148,12 +168,12 @@ struct FakeChain {
             refuseNext.clear();
             return refuse(code);
         }
-        const int payerNonce = nonces.value(QStringLiteral("payer"));
+        const int payerNonce = moves ? -1 - int(accepted.size()) : nonces.value(QStringLiteral("payer"));
         for (const Sent& other : pending)
             if ((other.owner == owner && other.nonce == nonces.value(owner)) || other.payerNonce == payerNonce)
                 return refuse(QStringLiteral("submission_unknown"));
         const Sent sent { step, owner, nonces.value(owner), payerNonce, amount,
-                          QStringLiteral("tx%1").arg(accepted.size()) };
+                          QStringLiteral("tx%1").arg(accepted.size()), moves };
         accepted << sent;
         receipts[sent.id] = QStringLiteral("pending");
         if (includeAtOnce)
@@ -313,8 +333,117 @@ struct FakeStablecoinModule {
         return ok(QStringLiteral("transactionStatus"),
                   chain->receipts.value(request.value(QStringLiteral("transactionId")).toString(), QStringLiteral("pending")));
     }
+    // The private way: the module proves when a private account takes part.
+    static QString word(const QVariantMap& request, const char* key) { return request.value(QLatin1String(key)).toString(); }
+    static int* part(FakeChain::Funds& funds, const QString& asset)
+    {
+        return asset == QStringLiteral("native") ? &funds.native
+            : asset == QStringLiteral("collateral") ? &funds.collateral : &funds.stablecoin;
+    }
+    QVariantMap prove(const QString& step, const QVariantMap& request, int amount, const std::function<bool()>& moves,
+                      logos::CallError* error, Timeout timeout)
+    {
+        const QString payer = word(request, "feePayerId");
+        const QString signer = request.contains(QStringLiteral("signerId")) ? word(request, "signerId") : word(request, "ownerId");
+        bool hidden = false;
+        for (const char* key : { "fromId", "toId", "accountId", "feePayerId", "userCollateralHoldingId", "userStablecoinHoldingId" })
+            hidden = hidden || chain->funds.value(word(request, key)).hidden;
+        if (request.value(QStringLiteral("dryRun")).toBool()) {
+            QVariantMap result = ok(QStringLiteral("estimatedFee"), QString::number(FakeChain::FEE));
+            result[QStringLiteral("setAside")] = QString::number(2 * FakeChain::FEE);
+            return result;
+        }
+        if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
+        if (hidden) {
+            ++chain->proofs;
+            if (chain->duringProof) std::exchange(chain->duringProof, nullptr)();
+        }
+        FakeChain* const c = chain;
+        return chain->send(step, signer, amount, error, timeout, [c, payer, moves] {
+            c->funds[payer].native -= FakeChain::FEE;
+            return moves();
+        });
+    }
+    static QVariantMap row(const QString& id, const FakeChain::Funds& funds)
+    {
+        const auto held = [](int amount) { return amount < 0 ? QVariant() : QVariant(QString::number(amount)); };
+        return { { QStringLiteral("accountId"), id }, { QStringLiteral("native"), QString::number(funds.native) },
+                 { QStringLiteral("collateral"), held(funds.collateral) }, { QStringLiteral("stablecoin"), held(funds.stablecoin) },
+                 { QStringLiteral("canHold"), funds.collateral < 0 && funds.stablecoin < 0 } };
+    }
+    QVariantMap syncPrivateAccounts(logos::CallError* = nullptr, Timeout = Timeout())
+    {
+        return chain->sequencerDown ? failed(QStringLiteral("account_read_failed")) : ok();
+    }
+    QVariantMap accountFunds(const QVariantMap& request)
+    {
+        if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
+        if (chain->beforeFunds) chain->beforeFunds();
+        QVariantList rows;
+        if (request.contains(QStringLiteral("accountIds"))) {
+            for (const QVariant& id : request.value(QStringLiteral("accountIds")).toList())
+                rows << row(id.toString(), chain->funds.value(id.toString()));
+        } else {
+            for (auto entry = chain->funds.cbegin(); entry != chain->funds.cend(); ++entry)
+                if (entry.value().hidden) rows << row(entry.key(), entry.value());
+        }
+        QVariantMap result = ok(QStringLiteral("accounts"), rows);
+        result[QStringLiteral("unreadAccounts")] = QVariantList();
+        return result;
+    }
+    QVariantMap positionAccount(const QVariantMap& request)
+    {
+        if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
+        if (!chain->positions.contains(owner(request))) return failed(QStringLiteral("not_found"));
+        const FakeChain::Position position = chain->positions.value(owner(request));
+        return ok(QStringLiteral("position"), QVariantMap {
+            { QStringLiteral("collateralAmount"), QString::number(position.collateral) },
+            { QStringLiteral("normalizedDebtAmount"), QString::number(position.debt) } });
+    }
+    QVariantMap prepareHolding(const QVariantMap& r, logos::CallError* e = nullptr, Timeout t = Timeout())
+    {
+        const QString id = word(r, "accountId"), asset = word(r, "asset");
+        FakeChain* const c = chain;
+        return prove(QStringLiteral("prepare"), r, 0, [c, id, asset] {
+            int* const held = part(c->funds[id], asset);
+            if (*held >= 0) return false;
+            *held = 0;
+            return true;
+        }, e, t);
+    }
+    QVariantMap transferFunds(const QVariantMap& r, logos::CallError* e = nullptr, Timeout t = Timeout())
+    {
+        const QString from = word(r, "fromId"), to = word(r, "toId"), asset = word(r, "asset");
+        const int amount = number(r, "amount");
+        FakeChain* const c = chain;
+        return prove(QStringLiteral("transfer"), r, amount, [c, from, to, asset, amount] {
+            int* const paid = part(c->funds[from], asset);
+            if (*paid < amount || *part(c->funds[to], asset) < 0) return false;
+            *part(c->funds[from], asset) -= amount;
+            *part(c->funds[to], asset) += amount;
+            return true;
+        }, e, t);
+    }
+    // One of the position's own steps with a holding of the private way.
+    QVariantMap sendPrivately(const QString& step, const QVariantMap& request, int amount, logos::CallError* error, Timeout timeout)
+    {
+        const bool collateral = step == QStringLiteral("open") || step == QStringLiteral("deposit") || step == QStringLiteral("withdraw");
+        const QString id = word(request, collateral ? "userCollateralHoldingId" : "userStablecoinHoldingId");
+        const bool in = step == QStringLiteral("withdraw") || step == QStringLiteral("mint");
+        FakeChain* const c = chain;
+        return prove(step, request, amount, [c, id, collateral, in, amount, step] {
+            if (step == QStringLiteral("close")) return true;
+            int& held = collateral ? c->funds[id].collateral : c->funds[id].stablecoin;
+            if (held < (in ? 0 : amount)) return false;
+            held += in ? amount : -amount;
+            return true;
+        }, error, timeout);
+    }
+
     QVariantMap send(const char* step, const QVariantMap& request, const char* amount, logos::CallError* error, Timeout timeout)
     {
+        if (chain->funds.contains(owner(request)) && word(request, "feePayerId") != QStringLiteral("payer"))
+            return sendPrivately(QLatin1String(step), request, number(request, amount), error, timeout);
         if (request.value(QStringLiteral("dryRun")).toBool())
             return ok(QStringLiteral("estimatedFee"), QStringLiteral("5"));
         return chain->send(QLatin1String(step), owner(request), number(request, amount), error, timeout);

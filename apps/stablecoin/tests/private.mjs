@@ -166,7 +166,14 @@ test("private: the position closes, and nothing stays public", async (app) => {
   if (!parts.includes("close")) return;
   await openApp(app);
   await tab(app, "stablePositionsTab");
-  const owner = (await funds(app)).owners[0];
+  const before = await settled(app);
+  const owner = before.owners[0];
+  // PRIVATE_TOPUP moves more of the network's token to a private account first.
+  if (process.env.PRIVATE_TOPUP) {
+    await hide(app, before.exposed.find((row) => BigInt(row.native || 0) > BigInt(process.env.PRIVATE_TOPUP)).id, "native", process.env.PRIVATE_TOPUP);
+    await settled(app);
+    await tab(app, "stablePositionsTab");
+  }
   const root = await waitShown(app, "stablecoinApp");
   await evaluate(app, root, `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
   await click(app, "stableAction_close");

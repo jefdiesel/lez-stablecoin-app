@@ -1,6 +1,8 @@
 // The shared wallet's provider with a wallet that is always there: two accounts, open.
 #include "LogosWalletProvider.h"
 
+#include <QMap>
+
 struct LogosWalletProvider::Impl {
 };
 
@@ -12,6 +14,8 @@ bool walletBalancesUnread = false;
 // Only the payer's, and whether the other account could pay as well.
 bool walletPayerUnread = false;
 bool walletMeFunded = false;
+// Accounts besides the two, as the wallet lists them: whether each is public.
+QMap<QString, bool> walletOthers;
 // It has more than the payer.
 bool walletMeRich = false;
 
@@ -22,6 +26,8 @@ WalletSnapshot opened()
     WalletSnapshot snapshot;
     snapshot.accounts = { { QStringLiteral("payer"), QStringLiteral("99999999999"), true },
                           { QStringLiteral("me"), QStringLiteral("0"), true } };
+    for (auto other = walletOthers.cbegin(); other != walletOthers.cend(); ++other)
+        snapshot.accounts << WalletAccount { other.key(), QStringLiteral("0"), other.value() };
     if (walletBalancesUnread)
         for (WalletAccount& account : snapshot.accounts)
             account.balance.clear();
@@ -52,10 +58,11 @@ WalletSnapshot LogosWalletProvider::snapshot(bool) { return opened(); }
 void LogosWalletProvider::snapshotAsync(bool, SnapshotCallback callback, ProgressCallback) { callback(opened()); }
 void LogosWalletProvider::currentBlockHeightAsync(HeightCallback callback) { callback(1); }
 void LogosWalletProvider::clearSnapshot() {}
-WalletAccountCreation LogosWalletProvider::createAccount(bool)
+WalletAccountCreation LogosWalletProvider::createAccount(bool isPublic)
 {
     WalletAccountCreation created;
     created.accountId = QStringLiteral("fresh%1").arg(++walletAccountsCreated);
+    walletOthers[created.accountId] = isPublic;
     created.publicAccount = { created.accountId, QStringLiteral("ok"), QString() };
     created.snapshot = opened();
     return created;

@@ -1,15 +1,10 @@
 //! What the private way to a position needs besides the position's own messages: what accounts
-//! hold, plans that move tokens to and from the position's owner, and the deployed programs
-//! themselves, which a private transaction runs on this device.
+//! hold, and plans that move tokens to and from the position's owner.
 
 use lee_core::{
     account::{AccountId, Actor},
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
-    program::{ProgramHeader, ProgramId},
 };
-use program_loader_core::{LoaderActorState, ProgramSegment, MAX_PROGRAM_SEGMENTS};
-use risc0_binfmt::ProgramBinary;
-use risc0_zkos_v1compat::V1COMPAT_ELF;
 use serde_json::{json, Value};
 use stablecoin_core::ProtocolParameters;
 use token_core::{TokenHolding, TokenState};
@@ -142,45 +137,6 @@ pub fn transfer_plan(request: TransferPlanRequest) -> StablecoinResult {
     let mut plan = Plan::new(from, token, true);
     plan.add(Actor::new(to, token), false);
     plan.encoded(&token_core::Message::Transfer { to, amount })
-}
-
-/// The program deployed at `program`, as the wallet takes it: `{imageIdHex, elf}` in hex. `state`
-/// reads the loader's state of an account. What it returns is put together again and must have the
-/// image ID its header names, so that a damaged or invented program is never run.
-///
-/// # Errors
-/// `program_header_unavailable`, or `program_binary_mismatch` if the parts don't make that program.
-pub fn deployed_program(
-    program: AccountId,
-    mut state: impl FnMut(AccountId) -> Result<Vec<u8>, StablecoinApiError>,
-) -> StablecoinResult {
-    let header = ProgramHeader::from_loader_actor_state(&state(program)?)
-        .ok_or_else(|| StablecoinApiError::new("program_header_unavailable"))?;
-    let mismatch = || StablecoinApiError::new("program_binary_mismatch");
-    let mut bytecode = Vec::new();
-    let mut next = Some(header.program_first_segment);
-    for _ in 0..MAX_PROGRAM_SEGMENTS {
-        let Some(segment) = next else { break };
-        let segment = ProgramSegment::from_loader_actor_state(&state(segment)?)
-            .ok_or_else(|| StablecoinApiError::new("program_header_unavailable"))?;
-        bytecode.extend_from_slice(&segment.bytecode);
-        next = segment.next_segment;
-    }
-    if next.is_some() {
-        return Err(mismatch());
-    }
-    let binary = ProgramBinary::new(&bytecode, V1COMPAT_ELF);
-    let image_id: ProgramId = binary
-        .compute_image_id()
-        .map(Into::into)
-        .map_err(|_| mismatch())?;
-    if image_id != header.image_id {
-        return Err(mismatch());
-    }
-    Ok(json!({
-        "imageIdHex": hex::encode(image_id.map(u32::to_le_bytes).concat()),
-        "elf": hex::encode(binary.encode()),
-    }))
 }
 
 #[cfg(test)]

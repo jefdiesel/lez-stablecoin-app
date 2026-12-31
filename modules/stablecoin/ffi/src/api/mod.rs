@@ -42,7 +42,7 @@ pub use decode::{
     decode_protocol_parameters, decode_redemption_price_state, decode_stability_fee_accumulator,
 };
 pub use freeze::{freeze_plan, unfreeze_plan};
-pub use funds::{account_funds, deployed_program, holding_plan, transfer_plan};
+pub use funds::{account_funds, holding_plan, transfer_plan};
 pub use health::position_health;
 pub use insight::{
     holds_position, next_closing_step, operation_preview, position_overview, position_projection,
