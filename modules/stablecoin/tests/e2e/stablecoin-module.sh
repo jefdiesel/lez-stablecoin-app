@@ -111,12 +111,13 @@ preview="$(module_call previewOperation \
   "$(request "$CAROL" operation=mint stablecoinAmount=500000 userStablecoinHoldingId="$CAROL_STABLE")")"
 module_send generateDebt "$(request "$CAROL" amount=500000 userStablecoinHoldingId="$CAROL_STABLE")"
 has_balance "the stablecoins minted" "$CAROL_STABLE" 500000
-# 1,500,000 against 500,000 is 300 %, less what the fee has added since.
+# 1,500,000 against 500,000 is 300 %, less what the fee has added since: debt rounds up, so it can
+# be a unit or two more than was minted.
 previewed() { jq -r ".result.preview | $1" <<<"$preview"; }
-eventually "the preview's collateral and debt" "true 1500000 500000" \
-  previewed '"\(.allowed) \(.after.collateralAmount) \(.after.debtAmount)"'
+eventually "the preview's collateral and debt" "true 1500000 true" previewed \
+  '"\(.allowed) \(.after.collateralAmount) \(.after.debtAmount | tonumber | . >= 500000 and . <= 500010)"'
 eventually "the ratio shown" true overview "$CAROL" \
-  '(.ratio | tonumber) > 2.99e27 and (.ratio | tonumber) <= 3e27'
+  '.standing.ratio | tonumber | . > 2.99e27 and . <= 3e27'
 
 echo "# Deposit and withdraw"
 module_send depositCollateral \
@@ -139,24 +140,25 @@ listed() {
 }
 eventually "the module lists both positions, and nothing else" "true 0" listed
 
+# The module names the rule itself, before the wallet runs anything.
 echo "# Refused"
 refusal() {
   module_call previewOperation "$1" | jq -r '.result.preview | "\(.allowed) \(.violation)"'
 }
 too_much="$(request "$CAROL" amount=1000000 userStablecoinHoldingId="$CAROL_STABLE")"
-eventually "the preview names the rule" "false below_minimum" refusal \
+eventually "the preview names the rule" "false position_undercollateralized" refusal \
   "$(request "$CAROL" operation=mint stablecoinAmount=1000000 userStablecoinHoldingId="$CAROL_STABLE")"
-module_refused would_revert generateDebt "$too_much"
-module_refused would_revert withdrawCollateral \
+module_refused position_undercollateralized generateDebt "$too_much"
+module_refused position_undercollateralized withdrawCollateral \
   "$(request "$CAROL" amount=1690000 userCollateralHoldingId="$CAROL_USDC")"
-module_refused would_revert closePosition "$(request "$CAROL")"
-module_refused bad_request openPosition "$(request "$CAROL" initialCollateralAmount=-1 \
+module_refused position_has_debt closePosition "$(request "$CAROL")"
+module_refused invalid_numeric_value openPosition "$(request "$CAROL" initialCollateralAmount=-1 \
   userCollateralHoldingId="$CAROL_USDC")"
 
 echo "# Frozen"
 module_send freeze "$(request "$CAROL" freezeAuthorityId="$ADMIN")"
 eventually "frozen" true protocol .isFrozen
-module_refused would_revert generateDebt \
+module_refused protocol_frozen generateDebt \
   "$(request "$CAROL" amount=1000 userStablecoinHoldingId="$CAROL_STABLE")"
 module_send repayDebt "$(request "$CAROL" amount=100000 userStablecoinHoldingId="$CAROL_STABLE")"
 has_balance "a repayment is still possible: what is left" "$CAROL_STABLE" 400000
@@ -172,7 +174,7 @@ send "spel withdraws from the position the module opened" 0 --program stablecoin
   --root "$CAROL" --signer "$CAROL" --no-auto-actors --actor "$engine@stablecoin" --actor "$clock" \
   --actor "$vault@token" --actor "$CAROL_USDC@token" -- withdraw-collateral --to "$CAROL_USDC" \
   --amount 200000
-eventually "the module shows it" 1500000 overview "$CAROL" .collateralAmount
+eventually "the module shows it" 1500000 overview "$CAROL" .standing.collateralAmount
 
 echo "# Repay in full and close"
 # The fee makes the debt more than what was minted, so carol needs a little of dan's.
