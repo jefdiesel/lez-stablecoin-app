@@ -11,7 +11,7 @@
 #include <stdlib.h>
 
 /**
- * A preview must still hold fifteen minutes after its snapshot: a transaction can wait
+ * A preview must still hold fifteen minutes from the [`present`]: a transaction can wait
  * that long for its block. Networks have paused for about ten.
  */
 #define DEFAULT_ALLOWANCE_MILLISECONDS 900000
@@ -99,6 +99,38 @@ char *stablecoin_read_receipt(const char *request_json);
  * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *stablecoin_token_holdings(const char *request_json);
+
+/**
+ * Names what each account holds: the native token, the collateral and the stablecoin.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_account_funds(const char *request_json);
+
+/**
+ * Plans an empty holding of the collateral or the stablecoin.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_holding_plan(const char *request_json);
+
+/**
+ * Plans a transfer of the native token, the collateral or the stablecoin.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_transfer_plan(const char *request_json);
+
+/**
+ * Reads a deployed program from the chain, for a transaction that runs it on this device.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_read_program(const char *request_json);
 
 /**
  * Tells whether an account holds a position of this program.

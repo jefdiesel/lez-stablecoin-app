@@ -1,0 +1,238 @@
+#include "PrivatePath.h"
+
+#include <QtTest>
+
+// The plan against a chain small enough to read: every step is applied as the program would,
+// and after each one the plan is made again from the chain alone.
+namespace {
+
+using PrivatePath::Chain;
+using PrivatePath::Plan;
+using PrivatePath::Step;
+
+const QString OWNER = QStringLiteral("owner");
+const QString FEE = QStringLiteral("10");
+
+QString word(const QVariantMap& map, const char* key) { return map.value(QLatin1String(key)).toString(); }
+
+struct World {
+    Chain chain;
+    QMap<QString, QVariantMap> all;
+    QStringList privates;
+    QVariantMap accounts { { PrivatePath::TILL, "till" }, { PrivatePath::COINS, "coins" },
+                           { PrivatePath::BACK, "back" }, { PrivatePath::CHANGE, "change" } };
+
+    World()
+    {
+        for (const char* id : { "owner", "till" }) add(QLatin1String(id), false);
+        for (const char* id : { "coins", "back", "change" }) add(QLatin1String(id), true);
+    }
+    void add(const QString& id, bool hidden, const char* native = "0", const QVariant& collateral = {}, const QVariant& stable = {})
+    {
+        all[id] = { { "accountId", id }, { "native", native }, { "collateral", collateral }, { "stablecoin", stable },
+                    { "canHold", collateral.isNull() && stable.isNull() } };
+        if (hidden && !privates.contains(id)) privates << id;
+        refresh();
+    }
+    void refresh()
+    {
+        chain.funds.clear();
+        chain.savings.clear();
+        for (auto row = all.cbegin(); row != all.cend(); ++row) {
+            chain.funds[row.key()] = row.value();
+            if (privates.contains(row.key())) chain.savings << row.value();
+        }
+    }
+    void move(const QString& id, const QString& asset, const QString& much, bool in)
+    {
+        QVariantMap& row = all[id];
+        QVERIFY2(!row.value(asset).isNull(), qPrintable(id + " can't hold " + asset));
+        const QString have = row.value(asset).toString();
+        QVERIFY2(in || PrivatePath::isZero(PrivatePath::difference(much, have)), qPrintable(id + " holds less " + asset));
+        row[asset] = in ? PrivatePath::sum(have, much) : PrivatePath::difference(have, much);
+    }
+    void apply(const Step& step)
+    {
+        const QVariantMap& r = step.request;
+        move(word(r, "feePayerId"), QStringLiteral("native"), QStringLiteral("3"), false);
+        // Its nonce tells whether the step went through: it signs all of them.
+        QVERIFY(word(r, "feePayerId") == OWNER || word(r, "signerId") == OWNER);
+        if (step.method == QStringLiteral("prepareHolding")) {
+            all[word(r, "accountId")][word(r, "asset")] = "0";
+            all[word(r, "accountId")]["canHold"] = false;
+        } else if (step.method == QStringLiteral("transferFunds")) {
+            move(word(r, "fromId"), word(r, "asset"), word(r, "amount"), false);
+            move(word(r, "toId"), word(r, "asset"), word(r, "amount"), true);
+        } else if (step.method == QStringLiteral("openPosition")) {
+            const QString much = word(r, "initialCollateralAmount");
+            move(OWNER, QStringLiteral("collateral"), much, false);
+            chain.hasPosition = true;
+            chain.collateral = much;
+            chain.debt = "0";
+        } else if (step.method == QStringLiteral("depositCollateral")) {
+            move(OWNER, QStringLiteral("collateral"), word(r, "amount"), false);
+            chain.collateral = PrivatePath::sum(chain.collateral, word(r, "amount"));
+        } else if (step.method == QStringLiteral("generateDebt")) {
+            move(word(r, "userStablecoinHoldingId"), QStringLiteral("stablecoin"), word(r, "amount"), true);
+            chain.debt = PrivatePath::sum(chain.debt, word(r, "amount"));
+        } else if (step.method == QStringLiteral("withdrawCollateral")) {
+            move(word(r, "userCollateralHoldingId"), QStringLiteral("collateral"), word(r, "amount"), true);
+            chain.collateral = PrivatePath::difference(chain.collateral, word(r, "amount"));
+        } else if (word(r, "expectedStep") == QStringLiteral("repay")) {
+            move(word(r, "userStablecoinHoldingId"), QStringLiteral("stablecoin"), chain.debt, false);
+            chain.debt = "0";
+        } else if (word(r, "expectedStep") == QStringLiteral("close")) {
+            QVERIFY(chain.debt == "0" && chain.collateral == "0");
+            chain.hasPosition = false;
+        } else {
+            QFAIL("a step the program doesn't have");
+        }
+        refresh();
+    }
+    // Runs it to the end; after each step what is left must be what was planned at the start.
+    QStringList run(const QVariantMap& request)
+    {
+        const QStringList planned = PrivatePath::plan(request, accounts, chain).names();
+        QStringList left = planned;
+        while (!left.isEmpty()) {
+            const Plan now = PrivatePath::plan(request, accounts, chain);
+            if (now.names() != left || !now.error.isEmpty()) {
+                qWarning() << "planned" << left << "now" << now.names() << now.error;
+                return { QStringLiteral("DIFFERENT") };
+            }
+            apply(now.steps.first());
+            if (QTest::currentTestFailed()) return { QStringLiteral("FAILED") };
+            left.removeFirst();
+        }
+        return planned;
+    }
+};
+
+QVariantMap ask(const char* operation, const char* collateral = "0", const char* stablecoins = "0")
+{
+    return { { "operation", operation }, { "ownerId", OWNER }, { "feeEach", FEE },
+             { "collateralAmount", collateral }, { "stablecoinAmount", stablecoins }, { "maximumBurn", stablecoins } };
+}
+
+} // namespace
+
+class PrivatePathTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void opensAndClosesWithEverythingBackInPrivate()
+    {
+        World world;
+        world.add("savings", true, "1000", "500", {});
+        QCOMPARE(world.run(ask("open", "300", "100")),
+                 (QStringList { "fund", "keep", "supply", "open", "purse", "mint" }));
+        QCOMPARE(world.all["coins"]["stablecoin"].toString(), QString("100"));
+        // The fee is paid from other stablecoins.
+        world.add("bought", true, "0", {}, "20");
+        world.chain.debt = "105";
+        QCOMPARE(world.run(ask("close", "0", "110")),
+                 (QStringList { "till", "settle", "settle", "repay", "back", "withdraw", "close", "sweep", "refund" }));
+        // Nothing is left on a public account but dust for fees.
+        for (const char* id : { "owner", "till" })
+            for (const char* asset : { "collateral", "stablecoin" })
+                QVERIFY(PrivatePath::isZero(world.all[id][asset].toString()));
+        QVERIFY(world.all["owner"]["native"].toString().toInt() <= FEE.toInt());
+        QCOMPARE(world.all["back"]["collateral"].toString(), QString("300"));
+    }
+
+    void singleChangesPassThroughThePositionsOwnAccounts()
+    {
+        World world;
+        world.add("savings", true, "1000", "500", {});
+        QCOMPARE(world.run(ask("open", "300")), (QStringList { "fund", "keep", "supply", "open" }));
+        QCOMPARE(world.run(ask("deposit", "50")), (QStringList { "supply", "deposit" }));
+        world.run(ask("mint", "0", "100"));
+        QCOMPARE(world.run(ask("mint", "0", "10")), QStringList { "mint" });
+        QCOMPARE(world.run(ask("withdraw", "20")), (QStringList { "back", "withdraw" }));
+        world.accounts[PrivatePath::TILL] = "till";
+    }
+
+    // The sources are named nowhere, the owner pays, and only new accounts take anything out.
+    void takesFromTheLargestAndNeverPaysOutToSavings()
+    {
+        World world;
+        world.add("small", true, "20", "100", {});
+        world.add("large", true, "1000", "400", {});
+        const Plan plan = PrivatePath::plan(ask("open", "450"), world.accounts, world.chain);
+        QCOMPARE(plan.names(), (QStringList { "fund", "keep", "supply", "supply", "open" }));
+        QCOMPARE(plan.steps[0].request["feePayerId"].toString(), QString("large"));
+        QCOMPARE(plan.steps[2].request["amount"].toString(), QString("400"));
+        QCOMPARE(plan.steps[3].request["amount"].toString(), QString("50"));
+        for (int step = 1; step < 5; ++step)
+            QCOMPARE(plan.steps[step].request["feePayerId"].toString(), OWNER);
+    }
+
+    void saysWhatIsMissingAndPlansNothingBehindIt()
+    {
+        World world;
+        world.add("savings", true, "1000", "100", {});
+        Plan plan = PrivatePath::plan(ask("open", "300"), world.accounts, world.chain);
+        QCOMPARE(plan.error, QString("private_collateral_short"));
+        QCOMPARE(plan.shortBy, QString("200"));
+        world.add("savings", true, "12", "300", {});
+        plan = PrivatePath::plan(ask("open", "300"), world.accounts, world.chain);
+        QCOMPARE(plan.error, QString("private_native_short"));
+    }
+
+    // A position from public accounts keeps stablecoins on its owner, which then can't take
+    // the collateral token.
+    void aPositionOpenedPubliclyIsLeftToThePublicWay()
+    {
+        World world;
+        world.add("savings", true, "1000", "100", {});
+        world.add(OWNER, false, "1000", {}, "5");
+        world.chain.hasPosition = true;
+        world.chain.collateral = "10";
+        QCOMPARE(PrivatePath::plan(ask("deposit", "5"), world.accounts, world.chain).error, QString("owner_in_use"));
+    }
+
+    // Closed, and the application was gone before the last steps.
+    void whatIsLeftAfterAClosingIsStillBroughtBack()
+    {
+        World world;
+        world.add(OWNER, false, "500", "0", {});
+        world.add("till", false, "0", {}, "7");
+        QCOMPARE(world.run(ask("close")), (QStringList { "purse", "sweep", "refund" }));
+        QCOMPARE(PrivatePath::plan(ask("close"), world.accounts, world.chain).names(), QStringList());
+    }
+
+    void anOpeningGivenUpComesBack()
+    {
+        World world;
+        world.add(OWNER, false, "500", "300", {});
+        QCOMPARE(world.run(ask("hide")), (QStringList { "back", "unlock", "refund" }));
+    }
+
+    // Moving one thing leaves the others alone, above all the fees of a position.
+    void movesOnlyWhatWasAskedFor()
+    {
+        World world;
+        world.add(OWNER, false, "500", "300", {});
+        QVariantMap request = ask("hide");
+        request["assets"] = QStringList { "collateral" };
+        QCOMPARE(world.run(request), (QStringList { "back", "unlock" }));
+        request["assets"] = QStringList { "native" };
+        request["nativeAmount"] = "120";
+        const Plan plan = PrivatePath::plan(request, world.accounts, world.chain);
+        QCOMPARE(plan.names(), QStringList { "refund" });
+        QCOMPARE(plan.steps.first().request["amount"].toString(), QString("120"));
+    }
+
+    void amountsUpToTheLargest()
+    {
+        const QString largest = "340282366920938463463374607431768211455";
+        QCOMPARE(PrivatePath::difference(largest, "1"), QString("340282366920938463463374607431768211454"));
+        QCOMPARE(PrivatePath::sum("99999999999999999999", "1"), QString("100000000000000000000"));
+        QVERIFY(PrivatePath::isZero("340282366920938463463374607431768211456"));
+        QVERIFY(PrivatePath::isZero("-1"));
+        QVERIFY(PrivatePath::isZero(""));
+    }
+};
+
+QTEST_GUILESS_MAIN(PrivatePathTest)
+#include "PrivatePathTest.moc"
