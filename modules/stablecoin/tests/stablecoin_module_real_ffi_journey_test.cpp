@@ -539,3 +539,119 @@ LOGOS_TEST(a_receipt_is_never_guessed_without_an_endpoint) {
     LOGOS_ASSERT_EQ(f.module.transactionStatus({{"transactionId", TX}}).at("error"),
                     json("receipt_unavailable"));
 }
+
+namespace {
+const std::string SAVINGS(64, '8');
+const std::string NATIVE(64, '0');
+const std::string TEN = "0a000000000000000000000000000000";
+
+// A private account with ten of the native token, and a sequencer nobody answers at.
+struct PrivateFixture : Fixture {
+    ScopedEnvironment endpoint{"STABLECOIN_SEQUENCER_RPC_URL", "http://127.0.0.1:1"};
+    PrivateFixture() {
+        seedEngine();
+        modules.lez_core.inventory.push_back({{"account_id", SAVINGS}, {"is_public", false}});
+        hold(SAVINGS, NATIVE, TEN);
+    }
+    void hold(const std::string& account, const std::string& program, const std::string& data) {
+        modules.lez_core.private_accounts[account] =
+            json{{"nonce", "1"}, {"actor_states", json::array({{{"program", program}, {"data", data}}})}}.dump();
+    }
+    LogosMap funding() {
+        return {{"asset", "native"}, {"fromId", SAVINGS}, {"toId", OWNER}, {"amount", "4"},
+                {"feePayerId", SAVINGS}, {"signerId", OWNER}};
+    }
+};
+}  // namespace
+
+LOGOS_TEST(a_position_is_funded_from_a_private_account_with_its_owner_signing) {
+    PrivateFixture f;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("transactionId"), json(TX));
+    LOGOS_ASSERT(f.modules.lez_core.submissions.empty());
+    const auto& sent = f.modules.lez_core.private_submissions.at(0);
+    LOGOS_ASSERT_EQ(sent.accounts.size(), 2u);
+    LOGOS_ASSERT_EQ(sent.accounts[0], (json{{"kind", "private_owned"}, {"account_id", SAVINGS}}));
+    // The owner is only paid, and signs all the same: its nonce makes a second one fail.
+    LOGOS_ASSERT_EQ(sent.accounts[1], (json{{"kind", "public"}, {"account_id", OWNER}}));
+    LOGOS_ASSERT_EQ(sent.fee, (json{{"payer", SAVINGS}, {"payer_is_public", false}}));
+    LOGOS_ASSERT_EQ(sent.kind, (json{{"kind", "disclosed"}, {"account_id", NATIVE}}));
+    LOGOS_ASSERT_EQ(sent.binary, 0u);
+    // A proof takes minutes, and the wallet may not be given up on meanwhile.
+    LOGOS_ASSERT(sent.timeout_ms >= 1800000);
+}
+
+LOGOS_TEST(a_public_payer_signs_a_private_transaction_it_is_not_part_of) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request.erase("signerId");
+    request["feePayerId"] = PAYER;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("status"), json("ok"));
+    const auto& sent = f.modules.lez_core.private_submissions.at(0);
+    LOGOS_ASSERT_EQ(sent.accounts.at(1).at("kind"), json("public_no_sign"));
+    LOGOS_ASSERT_EQ(sent.accounts.at(2), (json{{"kind", "public"}, {"account_id", PAYER}}));
+    LOGOS_ASSERT_EQ(sent.programs.at(2), NATIVE);
+    LOGOS_ASSERT_EQ(sent.fee, (json{{"payer", PAYER}, {"payer_is_public", true}}));
+}
+
+LOGOS_TEST(a_private_transaction_without_a_public_signer_is_refused) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request.erase("signerId");
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("status"), json("error"));
+    request["signerId"] = SAVINGS;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("invalid_account_id"));
+    // Somebody else's account can't sign.
+    request["signerId"] = ORACLE;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
+}
+
+LOGOS_TEST(a_lost_answer_to_a_proof_is_not_called_a_failure) {
+    PrivateFixture f;
+    f.modules.lez_core.send_error = "timeout";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("submission_unknown"));
+    f.modules.lez_core.send_error = "object_unavailable";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("wallet_submission_failed"));
+    f.modules.lez_core.send_error.clear();
+    f.modules.lez_core.reply = R"({"success":false,"error":"send: wallet FFI error 21"})";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("fee_payer_short"));
+}
+
+LOGOS_TEST(nothing_is_proven_with_a_program_that_could_not_be_read) {
+    PrivateFixture f;
+    const LogosMap request = {{"asset", "collateral"}, {"accountId", SAVINGS}, {"feePayerId", OWNER}};
+    LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
+    LOGOS_ASSERT(f.modules.lez_core.submissions.empty());
+}
+
+LOGOS_TEST(a_public_holding_is_made_without_a_proof) {
+    PrivateFixture f;
+    const LogosMap request = {{"asset", "collateral"}, {"accountId", OWNER}, {"feePayerId", OWNER}};
+    LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("transactionId"), json(TX));
+    LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
+    const auto& sent = f.modules.lez_core.submissions.at(0);
+    LOGOS_ASSERT(sent.accounts == (std::vector<std::string>{OWNER, COLLATERAL}));
+    LOGOS_ASSERT(sent.grants == (std::vector<bool>{true, false}));
+    LOGOS_ASSERT_EQ(sent.payer, OWNER);
+}
+
+LOGOS_TEST(funds_name_the_private_accounts_and_only_those) {
+    PrivateFixture f;
+    f.modules.lez_core.inventory.push_back({{"account_id", ORACLE}, {"is_public", false}});
+    const auto funds = f.module.accountFunds(json::object());
+    LOGOS_ASSERT_EQ(funds.at("status"), json("ok"));
+    LOGOS_ASSERT_EQ(funds.at("accounts").size(), 1u);
+    LOGOS_ASSERT_EQ(funds.at("accounts").at(0).at("native"), json("10"));
+    LOGOS_ASSERT_EQ(funds.at("unreadAccounts").size(), 1u);
+    const auto asked = f.module.accountFunds({{"accountIds", json::array({OWNER, SAVINGS})}});
+    LOGOS_ASSERT_EQ(asked.at("accounts").size(), 2u);
+}
+
+LOGOS_TEST(private_accounts_are_read_after_catching_up) {
+    PrivateFixture f;
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("block"), json("12"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.synced, 12);
+    f.modules.lez_core.sync_result = 8;
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("account_read_failed"));
+}

@@ -125,6 +125,15 @@ std::vector<std::uint8_t> messageBytes(const nlohmann::json& input) {
     return result;
 }
 
+std::vector<std::uint8_t> hexBytes(const std::string& value) {
+    std::vector<std::uint8_t> result;
+    if (!isEvenHex(value)) return result;
+    result.reserve(value.size() / 2);
+    for (std::size_t at = 0; at < value.size(); at += 2)
+        result.push_back(static_cast<std::uint8_t>(hexValue(value[at]) * 16 + hexValue(value[at + 1])));
+    return result;
+}
+
 std::string stableFfiError(const std::string& error) {
     static const std::set<std::string> stable = {
         "account_read_failed",
@@ -142,7 +151,9 @@ std::string stableFfiError(const std::string& error) {
         "freeze_authority_mismatch",
         "health_arithmetic_overflow",
         "health_projection_overflow",
+        "holding_exists",
         "insufficient_collateral_balance",
+        "insufficient_native_balance",
         "insufficient_stablecoin_balance",
         "insufficient_vault_balance",
         "invalid_account_id",

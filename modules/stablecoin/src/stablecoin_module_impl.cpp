@@ -36,6 +36,11 @@ std::mutex programInfoMutex;
 // The wallet simulates and proves before it sends, which can take longer than the
 // 20 seconds a call gets by default.
 constexpr int SEND_TIMEOUT_MILLISECONDS = 120000;
+// Proving takes minutes, and on a slow device much longer.
+constexpr int PROOF_TIMEOUT_MILLISECONDS = 3600000;
+// A wallet that was closed for long has many blocks to read.
+constexpr int SYNC_TIMEOUT_MILLISECONDS = 1200000;
+const std::string NATIVE_PROGRAM(64, '0');
 // A submission whose reads took longer than this is not sent. Its caller may have given
 // up on it, and must not learn later that it went out after all.
 constexpr std::chrono::seconds READ_DEADLINE{60};
@@ -332,6 +337,28 @@ nlohmann::json StablecoinModuleImpl::readPublicAccount(const std::string& accoun
     return stablecoin_module::detail::publicAccountRead(account_id, current);
 }
 
+std::optional<std::set<std::string>> StablecoinModuleImpl::walletPrivateAccounts() {
+    logos::CallError call_error;
+    const json accounts = modules().lez_core.list_accounts(&call_error);
+    if (!call_error.ok() || !accounts.is_array()) return std::nullopt;
+    std::set<std::string> found;
+    for (const auto& account : accounts) {
+        if (!account.is_object() || account.value("is_public", true)) continue;
+        const auto id = normalizeAccountId(jsonString(account, "account_id"));
+        if (!id.empty()) found.insert(id);
+    }
+    return found;
+}
+
+nlohmann::json StablecoinModuleImpl::readAccount(const std::string& account_id) {
+    const auto private_ids = walletPrivateAccounts();
+    if (!private_ids) return {{"id", account_id}, {"status", "backend_error"}};
+    if (private_ids->count(account_id) == 0) return readPublicAccount(account_id);
+    logos::CallError call_error;
+    const auto raw = modules().lez_core.get_account_private(account_id, &call_error);
+    return stablecoin_module::detail::publicAccountRead(account_id, call_error.ok() ? raw : std::string());
+}
+
 LogosMap StablecoinModuleImpl::programInfo() {
     return guarded([&]() -> LogosMap {
         std::string error;
@@ -386,7 +413,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
             const auto id = normalizeAccountId(jsonString(input, id_field));
             if (id.empty()) return false;
             request[id_field] = id;
-            read(key, id);
+            request[key] = readAccount(id);
             return true;
         };
 
@@ -412,7 +439,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                 request["userCollateralHoldingId"] = destination;
                 if (mayWithdrawTokens(input)) {
                     read("vault", position_ids.at("vaultIdHex"));
-                    read("userCollateralHolding", destination);
+                    request["userCollateralHolding"] = readAccount(destination);
                     read("clock", info.at("clockIdHex"));
                 } else {
                     request.erase("vault");
@@ -477,7 +504,16 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
         if (submit) {
             const auto dry = input.find("dryRun");
             const bool dry_run = dry != input.end() && dry->is_boolean() && dry->get<bool>();
-            return submitPlan(result.value, program, payer, dry_run, started + READ_DEADLINE);
+            const auto private_ids = walletPrivateAccounts();
+            if (!private_ids) return publicError("account_read_failed");
+            const auto& ids = result.value.at("accountIds");
+            const bool is_private = private_ids->count(payer) != 0
+                || std::any_of(ids.begin(), ids.end(), [&](const json& id) {
+                       return private_ids->count(id.get<std::string>()) != 0;
+                   });
+            return is_private
+                ? submitPrivatePlan(result.value, *private_ids, payer, request, dry_run, started + READ_DEADLINE)
+                : submitPlan(result.value, program, payer, dry_run, started + READ_DEADLINE);
         }
         auto response = publicOk();
         if (result_key) response[result_key] = result.value;
@@ -495,7 +531,7 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
     const auto bytes = stablecoin_module::detail::messageBytes(plan.at("message"));
     const auto root = plan.at("rootMention").get<std::uint64_t>();
     if (accounts.size() != programs.size() || accounts.size() != grants.size()
-        || root >= programs.size() || programs[root] != program || bytes.empty())
+        || root >= programs.size() || (!program.empty() && programs[root] != program) || bytes.empty())
         return publicError("backend_error");
 
     std::vector<std::string> signers{payer};
@@ -534,6 +570,212 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
         failure["reason"] = trial.value("revertReason", "");
     }
     return failure;
+}
+
+std::vector<std::uint8_t> StablecoinModuleImpl::programBinary(const std::string& program_id,
+                                                              std::string& error) {
+    const auto header = readPublicAccount(program_id);
+    if (header.at("status") != "ok") {
+        error = "account_read_failed";
+        return {};
+    }
+    // An administrator can put another program at the same address.
+    const std::string version = header.at("account").at("actor_states").dump();
+    const auto known = programs_.find(program_id);
+    if (known != programs_.end() && known->second.first == version) return known->second.second;
+    const auto sequencer = sequencerEndpoint();
+    if (sequencer.empty()) {
+        error = "program_header_unavailable";
+        return {};
+    }
+    const auto loaded = callStablecoin(stablecoin_read_program, {{"id", program_id}, {"sequencer", sequencer}});
+    if (!loaded.ok) {
+        error = stablecoin_module::detail::stableFfiError(loaded.error);
+        return {};
+    }
+    auto binary = stablecoin_module::detail::hexBytes(jsonString(loaded.value, "elf"));
+    if (binary.empty()) error = "backend_error";
+    else programs_[program_id] = {version, binary};
+    return binary;
+}
+
+LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::string>& private_ids,
+                                                 const std::string& payer, const LogosMap& request,
+                                                 bool dry_run,
+                                                 std::chrono::steady_clock::time_point deadline) {
+    auto accounts = plan.at("accountIds").get<std::vector<std::string>>();
+    auto programs = plan.at("actorProgramIds").get<std::vector<std::string>>();
+    auto grants = plan.at("signingRequirements").get<std::vector<bool>>();
+    const auto bytes = stablecoin_module::detail::messageBytes(plan.at("message"));
+    const auto root = plan.at("rootMention").get<std::uint64_t>();
+    if (accounts.empty() || accounts.size() != programs.size() || accounts.size() != grants.size()
+        || root >= programs.size() || bytes.empty())
+        return publicError("backend_error");
+
+    // Every transaction of a position is signed by its owner, whoever else takes part. Its nonce
+    // then tells whether the transaction went through, and of two that were made at the same
+    // nonce only one can. That is what makes it safe to try again.
+    std::vector<std::string> extra;
+    if (const auto signer = request.find("signerId"); signer != request.end()) {
+        const auto id = signer->is_string() ? normalizeAccountId(signer->get<std::string>()) : "";
+        if (id.empty() || private_ids.count(id) != 0) return publicError("invalid_account_id");
+        extra.push_back(id);
+    }
+    const bool private_payer = private_ids.count(payer) != 0;
+    if (!private_payer) extra.push_back(payer);
+    for (const auto& id : extra) {
+        bool signs = false;
+        for (std::size_t i = 0; i < accounts.size(); ++i)
+            if (accounts[i] == id) signs = grants[i] = true;
+        if (signs) continue;
+        accounts.push_back(id);
+        programs.push_back(NATIVE_PROGRAM);
+        grants.push_back(true);
+    }
+
+    std::vector<std::string> signers;
+    std::vector<std::string> described;
+    for (std::size_t i = 0; i < accounts.size(); ++i) {
+        const bool is_private = private_ids.count(accounts[i]) != 0;
+        if (!is_private && grants[i]) signers.push_back(accounts[i]);
+        described.push_back(json{{"kind", is_private ? "private_owned" : grants[i] ? "public" : "public_no_sign"},
+                                 {"account_id", accounts[i]}}.dump());
+    }
+    std::string error;
+    if (signers.empty()) return publicError("backend_error");
+    if (!requireWalletSigners(signers, error)) return publicError(error);
+
+    const auto disclosed = [](const std::string& id) {
+        return json{{"kind", "disclosed"}, {"account_id", id}}.dump();
+    };
+    std::vector<std::uint8_t> root_binary;
+    std::vector<std::vector<std::uint8_t>> binaries;
+    std::vector<std::string> kinds;
+    std::set<std::string> loaded;
+    for (const auto& id : programs) {
+        // The native token is part of the network and has no program to run.
+        if (id == NATIVE_PROGRAM || !loaded.insert(id).second) continue;
+        auto binary = programBinary(id, error);
+        if (binary.empty()) return publicError(error);
+        if (id == programs[root]) {
+            root_binary = std::move(binary);
+        } else {
+            binaries.push_back(std::move(binary));
+            kinds.push_back(disclosed(id));
+        }
+    }
+    if (std::chrono::steady_clock::now() > deadline) return publicError("account_read_failed");
+
+    // Always named: without it the wallet falls back to a public account that signs.
+    const std::string fee = json{{"payer", payer}, {"payer_is_public", !private_payer}}.dump();
+    logos::CallError call_error;
+    const std::string reply = modules().lez_core.send_generic_private_transaction_with_accounts(
+        described, root, bytes, root_binary, disclosed(programs[root]), binaries, kinds, programs, fee, dry_run,
+        &call_error, PROOF_TIMEOUT_MILLISECONDS);
+    if (!call_error.ok()) {
+        STABLECOIN_TRACE("lez_core private submission transport failure: " << call_error.code);
+        auto failure = publicError(dry_run || call_error.code == "object_unavailable"
+                                       ? "wallet_submission_failed" : "submission_unknown");
+        failure["reason"] = call_error.message;
+        return failure;
+    }
+    if (dry_run) return stablecoin_module::detail::dryRunResult(reply);
+    const auto hash = stablecoin_module::detail::transactionId(reply);
+    if (hash.empty()) return stablecoin_module::detail::submissionFailure(reply);
+    return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
+}
+
+LogosMap StablecoinModuleImpl::syncPrivateAccounts() {
+    return guarded([&]() -> LogosMap {
+        logos::CallError call_error;
+        const auto height = modules().lez_core.get_current_block_height(&call_error);
+        if (!call_error.ok() || height <= 0) return publicError("account_read_failed");
+        const auto failed = modules().lez_core.sync_to_block(height, &call_error, SYNC_TIMEOUT_MILLISECONDS);
+        if (!call_error.ok() || failed != 0) return publicError("account_read_failed");
+        auto result = publicOk();
+        result["block"] = std::to_string(height);
+        return result;
+    });
+}
+
+LogosMap StablecoinModuleImpl::accountFunds(const LogosMap& input) {
+    return guarded([&]() -> LogosMap {
+        if (!input.is_object()) return publicError("bad_request");
+        std::string error;
+        const json info = stablecoinProgramInfo(error);
+        if (!info.is_object()) return publicError(error);
+        const auto private_ids = walletPrivateAccounts();
+        if (!private_ids) return publicError("account_read_failed");
+        std::vector<std::string> ids(private_ids->begin(), private_ids->end());
+        if (const auto wanted = input.find("accountIds"); wanted != input.end()) {
+            if (!wanted->is_array()) return publicError("bad_request");
+            ids.clear();
+            for (const auto& entry : *wanted) {
+                const auto id = entry.is_string() ? normalizeAccountId(entry.get<std::string>()) : "";
+                if (id.empty()) return publicError("invalid_account_id");
+                ids.push_back(id);
+            }
+        }
+        json query = {{"stablecoinProgramId", info.at("programIdHex")},
+                      {"engine", readPublicAccount(info.at("engineIdHex"))},
+                      {"accounts", json::array()}};
+        for (const auto& id : ids) {
+            if (private_ids->count(id) == 0) {
+                query["accounts"].push_back(readPublicAccount(id));
+                continue;
+            }
+            logos::CallError call_error;
+            const auto raw = modules().lez_core.get_account_private(id, &call_error);
+            query["accounts"].push_back(
+                stablecoin_module::detail::publicAccountRead(id, call_error.ok() ? raw : std::string()));
+        }
+        const auto funds = callStablecoin(stablecoin_account_funds, query);
+        if (!funds.ok) return publicError(stablecoin_module::detail::stableFfiError(funds.error));
+        auto result = publicOk();
+        result.update(funds.value);
+        return result;
+    });
+}
+
+// Plans about the accounts named in the request rather than about a position.
+LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
+                                         std::initializer_list<const char*> accounts) {
+    const auto started = std::chrono::steady_clock::now();
+    return guarded([&]() -> LogosMap {
+        if (!input.is_object()) return publicError("bad_request");
+        std::string error;
+        const json info = stablecoinProgramInfo(error);
+        if (!info.is_object()) return publicError(error);
+        const auto payer = normalizeAccountId(jsonString(input, "feePayerId"));
+        if (payer.empty()) return publicError("invalid_fee_payer");
+        json query = {{"stablecoinProgramId", info.at("programIdHex")},
+                      {"engine", readPublicAccount(info.at("engineIdHex"))},
+                      {"asset", input.value("asset", json())},
+                      {"amount", input.value("amount", json())}};
+        const auto private_ids = walletPrivateAccounts();
+        if (!private_ids) return publicError("account_read_failed");
+        bool is_private = private_ids->count(payer) != 0;
+        for (const char* key : accounts) {
+            const auto id = normalizeAccountId(jsonString(input, (std::string(key) + "Id").c_str()));
+            if (id.empty()) return publicError("invalid_account_id");
+            is_private = is_private || private_ids->count(id) != 0;
+            query[key] = readAccount(id);
+        }
+        const auto plan = callStablecoin(op, query);
+        if (!plan.ok) return publicError(stablecoin_module::detail::stableFfiError(plan.error));
+        const bool dry_run = input.value("dryRun", json()) == true;
+        return is_private
+            ? submitPrivatePlan(plan.value, *private_ids, payer, input, dry_run, started + READ_DEADLINE)
+            : submitPlan(plan.value, "", payer, dry_run, started + READ_DEADLINE);
+    });
+}
+
+LogosMap StablecoinModuleImpl::prepareHolding(const LogosMap& request) {
+    return moveFunds(stablecoin_holding_plan, request, {"account"});
+}
+
+LogosMap StablecoinModuleImpl::transferFunds(const LogosMap& request) {
+    return moveFunds(stablecoin_transfer_plan, request, {"from", "to"});
 }
 
 LogosMap StablecoinModuleImpl::protocolParameters() {

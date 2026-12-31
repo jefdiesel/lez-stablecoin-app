@@ -3,7 +3,11 @@
 #include <chrono>
 #include <initializer_list>
 #include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <logos_json.h>
@@ -124,6 +128,21 @@ public:
     /// unreadAccounts names those that could not be read: while it isn't empty, a holding can be missing here.
     LogosMap tokenHoldings();
 
+    /// What the wallet's private accounts hold: the native token, collateral and stablecoins. With accountIds, what
+    /// those accounts hold instead, public or private. Private ones are as the wallet last synced them.
+    LogosMap accountFunds(const LogosMap& request);
+
+    /// Make accountId able to hold the asset, collateral or stablecoin. With a private account this is proven here and
+    /// names nothing but the token.
+    LogosMap prepareHolding(const LogosMap& request);
+
+    /// Send amount of the asset (native, collateral or stablecoin) from fromId to toId. If either is private the
+    /// transaction is proven here, which takes minutes. A private sender isn't named; a private recipient is.
+    LogosMap transferFunds(const LogosMap& request);
+
+    /// Catch up with the chain, so that private accounts are read as they are now.
+    LogosMap syncPrivateAccounts();
+
     /// The current nonce of each of accountIds. A transaction a signer sent at that nonce or later is not included yet.
     LogosMap accountNonces(const LogosMap& request);
 
@@ -143,13 +162,26 @@ private:
     std::string normalizeAccountId(const std::string& id);
     bool requireWalletSigners(const std::vector<std::string>& signer_ids, std::string& error);
     nlohmann::json readPublicAccount(const std::string& account_id);
+    // From the wallet if it is a private account of it, else from the chain.
+    nlohmann::json readAccount(const std::string& account_id);
+    // The wallet's private accounts, as it last listed them for this call.
+    std::optional<std::set<std::string>> walletPrivateAccounts();
+    LogosMap moveFunds(Operation op, const LogosMap& request, std::initializer_list<const char*> accounts);
     LogosMap invoke(Operation op, const LogosMap& input, std::initializer_list<Read> reads,
                     const char* result_key = nullptr, bool submit = true);
     LogosMap submitPlan(const nlohmann::json& plan, const std::string& program,
                         const std::string& fee_payer, bool dry_run,
                         std::chrono::steady_clock::time_point deadline);
+    // The same with private accounts in it: run and proven on this device.
+    LogosMap submitPrivatePlan(nlohmann::json plan, const std::set<std::string>& private_ids,
+                               const std::string& payer, const LogosMap& request, bool dry_run,
+                               std::chrono::steady_clock::time_point deadline);
+    // The bytes of a deployed program, empty if they can't be had.
+    std::vector<std::uint8_t> programBinary(const std::string& program_id, std::string& error);
     std::string sequencerEndpoint();
 
+    // By program id: the header it was loaded for, and its bytes.
+    std::map<std::string, std::pair<std::string, std::vector<std::uint8_t>>> programs_;
     bool programInfoResolved_ = false;
     std::string programInfoJson_;
 };

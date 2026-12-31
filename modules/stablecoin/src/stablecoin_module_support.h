@@ -28,6 +28,9 @@ nlohmann::json publicAccountRead(const std::string& account_id,
 // Validates the plan's Borsh message bytes for wallet submission.
 std::vector<std::uint8_t> messageBytes(const nlohmann::json& input);
 
+// The bytes of a hex string, empty if it isn't one.
+std::vector<std::uint8_t> hexBytes(const std::string& value);
+
 // Preserves only documented FFI error codes at the public module boundary.
 std::string stableFfiError(const std::string& error);
 

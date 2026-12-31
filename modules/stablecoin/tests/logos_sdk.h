@@ -18,6 +18,22 @@ struct TestLezCore {
         std::vector<std::string> programs;
         bool dry_run;
     };
+    struct PrivateSubmission {
+        std::vector<nlohmann::json> accounts;
+        std::uint64_t root;
+        std::vector<std::uint8_t> message;
+        std::size_t binary;
+        nlohmann::json kind;
+        std::vector<std::string> programs;
+        nlohmann::json fee;
+        bool dry_run;
+        int timeout_ms;
+    };
+    std::vector<PrivateSubmission> private_submissions;
+    std::map<std::string, std::string> private_accounts;
+    std::int64_t height = 12;
+    std::int64_t synced = 0;
+    std::int64_t sync_result = 0;
     std::map<std::string, std::string> accounts;
     std::map<std::string, std::string> base58_ids;
     nlohmann::json inventory = nlohmann::json::array();
@@ -54,6 +70,31 @@ struct TestLezCore {
         reads.push_back(id);
         auto entry = accounts.find(id);
         return entry == accounts.end() ? R"({"exists":false,"nonce":"0","actor_states":[]})" : entry->second;
+    }
+    std::string get_account_private(const std::string& id, logos::CallError*) {
+        const auto entry = private_accounts.find(id);
+        return entry == private_accounts.end() ? std::string() : entry->second;
+    }
+    std::int64_t get_current_block_height(logos::CallError*) { return height; }
+    std::int64_t sync_to_block(std::int64_t block, logos::CallError*, int = 0) {
+        synced = block;
+        return sync_result;
+    }
+    std::string send_generic_private_transaction_with_accounts(
+        const std::vector<std::string>& described, std::uint64_t root, const std::vector<std::uint8_t>& message,
+        const std::vector<std::uint8_t>& binary, const std::string& kind,
+        const std::vector<std::vector<std::uint8_t>>&, const std::vector<std::string>&,
+        const std::vector<std::string>& programs, const std::string& fee, bool dry_run, logos::CallError* error,
+        int timeout_ms = 0) {
+        std::vector<nlohmann::json> parsed;
+        for (const auto& account : described) parsed.push_back(nlohmann::json::parse(account));
+        private_submissions.push_back({parsed, root, message, binary.size(), nlohmann::json::parse(kind), programs,
+                                       nlohmann::json::parse(fee), dry_run, timeout_ms});
+        if (!send_error.empty()) {
+            error->code = send_error;
+            return {};
+        }
+        return reply;
     }
     std::string send_generic_public_transaction(const std::vector<std::string>& ids, std::uint64_t root,
                                                 const std::vector<bool>& grants,
