@@ -19,7 +19,8 @@
 # config points.
 
 # Proofs are faked and not verified: the sequencer, the wallet and spel all read this.
-export RISC0_DEV_MODE=1
+# RISC0_DEV_MODE=0 makes them real: slow for every private call, no difference for public ones.
+export RISC0_DEV_MODE="${RISC0_DEV_MODE:-1}"
 
 # LEZ's published test secret for the public account its local genesis funds
 # (lez/sequencer/service/networks/local.json). Debug networks only.

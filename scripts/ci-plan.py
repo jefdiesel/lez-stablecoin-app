@@ -93,10 +93,11 @@ def e2e_suite(name):
     return found[0]
 
 
-def e2e(name):
+def e2e(name, *paths, label=None):
     """A suite in e2e/suites, named after the program it tests, with -private for its private
     calls; or a module suite in modules/<module>/tests/e2e, named <program>-module. Its
-    `# Programs:` header line names the programs it deploys, whose guests the job builds."""
+    `# Programs:` header line names the programs it deploys, whose guests the job builds.
+    `paths` are what else reruns it; `label` names its CI job when the name doesn't say it."""
     suite = e2e_suite(name)
     text = suite.read_text()
     programs = [
@@ -117,7 +118,9 @@ def e2e(name):
     module_paths = [f"modules/{module}/"] if module else []
     # The job label says how the suite drives the chain: a module suite through logoscore, the
     # others through the spel CLI.
-    if module:
+    if label:
+        pass
+    elif module:
         label = f"logoscore → {module}_module"
     elif name.endswith("-private"):
         label = f"spel-cli → {name.removesuffix('-private')} (private)"
@@ -132,8 +135,10 @@ def e2e(name):
         # e2e_init line.
         "cargo": "cargo" in tools,
         "nix": "nix" in tools,
+        # A suite that clicks through an app runs node, and needs Basecamp's libraries.
+        "app": "node" in tools,
         "paths": ["e2e/run.sh", "e2e/lib/", "e2e/build-tools.sh", str(suite.relative_to(REPO)), *PROGRAM_SHARED]
-        + module_paths
+        + [*paths, *module_paths]
         + [path for p in programs for path in (f"programs/{p}/", f"artifacts/{p}-idl.json")],
     }
 
@@ -190,9 +195,21 @@ COMPONENTS = [
     e2e("nft-private"),
     e2e("token_mint_authority"),
     e2e("token_mint_authority-private"),
+    # The app in Basecamp, over its two modules.
+    e2e(
+        "stablecoin-app",
+        "apps/stablecoin/",
+        "apps/shared/",
+        "modules/stablecoin/",
+        "modules/token/",
+        "modules/shared/",
+        "scripts/deploy-stablecoin.sh",
+        label="Basecamp → stablecoin app",
+    ),
     e2e("nft-module"),
     e2e("token-module"),
     e2e("oracle-module"),
+    e2e("stablecoin-module", "scripts/deploy-stablecoin.sh"),
     {
         "kind": "single",
         "name": "integration",

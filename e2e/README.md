@@ -28,8 +28,10 @@ suite, `<program>-module`, drives a Logos core module and `lez_core` through a h
 | `nft-private` | private holdings, prints and sealed transfers, a copy waiting for its holder, a recipient in a second wallet |
 | `token_mint_authority` | faucet claims into existing and fresh holdings, cooldown, refusals |
 | `token_mint_authority-private` | faucet claims by private claimants |
+| `stablecoin-app` | the stablecoin app in Basecamp, clicked through without a screen: open, mint, deposit, withdraw, repay, repay in full and close, the limits and one unit past them |
 | `token-module` | `token_module`: create, initialize, transfer, burn, mint, the mint authority (also minting into its own holding), revocation; refusals before sending and in simulation |
 | `nft-module` | `nft_module`: create, initialize, print, transfer, burn; refusals before sending and in simulation |
+| `stablecoin-module` | `stablecoin_module`: two owners open, mint, deposit, withdraw and repay; one repays in full and closes; refusals, also while the protocol is frozen; the same position changed with `spel` |
 | `oracle-module` | `oracle_module`: a key creates its feed, opens a window and moves its price; anyone records and publishes, the source paying for its own record; refusals before sending |
 
 ## Versions
@@ -48,7 +50,7 @@ Needs Docker (for the guests), `jq`, `openssl` and `cargo` (and nix, for the mod
 e2e/build-tools.sh lez <LEZ checkout>     # its sequencer and wallet
 e2e/build-tools.sh spel <spel checkout>   # then put <spel checkout>/target/release on PATH
 
-make build-programs PROGRAMS="token nft token_mint_authority twap_oracle"
+make build-programs PROGRAMS="token nft token_mint_authority twap_oracle stablecoin"
 LEZ_DIR=<LEZ checkout> make e2e                      # every suite
 LEZ_DIR=<LEZ checkout> make e2e SUITES="token nft"   # some
 ```
@@ -72,7 +74,9 @@ it immutable too.
 
 Each suite is its own job, `E2E → spel-cli → <program>`, `E2E → spel-cli → <program> (private)`
 or `E2E → logoscore → <module>`, which runs `run.sh <suite>` against its own sequencer and
-uploads `WORK_DIR/logs` when it fails. `scripts/ci-plan.py` picks the suites a PR touches: a
+uploads `WORK_DIR/logs` when it fails. The public suites run with
+`RISC0_DEV_MODE=0`, the private ones in dev mode, because a runner takes many minutes for one
+proof. `scripts/ci-plan.py` picks the suites a PR touches: a
 change to the suite, to `e2e/lib/` or `run.sh`, to a program the suite deploys, to a module
 suite's module, or to a global file. Three jobs build what the suites share once, in parallel:
 `E2E → build → sequencer and wallet` and `E2E → build → spel` run `build-tools.sh` at the
