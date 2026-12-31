@@ -1,10 +1,20 @@
 name: CI
 
 on:
+  # Any branch, so that a change is tested before it reaches main.
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch replaces its run; every push to main keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,7 +25,8 @@ env:
 jobs:
   plan:
     name: Plan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       programs: ${{ steps.plan.outputs.programs }}
       modules: ${{ steps.plan.outputs.modules }}
@@ -45,27 +56,37 @@ jobs:
 
   fmt-rs:
     name: Checks → Rust style
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
+      # A fixed nightly: a new rustfmt must not turn main red by itself.
       - name: Install nightly toolchain for rustfmt
-        run: rustup install nightly --profile minimal --component rustfmt
+        run: rustup install nightly-2026-12-20 --profile minimal --component rustfmt
 
       - name: Check Rust files are formatted
-        run: cargo +nightly fmt --all -- --check
+        run: cargo +nightly-2026-12-20 fmt --all -- --check
+
+      # GitHub's runners don't have it, and without it the next step would check nothing.
+      - name: Install ripgrep
+        run: sudo apt-get update -qq && sudo apt-get install -qq -y ripgrep
 
       # allow_attributes_without_reason forces a reason; this rejects placeholder ones.
       - name: Reject non-actionable lint suppression reasons
         run: |
-          if rg -n -P -U --multiline '#\[(allow|expect)\([\s\S]*?reason\s*=\s*"(TODO|FIXME|fix later|temporary|hack)' . -g '*.rs' -g '!*/target/*'; then
-            echo "Found non-actionable lint suppression reason"
+          status=0
+          rg -n -P -U --multiline '#\[(allow|expect)\([\s\S]*?reason\s*=\s*"(TODO|FIXME|fix later|temporary|hack)' . -g '*.rs' -g '!*/target/*' || status=$?
+          # 0: found one, 1: found none, anything else: the search itself failed.
+          if [ "${status}" != 1 ]; then
+            echo "Found a non-actionable lint suppression reason, or the search failed (rg exit ${status})"
             exit 1
           fi
 
   fmt-toml:
     name: Checks → TOML format
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
 
@@ -79,7 +100,7 @@ jobs:
     name: Programs → ${{ matrix.name }} → unit tests, IDL, guest build
     needs: plan
     if: needs.plan.outputs.programs != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -125,7 +146,8 @@ jobs:
     name: Modules → ${{ matrix.name }} → Rust FFI
     needs: plan
     if: needs.plan.outputs.modules != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -152,7 +174,7 @@ jobs:
     name: Modules → ${{ matrix.name }} → C++ plugin and tests
     needs: plan
     if: needs.plan.outputs.modules != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -174,7 +196,7 @@ jobs:
     name: Apps → ${{ matrix.label }} → C++ and QML unit tests
     needs: plan
     if: needs.plan.outputs.apps != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Building an app also builds its modules and lez_core, like the module job.
     timeout-minutes: ${{ matrix.package && 90 || 30 }}
     strategy:
@@ -199,7 +221,8 @@ jobs:
     name: Checks → lez_core version
     needs: plan
     if: needs.plan.outputs.lez-core-version == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/install-nix
@@ -211,7 +234,8 @@ jobs:
     name: Programs → integration tests (in-process chain)
     needs: plan
     if: needs.plan.outputs.integration == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       RISC0_DEV_MODE: 1
     steps:
@@ -241,7 +265,7 @@ jobs:
     name: E2E → build → sequencer and wallet
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -287,7 +311,7 @@ jobs:
     name: E2E → build → spel
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -328,7 +352,8 @@ jobs:
     name: E2E → build → guests
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
 
@@ -346,7 +371,7 @@ jobs:
     name: E2E → ${{ matrix.label }}
     needs: [plan, e2e-lez, e2e-spel, e2e-guests]
     if: needs.plan.outputs.e2e != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # A module suite builds its module through nix first, as the module job does.
     timeout-minutes: ${{ matrix.nix && 120 || 60 }}
     strategy:
@@ -423,7 +448,8 @@ jobs:
     name: Checks → tools
     needs: plan
     if: needs.plan.outputs.tools == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-rust
@@ -441,7 +467,8 @@ jobs:
     name: Checks → benchmark lint
     needs: plan
     if: needs.plan.outputs.benchmark == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/install-risc0
@@ -466,3 +493,33 @@ jobs:
       # Excluded from the workspace, so no other job compiles it.
       - name: Check benchmark
         run: make check-benchmark
+
+  # One result for the whole run. A job the plan left out counts as skipped, not as failed.
+  passed:
+    name: CI passed
+    needs:
+      - plan
+      - fmt-rs
+      - fmt-toml
+      - program
+      - module-ffi
+      - module
+      - app
+      - lez-core-version
+      - integration-tests
+      - e2e-lez
+      - e2e-spel
+      - e2e-guests
+      - e2e
+      - tools
+      - benchmark
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"${RESULTS}"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped") and .plan.result == "success"' <<<"${RESULTS}" >/dev/null
