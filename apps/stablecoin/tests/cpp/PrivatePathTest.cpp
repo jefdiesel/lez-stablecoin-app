@@ -132,11 +132,11 @@ private slots:
         world.chain.debt = "105";
         QCOMPARE(world.run(ask("close", "0", "110")),
                  (QStringList { "till", "settle", "settle", "repay", "back", "withdraw", "close", "sweep", "refund" }));
-        // Nothing is left on a public account but dust for fees.
+        // Nothing is left on a public account.
         for (const char* id : { "owner", "till" })
             for (const char* asset : { "collateral", "stablecoin" })
                 QVERIFY(PrivatePath::isZero(world.all[id][asset].toString()));
-        QVERIFY(world.all["owner"]["native"].toString().toInt() <= FEE.toInt());
+        QCOMPARE(world.all["owner"]["native"].toString(), QString("0"));
         QCOMPARE(world.all["back"]["collateral"].toString(), QString("300"));
     }
 
@@ -206,6 +206,38 @@ private slots:
         World world;
         world.add(OWNER, false, "500", "300", {});
         QCOMPARE(world.run(ask("hide")), (QStringList { "back", "unlock", "refund" }));
+    }
+
+    // The private account that pays for the last step must hold what the network sets aside.
+    void withoutAPrivatePayerOneFeeStays()
+    {
+        World world;
+        world.add(OWNER, false, "500", "0", {});
+        world.add("savings", true, "10", {}, {});
+        const Plan plan = PrivatePath::plan(ask("hide"), world.accounts, world.chain);
+        QCOMPARE(plan.names(), QStringList { "refund" });
+        QCOMPARE(plan.steps.first().request["feePayerId"].toString(), OWNER);
+        QCOMPARE(plan.steps.first().request["amount"].toString(), QString("490"));
+        world.add("savings", true, "11", {}, {});
+        const Plan all = PrivatePath::plan(ask("hide"), world.accounts, world.chain);
+        QCOMPARE(all.steps.first().request["feePayerId"].toString(), QString("savings"));
+        QCOMPARE(all.steps.first().request["signerId"].toString(), OWNER);
+        QCOMPARE(all.steps.first().request["amount"].toString(), QString("500"));
+    }
+
+    void lessThanItsOwnFeeIsLeftAndSaidSo()
+    {
+        World world;
+        world.add("savings", true, "1000", {}, {});
+        world.add(OWNER, false, "6", "0", {});
+        QVariantMap request = ask("hide");
+        request["assets"] = QStringList { "native" };
+        request["estimatedFee"] = "6";
+        QCOMPARE(PrivatePath::plan(request, world.accounts, world.chain).error, QString("not_worth_moving"));
+        // A closing with that little left is simply done.
+        QCOMPARE(PrivatePath::plan(ask("close"), world.accounts, world.chain).error, QString());
+        world.add(OWNER, false, "7", "0", {});
+        QCOMPARE(PrivatePath::plan(request, world.accounts, world.chain).names(), QStringList { "refund" });
     }
 
     // Moving one thing leaves the others alone, above all the fees of a position.

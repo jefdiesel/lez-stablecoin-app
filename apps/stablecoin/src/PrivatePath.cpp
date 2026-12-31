@@ -143,6 +143,9 @@ struct Planner {
         position(QStringLiteral("withdraw"), QStringLiteral("withdrawCollateral"),
                  { { QStringLiteral("amount"), much }, { QStringLiteral("userCollateralHoldingId"), to } }, true);
     }
+    // What a private account must hold to pay for the last step: a little more than for the
+    // others, since one account more takes part.
+    Amount lastFee() const { return feeEach + feeEach / 10; }
     // What public accounts of the position still hold goes to private ones.
     void hideRest(bool repaying)
     {
@@ -164,13 +167,27 @@ struct Planner {
             transfer(QStringLiteral("sweep"), STABLECOIN, till, coins, left);
         }
         const Amount spare = held(owner, NATIVE);
-        // What stays pays for sending the rest.
-        if (payer == owner && spare > feeEach * 2 && feeEach > 0 && asked(NATIVE)) {
-            const QString wanted = text(request, QStringLiteral("nativeAmount"));
-            const Amount most = spare - feeEach;
-            transfer(QStringLiteral("refund"), NATIVE, owner, account(PrivatePath::CHANGE),
-                     wanted.isEmpty() ? most : std::min(most, amount(wanted)));
-        }
+        if (spare == 0 || feeEach == 0 || !asked(NATIVE))
+            return;
+        const QString change = account(PrivatePath::CHANGE), wanted = text(request, QStringLiteral("nativeAmount"));
+        const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
+        // A private account pays for the last one, so the owner can send all it has. Its name
+        // appears nowhere. Were the owner to pay, what the network sets aside beyond the fee
+        // would be left there, and that is less than it costs to move.
+        QString other;
+        for (const QVariantMap& saved : largestFirst(NATIVE))
+            if (const QString id = text(saved, QStringLiteral("accountId")); id != change && amount(text(saved, NATIVE)) >= lastFee()) {
+                other = id;
+                break;
+            }
+        if (wanted.isEmpty() && !other.isEmpty() && spare > (likely == 0 ? feeEach : likely))
+            transfer(QStringLiteral("refund"), NATIVE, owner, change, spare, { { QStringLiteral("feePayerId"), other } });
+        // Otherwise what stays pays for sending the rest.
+        else if (payer == owner && spare > feeEach * 2)
+            transfer(QStringLiteral("refund"), NATIVE, owner, change,
+                     wanted.isEmpty() ? spare - feeEach : std::min(spare - feeEach, amount(wanted)));
+        else if (plan.steps.isEmpty() && only == QStringList { NATIVE })
+            fail(QStringLiteral("not_worth_moving"));
     }
     void fund()
     {
@@ -178,7 +195,7 @@ struct Planner {
         // sets aside beyond that for the last one. Measured on a local chain; see DECISIONS.md.
         Amount halves = 0;
         for (const PrivatePath::Step& step : std::as_const(plan.steps))
-            halves += !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
+            halves += text(step.request, QStringLiteral("feePayerId")) != payer ? 0 : !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
         const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
         const Amount need = (likely == 0 ? feeEach : likely) * halves / 2 + feeEach;
         const Amount have = held(payer, NATIVE);
@@ -187,8 +204,10 @@ struct Planner {
         const Amount best = need + feeEach * Amount(SPARE);
         const QList<QVariantMap> savings = largestFirst(NATIVE);
         const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
-        // The payer needs its own fee on top.
-        const Amount most = saved > feeEach ? saved - feeEach : 0;
+        // The payer needs its own fee on top, and keeps another for the last step if it can.
+        Amount most = saved > feeEach + lastFee() ? saved - feeEach - lastFee() : 0;
+        if (have + most < need)
+            most = saved > feeEach ? saved - feeEach : 0;
         const Amount much = std::min(best, most);
         if (have + much < need) {
             fail(QStringLiteral("private_native_short"), need - have - much);

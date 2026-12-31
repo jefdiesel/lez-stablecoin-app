@@ -281,6 +281,14 @@ Item {
             compare(fake.started.operation, "hide")
             compare(fake.started.assets[0], "collateral")
         }
+        function test_what_a_closing_leaves_in_public_is_said() {
+            fake.flow = { state: "done", kind: "close", ownerId: "closedOwner", steps: [] }
+            open()
+            compare(shown("stableLeftBehind"), null)
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "closedOwner", native: "3254139", collateral: "0", stablecoin: "" }] })
+            tryVerify(function() { return shown("stableLeftBehind") !== null })
+            verify(shown("stableLeftBehind").message.indexOf("3,254,139") === 0, shown("stableLeftBehind").message)
+        }
         // The page doesn't look dead while a proof runs.
         function test_a_proof_shows_how_long_it_runs() {
             fake.proofSeconds = 300

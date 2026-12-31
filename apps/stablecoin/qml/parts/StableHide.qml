@@ -78,7 +78,7 @@ ColumnLayout {
         visible: root.asset === "native" && root.plan === null
         fieldName: "stableHideAmount"
         label: qsTr("How much to move")
-        hint: qsTr("Leave it empty to move all but one fee.")
+        hint: qsTr("Leave it empty to move all of it. If no private account can pay the fee, one fee stays.")
         onAmountChanged: root.problem = ""
     }
     StablePrivateSteps {

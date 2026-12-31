@@ -7,6 +7,7 @@ import Logos.Controls
 import "chrome"
 import "pages"
 import "parts"
+import "parts/StableText.js" as T
 
 Item {
     id: root
@@ -100,6 +101,14 @@ Item {
             onDismissed: root.runtime.watch(root.backend.dismissFlow(), function() {}, function() {})
             onResumeRequested: root.closeAgain()
             onStopRequested: root.runtime.watch(root.backend.stopWaiting(), function() {}, function() {})
+        }
+
+        LogosNotice {
+            objectName: "stableLeftBehind"
+            Layout.fillWidth: true
+            shown: message !== ""
+            severity: LogosNotice.Info
+            message: root.backend ? T.leftBehind(root.backend.flow, root.backend.privateFunds) : ""
         }
 
         StableProving {

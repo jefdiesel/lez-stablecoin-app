@@ -215,6 +215,8 @@ function explain(code, reason) {
         return qsTr("None of your private accounts holds enough of the network's token for a fee. Open the Privacy page and move some there first.")
     case "private_native_short":
         return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position. Move some there on the Privacy page.") + shortText(reason)
+    case "not_worth_moving":
+        return qsTr("Moving this to a private account costs more than there is, or no private account can pay for it. From your wallet you can send it to another public account for a small fee. That shows both are yours.")
     case "private_collateral_short":
         return qsTr("Your private accounts don't hold that much collateral.") + shortText(reason)
     case "private_stablecoin_short":
@@ -231,6 +233,18 @@ function explain(code, reason) {
 
 function shortText(missing) {
     return clean(missing) !== "" && !isZero(missing) ? " " + qsTr("You are short by %1.").arg(breakable(owed(missing))) : ""
+}
+
+// What a finished action left on the public account it was about, in the network's token.
+function leftBehind(flow, funds) {
+    if (!flow || flow.state !== "done" || (flow.kind !== "close" && flow.kind !== "hide"))
+        return ""
+    const rows = funds && funds.exposed ? funds.exposed : []
+    for (let i = 0; i < rows.length; ++i)
+        if (rows[i].id === flow.ownerId && !isZero(rows[i].native))
+            return qsTr("%1 of the network's token is still on the public account %2. The Privacy page can move it if it is worth more than the fee. From your wallet you can also send it to another public account for a small fee, but that shows both are yours.")
+                .arg(amount(rows[i].native)).arg(shortId(rows[i].id))
+    return ""
 }
 
 function assetName(asset) {

@@ -194,6 +194,7 @@ test("private: the position closes, and nothing stays public", async (app) => {
   equal(chainPosition(owner), null, "chain: the position");
   equal(chainBalance(owner), 0n, "chain: collateral on the account");
   equal((now.unfinished || []).length, 0, "unfinished actions");
+  equal((now.exposed || []).some((row) => row.id === owner), false, "something left on the position's account");
 });
 
 run();

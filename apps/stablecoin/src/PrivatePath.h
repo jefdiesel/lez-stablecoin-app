@@ -11,8 +11,9 @@
 //
 // Its owner is a public account made for it alone, so that it can be liquidated like any
 // other. The owner holds the collateral on its way in and the network fees of everything that
-// follows, signs every transaction, and pays for all but the first. So its nonce tells of each
-// whether it went through, and of two made at the same nonce only one can.
+// follows, signs every transaction, and pays for all but the first and the last, which a private
+// account pays for. So its nonce tells of each whether it went through, and of two made at the
+// same nonce only one can.
 //
 // What is left to do is worked out from the chain each time, never from what was sent. An
 // action that stopped anywhere goes on from there.
@@ -45,7 +46,7 @@ struct Chain {
 struct Plan {
     QList<Step> steps;
     // private_collateral_short, private_stablecoin_short, private_native_short, owner_in_use,
-    // or empty; and by how much.
+    // not_worth_moving, or empty; and by how much.
     QString error;
     QString shortBy;
     QStringList names() const;
@@ -59,8 +60,8 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain);
 // close, or hide: what the account holds goes to private accounts, or only the `assets` named,
 // and of the native token no more than nativeAmount), ownerId, the amounts as for the public
 // way, maximumBurn for closing, feeEach: what the network sets aside for one proven transfer,
-// and estimatedFee: what that is likely to take. For hide a `payer` may be named, a public account that pays instead of the
-// owner. `accounts` are the four above.
+// and estimatedFee: what that is likely to take. For hide a `payer` may be named, a public
+// account that pays instead of the owner. `accounts` are the four above.
 Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& chain);
 
 // Decimal strings up to u128. An amount that isn't one counts as zero.
