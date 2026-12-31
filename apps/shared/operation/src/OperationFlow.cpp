@@ -1,6 +1,7 @@
 #include "OperationFlow.h"
 
 #include <QDateTime>
+#include <QPointer>
 #include <QUuid>
 
 #include <utility>
@@ -260,7 +261,13 @@ void OperationFlow::submitCurrent()
 
     QVariantMap sent = record();
     QVariantMap context = m_context;
-    const QVariantMap result = m_calls.submit(name, context);
+    // The caller may wait in here for as long as a proof takes. This object can go meanwhile, and
+    // the record is on disk already.
+    const QPointer<OperationFlow> guard(this);
+    const auto submit = m_calls.submit;
+    const QVariantMap result = submit(name, context);
+    if (!guard)
+        return;
     const QString id = text(result, "transactionId");
     const QString error = text(result, "error");
     const bool accepted = !id.isEmpty();

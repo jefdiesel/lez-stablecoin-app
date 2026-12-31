@@ -31,6 +31,9 @@ Rectangle {
     required property string blockedHint
     // The button that takes a failed action up again; none while it is empty.
     property string resumeText: ""
+    // What the app does before anything is sent, while that takes long. Empty: it waits for the
+    // network.
+    property string workText: ""
     // Before the objectName of every part, for tests.
     property string namePrefix: "operation"
 
@@ -102,7 +105,8 @@ Rectangle {
             visible: root.running
             wrapMode: Text.WordWrap
             color: Theme.palette.textSecondary
-            text: (root.flow.steps || []).length > 1
+            objectName: root.namePrefix + "Working"
+            text: root.workText !== "" ? root.workText : (root.flow.steps || []).length > 1
                 ? qsTr("This takes %1 transactions, one after the other. You can keep using the app.").arg(root.flow.steps.length)
                 : qsTr("Waiting for the network to confirm it.")
         }
@@ -197,7 +201,7 @@ Rectangle {
         LogosText {
             Layout.fillWidth: true
             objectName: root.namePrefix + "StopHint"
-            visible: root.running || root.unknown
+            visible: root.running && root.workText === "" || root.unknown
             wrapMode: Text.WordWrap
             color: Theme.palette.textSecondary
             text: root.running && root.flow.canStopWaiting !== true
