@@ -600,6 +600,86 @@ mod tests {
         );
     }
 
+    /// The smallest program there is: a RISC-V executable of one instruction.
+    fn tiny_program() -> Vec<u8> {
+        let half = |value: u16| value.to_le_bytes().to_vec();
+        let word = |value: u32| value.to_le_bytes().to_vec();
+        [
+            vec![0x7f, b'E', b'L', b'F', 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [
+                half(2),
+                half(243),
+                word(1),
+                word(0x0020_0000),
+                word(52),
+                word(0),
+                word(0),
+            ]
+            .concat(),
+            [half(52), half(32), half(1), half(0), half(0), half(0)].concat(),
+            [word(1), word(84), word(0x0020_0000), word(0x0020_0000)].concat(),
+            [word(4), word(4), word(5), word(4), word(0x0000_0073)].concat(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_programs_code_is_put_together_from_its_parts_or_refused() {
+        let elf = tiny_program();
+        let image_id: ProgramId = ProgramBinary::new(&elf, V1COMPAT_ELF)
+            .compute_image_id()
+            .expect("a program")
+            .into();
+        let id = |byte| AccountId::new([byte; 32]);
+        let part = |bytecode: &[u8], next_segment| ProgramSegment {
+            bytecode: bytecode.to_vec(),
+            next_segment,
+        };
+        let header = |image_id| ProgramHeader {
+            image_id,
+            program_first_segment: id(2),
+            immutable: true,
+        };
+        let read = |header: ProgramHeader, second: ProgramSegment| {
+            let states = [
+                (id(1), header.to_loader_actor_state()),
+                (id(2), part(&elf[..60], Some(id(3))).to_loader_actor_state()),
+                (id(3), second.to_loader_actor_state()),
+            ];
+            if std::env::var_os("SHOW_PROGRAM").is_some() {
+                println!("{states:?}");
+            }
+            deployed_program(id(1), |account| {
+                let found = states.iter().find(|(id, _)| *id == account);
+                Ok(found.map(|(_, state)| state.clone()).unwrap_or_default())
+            })
+        };
+        let program = read(header(image_id), part(&elf[60..], None)).expect("the program");
+        let expected = hex::encode(ProgramBinary::new(&elf, V1COMPAT_ELF).encode());
+        assert_eq!(program["elf"], expected);
+
+        // Another program than the header names, a changed byte, a part that is missing.
+        assert_eq!(
+            read(header([7; 8]), part(&elf[60..], None)),
+            Err(OTHER_PROGRAM)
+        );
+        let mut changed = elf[60..].to_vec();
+        *changed.last_mut().expect("bytes") ^= 1;
+        assert_eq!(
+            read(header(image_id), part(&changed, None)),
+            Err(OTHER_PROGRAM)
+        );
+        assert_eq!(
+            read(header(image_id), part(&elf[60..], Some(id(4)))),
+            Err(NO_PROGRAM)
+        );
+        // Parts in a circle end.
+        assert_eq!(
+            read(header(image_id), part(&elf[60..], Some(id(2)))),
+            Err(OTHER_PROGRAM)
+        );
+    }
+
     #[test]
     #[ignore = "needs a network: SEQUENCER and PROGRAM, in hexadecimal"]
     fn reads_a_deployed_program_from_a_network() {
