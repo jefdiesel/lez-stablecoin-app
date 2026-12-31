@@ -210,7 +210,7 @@ ColumnLayout {
                 objectName: "stablePreview"
                 visible: previewer.preview !== null
                 preview: previewer.preview
-                request: previewer.answered
+                request: previewer.answered || previewer.request
                 backend: root.backend
                 fee: previewer.fee
                 feeNote: previewer.feeNote

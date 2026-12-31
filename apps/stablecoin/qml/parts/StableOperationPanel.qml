@@ -141,8 +141,6 @@ StableCard {
                 ? { operation: "repay", ownerId: position.ownerId, stablecoinAmount: closingAmount,
                     userStablecoinHoldingId: request.userStablecoinHoldingId }
                 : { operation: "withdraw", ownerId: position.ownerId, collateralAmount: standing.collateralAmount }
-        if (closing && hidden)
-            request.preview.fromPrivate = true
         return JSON.stringify(request)
     }
 
@@ -255,7 +253,7 @@ StableCard {
         objectName: "stablePreview"
         visible: previewer.preview !== null
         preview: previewer.preview
-        request: previewer.answered
+        request: previewer.answered || previewer.request
         backend: root.backend
         fee: previewer.fee
         feeNote: previewer.feeNote

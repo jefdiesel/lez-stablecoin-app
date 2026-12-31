@@ -50,6 +50,10 @@ Item {
         property var stablecoinHoldings: [{ id: "stablecoinHolding", balance: "1000" }]
         property var protocol: ({})
         property var positions: []
+        property var privateFunds: ({})
+        property string privateError: ""
+        property int proofSeconds: 0
+        property string provingSince: ""
 
         property var asked: []
         property var started: null
@@ -160,6 +164,8 @@ Item {
             fake.unreadAccounts = []
             fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "1", wouldRevert: false }
             fake.started = null
+            fake.privateFunds = { native: "900", collateral: "7000", stablecoin: "0", exposed: [], owners: [], waiting: {}, unfinished: [] }
+            fake.provingSince = ""
             fake.protocol = fake.state(false, "fresh")
             fake.positions = [fake.position("healthyOwner", "healthy", "290.00"), fake.position("riskyOwner", "warning", "160.00")]
             fake.answer = { status: "ok", preview: preview(true, "") }
@@ -205,6 +211,83 @@ Item {
             open(data.width)
             compare(app.objectName, "stablecoinApp")
             verify(shown("stableEmpty"))
+        }
+
+        // ---- the private way ---
+
+        readonly property var privatePlan: ({ status: "ok", error: "", estimatedFee: "5", setAside: "60", transactions: "4", proofs: "2",
+            steps: [{ name: "fund", proof: true }, { name: "keep", proof: false }, { name: "supply", proof: true }, { name: "open", proof: false }] })
+        function test_opening_is_private_unless_asked_otherwise() {
+            fake.estimate = privatePlan
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            tryVerify(function() { return shown("stableOpenSubmit").enabled })
+            verify(shown("stablePrivateSteps"))
+            compare(shown("stablePrivateTime").text.indexOf("4 transactions. This computer has to prove 2 of them"), 0)
+            compare(shown("stablePreviewFeePayer").full, "newOwner")
+            press("stableOpenSubmit")
+            compare(fake.started.fromPrivate, true)
+            compare(fake.started.userCollateralHoldingId, undefined)
+        }
+        function test_what_private_accounts_lack_is_said_with_its_payer() {
+            fake.estimate = { status: "error", error: "private_native_short", shortBy: "12", estimatedFee: "5", transactions: "0", proofs: "0", steps: [] }
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            tryVerify(function() { return shown("stableOpenError") !== null })
+            verify(shown("stableOpenError").message.indexOf("12") > 0, shown("stableOpenError").message)
+            verify(!shown("stableOpenSubmit").enabled)
+            compare(shown("stablePreviewFeePayer").full, "newOwner")
+        }
+        function test_a_private_position_stays_private_when_it_changes() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"] })
+            fake.estimate = privatePlan
+            open()
+            press("stableManage")
+            press("stableAction_withdraw")
+            shown("stableAmount").text = "1000"
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            verify(shown("stablePrivateSteps"))
+            press("stableOperationSubmit")
+            compare(fake.started.fromPrivate, true)
+        }
+        function test_an_opening_that_stopped_can_go_on_or_come_back() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { unfinished: [{ ownerId: "begunOwner", operation: "open", hasPosition: false, collateralAmount: "3000", stablecoinAmount: "0" }] })
+            fake.estimate = privatePlan
+            open()
+            verify(shown("stableUnfinished"))
+            press("stableResume")
+            tryVerify(function() { return shown("stableOpenSubmit").enabled })
+            press("stableOpenSubmit")
+            compare(fake.started.ownerId, "begunOwner")
+            compare(fake.started.collateralAmount, "3000")
+            app.show("list")
+            press("stableTakeBack")
+            press("stableFinishSubmit")
+            compare(fake.started.operation, "hide")
+            compare(fake.started.ownerId, "begunOwner")
+        }
+        function test_moving_to_private_shows_what_it_takes_first() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "openAccount", native: "0", collateral: "500", stablecoin: "" }] })
+            fake.estimate = { status: "ok", estimatedFee: "5", transactions: "2", proofs: "2", steps: [{ name: "back", proof: true }, { name: "unlock", proof: true }] }
+            open()
+            app.show("privacy")
+            wait(50)
+            press("stableHide_collateral")
+            compare(fake.started, null)
+            verify(shown("stablePrivateSteps") !== null || shown("stablePrivateStep") !== null)
+            press("stableHide_collateral")
+            compare(fake.started.operation, "hide")
+            compare(fake.started.assets[0], "collateral")
+        }
+        // The page doesn't look dead while a proof runs.
+        function test_a_proof_shows_how_long_it_runs() {
+            fake.proofSeconds = 300
+            fake.flow = { state: "running", kind: "open", ownerId: "x", steps: [{ name: "fund", status: "submitting" }], current: 0 }
+            fake.provingSince = String(Date.now() - 65000)
+            open()
+            verify(shown("stableProving"))
         }
 
         function test_the_riskiest_position_comes_first() {
@@ -478,6 +561,7 @@ Item {
             const error = data.opening ? "stableOpenError" : "stableOperationError"
             if (data.opening) {
                 press("stableOpenPosition")
+                press("stableFromPublic")
                 shown("stableOpenCollateral").text = "3000"
             } else {
                 press("stableManage")
@@ -527,6 +611,7 @@ Item {
             const error = data.opening ? "stableOpenError" : "stableOperationError"
             if (data.opening) {
                 press("stableOpenPosition")
+                press("stableFromPublic")
                 shown("stableOpenCollateral").text = "3000"
             } else {
                 press("stableManage")
@@ -558,6 +643,7 @@ Item {
             open()
             if (data.opening) {
                 press("stableOpenPosition")
+                press("stableFromPublic")
                 shown("stableOpenCollateral").text = "3000"
             } else {
                 press("stableManage")
@@ -606,6 +692,7 @@ Item {
             fake.holdingsError = "backend_error"
             open()
             press("stableOpenPosition")
+            press("stableFromPublic")
             shown("stableOpenCollateral").text = "3000"
             tryVerify(function() { return shown("stableOpenSubmit").enabled })
             shown("stableOpenMint").text = "1000"
@@ -712,6 +799,7 @@ Item {
             const submit = opening ? "stableOpenSubmit" : "stableOperationSubmit"
             if (opening) {
                 press("stableOpenPosition")
+                press("stableFromPublic")
                 shown("stableOpenCollateral").text = "3000"
             } else {
                 press("stableManage")
@@ -973,6 +1061,7 @@ Item {
             fake.collateralHoldings = []
             open()
             press("stableOpenPosition")
+            press("stableFromPublic")
             const field = shown("stableOpenCollateral")
             let said = ""
             for (let item = field; item && item !== app && said === ""; item = item.parent)
@@ -1056,6 +1145,7 @@ Item {
         function test_opening_uses_a_new_account() {
             open()
             press("stableOpenPosition")
+            press("stableFromPublic")
             shown("stableOpenCollateral").text = "3000"
             shown("stableOpenMint").text = "1500"
             tryVerify(function() { return shown("stableOpenSubmit").enabled })
@@ -1081,6 +1171,7 @@ Item {
             }
             open()
             press("stableOpenPosition")
+            press("stableFromPublic")
             fake.answer = limited("39999")
             shown("stableOpenCollateral").text = "60000"
             tryVerify(function() { return mintHint().indexOf("39,999") >= 0 })
