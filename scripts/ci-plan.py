@@ -174,6 +174,16 @@ COMPONENTS = [
         "modules/nft/",
         package="token-ui",
     ),
+    app(
+        "stablecoin",
+        "apps/stablecoin/",
+        "apps/shared/operation/",
+        "apps/shared/wallet/",
+        "modules/stablecoin/",
+        "modules/token/",
+        "modules/shared/",
+        package="stablecoin-ui",
+    ),
     e2e("token"),
     e2e("token-private"),
     e2e("nft"),
@@ -237,12 +247,13 @@ def read_known_broken():
 
 
 def check_coverage():
-    """Fails if a program, module or e2e suite has no component, so it can't go untested."""
+    """Fails if a program, module, app or e2e suite has no component, so it can't go untested."""
     registered = {(c["kind"], c["name"]) for c in COMPONENTS}
     found = {("program", p.parent.parent.parent.name) for p in REPO.glob("programs/*/methods/guest/Cargo.toml")}
     # The integration component covers its test guests.
     found.discard(("program", "integration_tests"))
     found |={("module", p.parent.parent.name) for p in REPO.glob("modules/*/ffi/Cargo.toml")}
+    found |= {("app", p.parent.name) for p in REPO.glob("apps/*/metadata.json")}
     found |= {("e2e", p.stem) for p in [*REPO.glob("e2e/suites/*.sh"), *REPO.glob("modules/*/tests/e2e/*.sh")]}
     missing = sorted(f"{kind}:{name}" for kind, name in found - registered)
     if missing:
