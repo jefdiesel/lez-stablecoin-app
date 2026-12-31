@@ -10,6 +10,10 @@ autotests = false
 workspace = true
 
 [[test]]
+name = "sequencer_reads"
+path = "tests/sequencer_reads.rs"
+
+[[test]]
 name = "metered_reverts"
 path = "tests/metered_reverts.rs"
 
@@ -103,3 +107,6 @@ oracle_ffi = { path = "../../modules/oracle/ffi" }
 serde_json = { workspace = true }
 spel-framework-core = { workspace = true }
 hex = "0.4"
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+risc0-binfmt = { version = "=3.0.6", default-features = false }
+sequencer_reads = { path = "../../modules/shared/sequencer_reads" }

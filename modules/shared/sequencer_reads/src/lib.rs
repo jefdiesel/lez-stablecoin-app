@@ -2,6 +2,9 @@
 //! transaction was included, and whether an account doesn't exist or couldn't be read. For the
 //! FFI crate of any core module; it knows no program.
 //!
+//! The code of a deployed program is read here too: a private transaction runs its programs on this
+//! device, and `lez_core` wants them from its caller.
+//!
 //! The requests and replies are JSON, ready to pass through a module's C interface.
 //! `wallet_config` names the environment variable that may hold the path of the wallet's
 //! configuration. Without it the wallet's usual place counts. Credentials in there are sent only
@@ -9,18 +12,24 @@
 
 use std::{env, fmt, fs::File, io::BufReader, path::PathBuf, time::Duration};
 
-use lee_core::account::{Account, AccountId};
+use lee_core::{
+    account::{Account, AccountId},
+    program::{ProgramHeader, ProgramId, PROGRAM_LOADER_ACCOUNT_ID},
+};
+use program_loader_core::{LoaderActorState as _, ProgramSegment, MAX_PROGRAM_SEGMENTS};
 use reqwest::{
     blocking::{Client, RequestBuilder},
     header::{HeaderValue, AUTHORIZATION},
     redirect::Policy,
     Url,
 };
+use risc0_binfmt::ProgramBinary;
+use risc0_zkos_v1compat::V1COMPAT_ELF;
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
 
-/// A code to show or to act on: `account_read_failed`, `invalid_account_id` or
-/// `invalid_transaction_id`.
+/// A code to show or to act on: `account_read_failed`, `invalid_account_id`,
+/// `invalid_transaction_id`, `program_header_unavailable` or `program_binary_mismatch`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadError(pub &'static str);
 
@@ -35,6 +44,12 @@ impl std::error::Error for ReadError {}
 pub type ReadResult = Result<Value, ReadError>;
 
 const READ_FAILED: ReadError = ReadError("account_read_failed");
+const NO_PROGRAM: ReadError = ReadError("program_header_unavailable");
+const OTHER_PROGRAM: ReadError = ReadError("program_binary_mismatch");
+
+const ANSWER_TIME: Duration = Duration::from_secs(5);
+/// A part of a program has some 100 KB, and a busy network sends it slowly.
+const PROGRAM_TIME: Duration = Duration::from_secs(60);
 
 /// `id` is 64 lowercase hexadecimal characters.
 #[derive(Deserialize)]
@@ -189,7 +204,71 @@ fn read_account(request: &PublicAccountRequest, config: Option<WalletConfig>) ->
         config,
         "getAccount",
         &json!([account]),
+        ANSWER_TIME,
     )?)
+}
+
+/// The program deployed at `program`, as the wallet takes it: `{imageIdHex, elf}` in hex. `state`
+/// reads the loader's state of an account. What it returns is put together again and must have the
+/// image ID its header names, so that a damaged program is never run. The header itself is taken
+/// on the node's word: the network checks a private transaction against its own.
+///
+/// # Errors
+/// `program_header_unavailable`, or `program_binary_mismatch` if the parts don't make that program.
+pub fn deployed_program(
+    program: AccountId,
+    mut state: impl FnMut(AccountId) -> Result<Vec<u8>, ReadError>,
+) -> ReadResult {
+    let header = ProgramHeader::from_loader_actor_state(&state(program)?).ok_or(NO_PROGRAM)?;
+    let mut bytecode = Vec::new();
+    let mut next = Some(header.program_first_segment);
+    for _ in 0..MAX_PROGRAM_SEGMENTS {
+        let Some(segment) = next else { break };
+        let segment =
+            ProgramSegment::from_loader_actor_state(&state(segment)?).ok_or(NO_PROGRAM)?;
+        bytecode.extend_from_slice(&segment.bytecode);
+        next = segment.next_segment;
+    }
+    if next.is_some() {
+        return Err(OTHER_PROGRAM);
+    }
+    let binary = ProgramBinary::new(&bytecode, V1COMPAT_ELF);
+    let image_id: ProgramId = binary
+        .compute_image_id()
+        .map(Into::into)
+        .map_err(|_| OTHER_PROGRAM)?;
+    if image_id != header.image_id {
+        return Err(OTHER_PROGRAM);
+    }
+    Ok(json!({
+        "imageIdHex": hex::encode(image_id.map(u32::to_le_bytes).concat()),
+        "elf": hex::encode(binary.encode()),
+    }))
+}
+
+/// [`deployed_program`] from a sequencer, part by part.
+///
+/// # Errors
+/// As [`deployed_program`], and as [`read_public_account`] for a part that can't be read.
+pub fn read_program(request: &PublicAccountRequest, wallet_config: &str) -> ReadResult {
+    let program = account_id(&request.id).ok_or(ReadError("invalid_account_id"))?;
+    deployed_program(program, |account| {
+        let response = rpc(
+            &request.sequencer,
+            self::wallet_config(wallet_config),
+            "getAccount",
+            &json!([account]),
+            PROGRAM_TIME,
+        )?;
+        let account = serde_json::from_str::<Option<Account>>(response.result.get())
+            .map_err(|_| READ_FAILED)?
+            .ok_or(NO_PROGRAM)?;
+        Ok(account
+            .data
+            .actor_state(PROGRAM_LOADER_ACCOUNT_ID)
+            .as_ref()
+            .to_vec())
+    })
 }
 
 fn rpc(
@@ -197,10 +276,11 @@ fn rpc(
     config: Option<WalletConfig>,
     method: &str,
     params: &Value,
+    time: Duration,
 ) -> Result<AccountResponse, ReadError> {
     let endpoint = Url::parse(sequencer).map_err(|_| READ_FAILED)?;
     let client = Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(time)
         .redirect(Policy::none())
         .build()
         .map_err(|_| READ_FAILED)?;
@@ -251,6 +331,7 @@ pub fn read_receipt(request: &ReceiptRequest, wallet_config: &str) -> ReadResult
         self::wallet_config(wallet_config),
         "getTransactionReceipt",
         &json!([hash]),
+        ANSWER_TIME,
     )?)
 }
 
@@ -516,6 +597,21 @@ mod tests {
         assert_eq!(
             snapshot(response).unwrap()["nonce"],
             "340282366920938463463374607431768211455"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a network: SEQUENCER and PROGRAM, in hexadecimal"]
+    fn reads_a_deployed_program_from_a_network() {
+        let request = PublicAccountRequest {
+            id: env::var("PROGRAM").unwrap(),
+            sequencer: env::var("SEQUENCER").unwrap(),
+        };
+        let read = read_program(&request, "NO_WALLET_CONFIG").unwrap();
+        println!(
+            "{} {}",
+            read["imageIdHex"],
+            read["elf"].as_str().unwrap().len() / 2
         );
     }
 }
