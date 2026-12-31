@@ -49,7 +49,13 @@ async function settled(app) {
   const root = await waitShown(app, "stablecoinApp");
   await evaluate(app, root, "(function () { backend.refreshProtocol(); return true })()");
   await new Promise((r) => setTimeout(r, 4000));
-  return funds(app);
+  // Right after a start the app has read nothing yet.
+  let now;
+  await app.waitFor(async () => {
+    now = await funds(app);
+    if (!now.exposed?.length || !now.native) throw new Error("not read yet");
+  }, { timeout: 120000, interval: 500, description: "the private balances" });
+  return now;
 }
 async function tab(app, name) { await click(app, name); }
 
