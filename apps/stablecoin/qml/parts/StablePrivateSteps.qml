@@ -42,6 +42,14 @@ ColumnLayout {
             : qsTr("%1 transactions. This computer has to prove %2 of them: %3 in all, plus the blocks.")
                 .arg(root.steps.length).arg(root.proofs).arg(T.proofTime(root.proofs, root.proofSeconds))
     }
+    LogosText {
+        Layout.fillWidth: true
+        objectName: "stablePrivateMemory"
+        visible: root.proofs > 0
+        wrapMode: Text.WordWrap
+        color: Theme.palette.textSecondary
+        text: qsTr("While it proves, Basecamp can need about 10 GB of memory. Close other big programs first.")
+    }
     readonly property bool funds: root.money !== null && !T.isZero(root.money.setAside)
     readonly property bool stays: root.money !== null && !T.isZero(root.money.stays)
 

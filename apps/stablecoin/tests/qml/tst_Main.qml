@@ -457,6 +457,7 @@ Item {
             press("stableHide_native")
             tryVerify(function() { return shown("stableMoves") !== null })
             compare(shown("stableHideReserve") !== null, data.said)
+            verify(shown("stablePrivateMemory").text.indexOf("memory") > 0)
         }
 
         function test_stablecoins_left_from_a_repayment_can_go_back() {
