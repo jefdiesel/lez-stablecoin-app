@@ -4164,6 +4164,7 @@ dependencies = [
 name = "sequencer_reads"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "hex",
  "lee_core",
  "program_loader_core",

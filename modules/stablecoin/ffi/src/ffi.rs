@@ -217,6 +217,16 @@ pub unsafe extern "C" fn stablecoin_read_program(request_json: *const c_char) ->
 }
 
 #[unsafe(no_mangle)]
+/// Tells which chain a sequencer is on, the same for every node of it.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_read_chain(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call(request_json, crate::public_account::read_chain) }
+}
+
+#[unsafe(no_mangle)]
 /// Tells whether an account holds a position of this program.
 ///
 /// # Safety

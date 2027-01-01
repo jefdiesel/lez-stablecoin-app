@@ -23,6 +23,17 @@ pub(crate) fn read_receipt(request: ReceiptRequest) -> StablecoinResult {
     sequencer_reads::read_receipt(&request, WALLET_CONFIG).map_err(stablecoin_error)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChainRequest {
+    sequencer: String,
+}
+
+/// Which chain the sequencer is on, whatever its address.
+pub(crate) fn read_chain(request: ChainRequest) -> StablecoinResult {
+    sequencer_reads::read_chain(&request.sequencer, WALLET_CONFIG).map_err(stablecoin_error)
+}
+
 /// `images` is the host's own list, `address=image id` in hex, separated by commas.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

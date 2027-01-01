@@ -126,10 +126,10 @@ Kind parse(const std::string& text, const std::string& key, Notes::Read& into)
 
 }  // namespace
 
-Notes::Notes(const std::string& folder, const std::string& program, const std::string& network)
-    : key_(program + "\n" + network)
+Notes::Notes(const std::string& folder, const std::string& program, const std::string& chain)
+    : key_(program + "\n" + chain)
 {
-    if (!folder.empty() && !program.empty() && !network.empty())
+    if (!folder.empty() && !program.empty() && !chain.empty())
         path_ = folder + "/private-positions-" + hash(key_) + ".json";
 }
 

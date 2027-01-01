@@ -13,8 +13,9 @@
 // The notes are a help and not the record. Everything they say about money is asked of the chain
 // again, and without them a position is found all the same. Then it is called "may be private".
 //
-// One file for a program on a network, in the module's own folder. Notes of several wallets share
-// it: an account that isn't the open wallet's is left alone and never shown.
+// One file for a program on a chain, in the module's own folder. The chain is named by itself and not
+// by the address of a node, so that the notes are there whichever node is asked. Notes of several
+// wallets share the file: an account that isn't the open wallet's is left alone and never shown.
 namespace stablecoin_module::private_notes {
 
 // Lists of accounts that outlive a position.
@@ -23,8 +24,9 @@ inline const std::string PUBLIC = "public";  // those the person agreed to use i
 
 class Notes {
 public:
-    // `folder` is empty where the module was given none. Then nothing can be noted.
-    Notes(const std::string& folder, const std::string& program, const std::string& network);
+    // `folder` is empty where the module was given none, `chain` where no node said which it is. Then
+    // nothing can be noted, and read() says so rather than that there are none.
+    Notes(const std::string& folder, const std::string& program, const std::string& chain);
 
     struct Read {
         nlohmann::json positions = nlohmann::json::object();  // by owner

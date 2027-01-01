@@ -133,6 +133,14 @@ char *stablecoin_transfer_plan(const char *request_json);
 char *stablecoin_read_program(const char *request_json);
 
 /**
+ * Tells which chain a sequencer is on, the same for every node of it.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_read_chain(const char *request_json);
+
+/**
  * Tells whether an account holds a position of this program.
  *
  * # Safety

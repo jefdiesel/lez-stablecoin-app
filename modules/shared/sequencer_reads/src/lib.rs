@@ -12,6 +12,7 @@
 
 use std::{env, fmt, fs::File, io::BufReader, path::PathBuf, time::Duration};
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use lee_core::{
     account::{Account, AccountId},
     program::{ProgramHeader, ProgramId, PROGRAM_LOADER_ACCOUNT_ID},
@@ -49,6 +50,7 @@ const NO_PROGRAM: ReadError = ReadError("program_header_unavailable");
 const OTHER_PROGRAM: ReadError = ReadError("program_binary_mismatch");
 const NOT_PINNED: ReadError = ReadError("program_not_the_pinned_one");
 
+const SECOND_BLOCK: u64 = 2;
 const ANSWER_TIME: Duration = Duration::from_secs(5);
 /// A part of a program has some 100 KB, and a busy network sends it slowly.
 const PROGRAM_TIME: Duration = Duration::from_secs(60);
@@ -287,6 +289,41 @@ pub fn read_program(
     })
 }
 
+/// Which chain a sequencer is on, as `{chainId}` in hex: the hash of its second block. The first
+/// holds only what the chain was set up with, so that two of them can share it. The second has the
+/// time it was made at, and stays the same whichever node is asked. For telling notes about one
+/// chain from those about another, not for trusting a node.
+///
+/// # Errors
+/// `account_read_failed` when there is no usable answer, also from a chain with one block.
+pub fn read_chain(sequencer: &str, wallet_config: &str) -> ReadResult {
+    let response = rpc(
+        sequencer,
+        self::wallet_config(wallet_config),
+        "getBlock",
+        &json!([SECOND_BLOCK]),
+        PROGRAM_TIME,
+    )?;
+    if response.jsonrpc != "2.0" || response.id != 1 {
+        return Err(READ_FAILED);
+    }
+    let block = serde_json::from_str::<Option<String>>(response.result.get())
+        .ok()
+        .flatten()
+        .ok_or(READ_FAILED)?;
+    // A block begins with its number, the hash of the one before and its own. These 72 bytes are
+    // 96 characters.
+    let start = block
+        .get(..96)
+        .and_then(|start| STANDARD.decode(start).ok())
+        .ok_or(READ_FAILED)?;
+    let (number, hash) = (&start[..8], &start[40..72]);
+    if number != SECOND_BLOCK.to_le_bytes() || hash.iter().all(|byte| *byte == 0) {
+        return Err(READ_FAILED);
+    }
+    Ok(json!({ "chainId": hex::encode(hash) }))
+}
+
 /// An image ID from its 64 lowercase hexadecimal characters.
 #[must_use]
 pub fn image_id(value: &str) -> Option<ProgramId> {
@@ -397,6 +434,81 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    /// A node that answers every question with `result`.
+    fn node(result: &'static str, questions: usize) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let answers = thread::spawn(move || {
+            for _ in 0..questions {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut input = BufReader::new(&socket);
+                let length = input
+                    .by_ref()
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|line| !line.is_empty())
+                    .filter_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().unwrap())
+                    })
+                    .last()
+                    .unwrap_or(0);
+                let mut body = vec![0; length];
+                input.read_exact(&mut body).unwrap();
+                let asked = serde_json::from_slice::<Value>(&body).unwrap();
+                assert_eq!(asked["method"], "getBlock");
+                assert_eq!(asked["params"], json!([2]));
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{result}}}"#);
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .unwrap();
+            }
+        });
+        (address, answers)
+    }
+
+    /// How block 2 of the public testnet begins, and the same with another hash.
+    const PUBLIC: &str = r#""AgAAAAAAAADs9yQrmfYcVihsAAfRMYncqHPxQvRkh6PEX33+/zcJbrVSy6ip4wXCNOSmiIlF3fbhaMTaA31BiD+HEhnTFGD68eleLqIBAAAC""#;
+    const OTHER: &str = r#""AgAAAAAAAADs9yQrmfYcVihsAAfRMYncqHPxQvRkh6PEX33+/zcJbrVSy6ip4wXCNOSmiIlF3fbhaMTaA31BiD+HEhnTFGD78eleLqIBAAAC""#;
+
+    #[test]
+    fn two_nodes_of_one_chain_give_the_same_chain_and_another_chain_differs() {
+        let chain = |result| {
+            let (address, answers) = node(result, 1);
+            let read = read_chain(&address, "NO_SUCH_SETTING").unwrap();
+            answers.join().unwrap();
+            read["chainId"].as_str().unwrap().to_owned()
+        };
+        let first = chain(PUBLIC);
+        assert_eq!(
+            first,
+            "b552cba8a9e305c234e4a6888945ddf6e168c4da037d41883f871219d31460fa"
+        );
+        assert_eq!(chain(PUBLIC), first);
+        assert_ne!(chain(OTHER), first);
+    }
+
+    #[test]
+    fn what_is_no_second_block_names_no_chain() {
+        for result in [
+            "null",
+            r#""""#,
+            r#""AgAA""#,
+            "7",
+            // Block 1, and a block 2 without a hash.
+            r#""AQAAAAAAAADs9yQrmfYcVihsAAfRMYncqHPxQvRkh6PEX33+/zcJbrVSy6ip4wXCNOSmiIlF3fbhaMTaA31BiD+HEhnTFGD6""#,
+            r#""AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA""#,
+        ] {
+            let (address, answers) = node(result, 1);
+            assert_eq!(read_chain(&address, "NO_SUCH_SETTING"), Err(READ_FAILED));
+            answers.join().unwrap();
+        }
     }
 
     #[test]

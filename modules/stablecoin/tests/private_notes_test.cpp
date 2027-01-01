@@ -35,9 +35,9 @@ struct Folder {
         files::permissions(path, files::perms::owner_all, ignored);
         files::remove_all(path, ignored);
     }
-    notes::Notes of(const std::string& program = "program", const std::string& network = "http://node") const
+    notes::Notes of(const std::string& program = "program", const std::string& chain = "b552cb") const
     {
-        return notes::Notes(path, program, network);
+        return notes::Notes(path, program, chain);
     }
     int filesLike(const std::string& part) const
     {
@@ -79,10 +79,10 @@ LOGOS_TEST(notes_come_back_as_they_were_written) {
     LOGOS_ASSERT(!folder.of().read().positions.contains("owner") && folder.of().read().positions.contains("other"));
 }
 
-LOGOS_TEST(each_program_and_network_has_its_own_notes) {
+LOGOS_TEST(each_program_and_chain_has_its_own_notes) {
     const Folder folder;
     folder.of().save("owner", {{"till", "t"}});
-    LOGOS_ASSERT(folder.of("program", "http://other").read().positions.empty());
+    LOGOS_ASSERT(folder.of("program", "77aa01").read().positions.empty());
     LOGOS_ASSERT(folder.of("another").read().positions.empty());
     // Even if two had the same file name, one isn't taken for the other.
     files::copy_file(folder.of().path(), folder.of("another").path());
@@ -129,10 +129,12 @@ LOGOS_TEST(a_file_of_a_newer_version_is_left_alone) {
 }
 
 LOGOS_TEST(what_cannot_be_read_or_written_is_said) {
-    LOGOS_ASSERT_EQ(notes::Notes("", "program", "network").read().error, std::string("notes_nowhere"));
-    LOGOS_ASSERT_EQ(notes::Notes("", "program", "network").save("owner", {{"till", "t"}}), std::string("notes_nowhere"));
-    LOGOS_ASSERT_EQ(notes::Notes("/nowhere/at/all", "program", "network").save("owner", {{"till", "t"}}), std::string("notes_not_saved"));
+    LOGOS_ASSERT_EQ(notes::Notes("", "program", "chain").read().error, std::string("notes_nowhere"));
+    LOGOS_ASSERT_EQ(notes::Notes("", "program", "chain").save("owner", {{"till", "t"}}), std::string("notes_nowhere"));
+    LOGOS_ASSERT_EQ(notes::Notes("/nowhere/at/all", "program", "chain").save("owner", {{"till", "t"}}), std::string("notes_not_saved"));
+    // The node didn't say which chain it is on. That isn't "no notes".
     const Folder folder;
+    LOGOS_ASSERT_EQ(folder.of("program", "").read().error, std::string("notes_nowhere"));
     // A folder in its place, and a link that leads elsewhere.
     files::create_directory(folder.of().path());
     LOGOS_ASSERT_EQ(folder.of().read().error, std::string("notes_unread"));
