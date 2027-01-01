@@ -269,6 +269,11 @@ function explain(code, reason) {
     case "liquidations_missing": return qsTr("The Liquidations app isn't installed any more. Nothing was sent.")
     case "wallet_busy": return qsTr("The wallet is busy with something else. Nothing was sent. Try again in a minute.")
     case "estimate_unavailable": return qsTr("The wallet couldn't work out the fee. Nothing was sent. Try again.")
+    case "notes_newer": return qsTr("A newer version of this app wrote the notes about your private positions on this device. Nothing was sent. Update the app.")
+    case "notes_unread":
+    case "notes_nowhere": return qsTr("The app can't read its notes about your private positions on this device, so it can't tell which accounts belong to them. Nothing was sent. Try again in a moment.")
+    case "account_not_in_wallet": return qsTr("An account this needs isn't in the open wallet. Nothing was sent.")
+    case "action_not_found": return qsTr("Something else went on with this meanwhile. Nothing more was sent from here. Look at the position, then start again if you still want to.")
     case "operation_running": return qsTr("Another action is still running.")
     case "operation_unresolved": return qsTr("The last transaction isn't settled yet. Wait until it is, or stop waiting for it first.")
     default: return qsTr("Something went wrong (%1).").arg(code)

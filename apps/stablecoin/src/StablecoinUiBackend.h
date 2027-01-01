@@ -14,7 +14,6 @@
 
 #include "rep_StablecoinUiBackend_source.h"
 
-#include "PrivatePath.h"
 #include "WalletAccountModel.h"
 #include "logos_module_context.h"
 
@@ -41,13 +40,6 @@ public:
     void onContextReady() override;
 
     WalletAccountModel* accountModel() const;
-    // What was begun the private way, by the position's account.
-    QVariantMap positionNotes() const;
-    // Accounts kept for good, unlike a note. "former": of any position from private accounts there
-    // ever was, its own and its till. "public": used in public here, so nothing new is shown by
-    // doing it again. "restored": not empty if the wallet came from its phrase.
-    QStringList remembered(const char* kind) const;
-    bool remember(const char* kind, const QStringList& add, const QStringList& drop = {});
 
 public slots:
     QString createAccountPublic() override;
@@ -120,28 +112,22 @@ private:
     // Sends one step, or tries it out if the request says dryRun.
     QVariantMap submitStep(const QString& step, QVariantMap& request);
 
-    // The private way. The notes say which accounts belong to which position and what was
-    // begun. Without them, as after a recovery, nothing is lost: what an account holds is read
-    // from the chain, and new accounts take the place of forgotten ones.
-    // False when it isn't kept, for example because another copy of the app holds the notes.
-    bool saveNote(const QString& ownerId, const QVariantMap& note);
-    void forgetNote(const QString& ownerId);
-    QVariantMap accountsOf(const QString& ownerId) const;
+    // The private way is stablecoin_module's: it plans, keeps the notes, makes the accounts and sends
+    // one step after the other. The app asks the person, shows the steps and keeps its own record of
+    // what it sent, as for everything public.
+    QVariantMap privateRequest(const QVariantMap& request) const;
+    QVariantMap beginPrivately(QVariantMap& request, const QVariantMap& agreedFee, bool giveUpLast);
+    void learnAccounts(const QString& ownerId);
+    void finishAction(const QString& ownerId);
+    QVariantMap proven(const QString& submissionId, qint64 since);
+    bool isInWallet(const QString& accountId);
     bool walletCannotSign(const QString& ownerId);
-    QStringList privateSide() const;
     void keepApart();
-    // Why this public action would show that private accounts are behind a position, or empty.
-    // may_be_private: nothing proves it, and these may be such accounts. `agreed` are those the
-    // person was told that about.
-    QString tiedToPrivate(const QVariantMap& request, const QString& feePayer, const QStringList& agreed, QStringList& unsure);
+    // Whether accounts for something public have to do with a private position.
+    QVariantMap publicUse(QVariantMap request);
+    void agreePublicUse(const QStringList& accounts, const QString& opening = {});
     // Whether the position stands empty and nobody knows if it was liquidated.
     bool perhapsLiquidated(const QString& ownerId) const;
-    // Notes the accounts the request needs, making those that don't exist.
-    QString prepareAccounts(QVariantMap& request, const PrivatePath::Chain& chain);
-    // Everything a plan is made from, read now. An error code, or empty.
-    QString readChain(const QVariantMap& request, PrivatePath::Chain& chain);
-    // What the network sets aside for one transaction now, by the wallet's dry run.
-    QString feeForEach(const PrivatePath::Chain& chain, QVariantMap& request);
     QVariantMap estimatePrivately(QVariantMap request);
     QVariantMap resumeSubmission(const QVariantMap& request);
     QVariantMap submitPrivately(const QString& step, const QVariantMap& request);
@@ -180,6 +166,10 @@ private:
     std::unique_ptr<QLockFile> m_unusedLock;
     QString savedOwner();
     bool saveOwner(const QString& ownerId);
+    // Public accounts that belong to private positions, also closed ones.
+    QStringList m_reserved;
+    // The module's action that has nothing left to do: the flow's last steps are left out.
+    QString m_actionDone;
     // Of positions that may be from private accounts, without a note that says so; and what the
     // wallet calls accounts.
     QStringList m_unknownOwners;

@@ -1,12 +1,23 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMap>
+#include <QTemporaryDir>
 #include <QStringList>
 #include <QVariantMap>
+
+#include "private_actions.h"
+
+// The wallet of the test provider: its accounts besides "payer" and "me", and how many were made.
+extern QMap<QString, bool> walletOthers;
+extern int walletAccountsCreated;
 
 // Test doubles for the generated module clients: a chain small enough to read, on which
 // a test decides when transactions land and what the wallet answers.
@@ -63,6 +74,8 @@ struct FakeChain {
     QString submissionId;
     QStringList submissionIds;
     QVariantMap submission;
+    // What became of those that were answered at once.
+    QMap<QString, QVariantMap> ended;
     // The wallet can't try a private transaction out, and doesn't say why.
     bool trialFails = false;
     // It signs nothing, as the lez_core that was published first.
@@ -423,16 +436,25 @@ struct FakeStablecoinModule {
             if (chain->maximumFee > 0 && 2 * chain->fee > chain->maximumFee) return failed(QStringLiteral("fee_rose"));
         }
         if (chain->funds.value(payer).native < 2 * chain->fee) return failed(QStringLiteral("fee_payer_short"));
+        // What was said of an earlier one isn't about this one.
+        if (!chain->submissionId.isEmpty() && word(request, "submissionId") != chain->submissionId) chain->submission.clear();
         chain->submissionIds << (chain->submissionId = word(request, "submissionId"));
         if (hidden) {
             ++chain->proofs;
             if (chain->duringProof) std::exchange(chain->duringProof, nullptr)();
         }
         FakeChain* const c = chain;
-        return chain->send(step, signer, amount, error, timeout, [c, payer, moves] {
+        QVariantMap sent = chain->send(step, signer, amount, error, timeout, [c, payer, moves] {
             c->funds[payer].native -= c->fee;
             return moves();
         });
+        if (!request.value(QStringLiteral("answerAtOnce")).toBool()) return sent;
+        if (error && !error->ok()) {
+            *error = {};
+            sent = failed(QStringLiteral("submission_unknown"));
+        }
+        chain->ended[chain->submissionId] = sent;
+        return ok(QStringLiteral("state"), QStringLiteral("working"));
     }
     static QVariantMap row(const QString& id, const FakeChain::Funds& funds)
     {
@@ -473,10 +495,19 @@ struct FakeStablecoinModule {
             { QStringLiteral("collateralAmount"), QString::number(position.collateral) },
             { QStringLiteral("normalizedDebtAmount"), QString::number(position.debt) } });
     }
-    QVariantMap submissionState(const QVariantMap& request, logos::CallError* = nullptr, Timeout = Timeout())
+    QVariantMap submissionState(const QVariantMap& request, logos::CallError* error = nullptr, Timeout = Timeout())
     {
-        if (chain->submission.isEmpty() || word(request, "submissionId") != chain->submissionId)
-            return failed(QStringLiteral("submission_not_found"));
+        if (silent && error) {
+            error->code = "timeout";
+            return {};
+        }
+        const QString id = word(request, "submissionId");
+        if (chain->submission.isEmpty() || id != chain->submissionId) {
+            if (forgets || !chain->ended.contains(id)) return failed(QStringLiteral("submission_not_found"));
+            QVariantMap known = ok(QStringLiteral("state"), QStringLiteral("ended"));
+            known[QStringLiteral("result")] = chain->ended.value(id);
+            return known;
+        }
         QVariantMap known = chain->submission;
         known[QStringLiteral("status")] = QStringLiteral("ok");
         return known;
@@ -554,6 +585,90 @@ struct FakeStablecoinModule {
         result[QStringLiteral("step")] = step;
         return result;
     }
+
+    // The module's own actions, on this chain. They and their notes live on when the app is closed.
+    using Json = nlohmann::json;
+    static Json toJson(const QVariantMap& map)
+    {
+        return Json::parse(QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact).toStdString());
+    }
+    static QVariantMap fromJson(const Json& map)
+    {
+        return QJsonDocument::fromJson(QByteArray::fromStdString(map.dump())).object().toVariantMap();
+    }
+    using Actions = stablecoin_module::private_actions::Actions;
+    std::shared_ptr<QTemporaryDir> folder = std::make_shared<QTemporaryDir>();
+    std::shared_ptr<Actions> running;
+    stablecoin_module::private_notes::Notes book() const
+    {
+        return stablecoin_module::private_notes::Notes(folder->path().toStdString(), "program", "chain");
+    }
+    QVariantMap note(const QString& ownerId) const
+    {
+        const Json positions = book().read().positions;
+        return fromJson(positions.value(ownerId.toStdString(), Json::object()));
+    }
+    Json called(const std::string& method, const Json& asked)
+    {
+        using Call = std::function<QVariantMap(const QVariantMap&, logos::CallError*)>;
+        const std::map<std::string, Call> calls {
+            { "syncPrivateAccounts", [this](const QVariantMap&, logos::CallError* e) { return syncPrivateAccounts(e); } },
+            { "accountNonces", [this](const QVariantMap& r, logos::CallError*) { return accountNonces(r); } },
+            { "accountFunds", [this](const QVariantMap& r, logos::CallError*) { return accountFunds(r); } },
+            { "positionAccount", [this](const QVariantMap& r, logos::CallError*) { return positionAccount(r); } },
+            { "positions", [this](const QVariantMap& r, logos::CallError*) { return positions(r); } },
+            { "previewOperation", [this](const QVariantMap& r, logos::CallError*) { return previewOperation(r); } },
+            { "transactionStatus", [this](const QVariantMap& r, logos::CallError*) { return transactionStatus(r); } },
+            { "submissionState", [this](const QVariantMap& r, logos::CallError* e) { return submissionState(r, e); } },
+            { "prepareHolding", [this](const QVariantMap& r, logos::CallError* e) { return prepareHolding(r, e); } },
+            { "transferFunds", [this](const QVariantMap& r, logos::CallError* e) { return transferFunds(r, e); } },
+            { "openPosition", [this](const QVariantMap& r, logos::CallError* e) { return openPosition(r, e); } },
+            { "depositCollateral", [this](const QVariantMap& r, logos::CallError* e) { return depositCollateral(r, e); } },
+            { "withdrawCollateral", [this](const QVariantMap& r, logos::CallError* e) { return withdrawCollateral(r, e); } },
+            { "generateDebt", [this](const QVariantMap& r, logos::CallError* e) { return generateDebt(r, e); } },
+            { "repayDebt", [this](const QVariantMap& r, logos::CallError* e) { return repayDebt(r, e); } },
+            { "repayAndCloseStep", [this](const QVariantMap& r, logos::CallError* e) { return repayAndCloseStep(r, e); } } };
+        logos::CallError error;
+        const QVariantMap answer = calls.at(method)(fromJson(asked), &error);
+        return error.ok() ? toJson(answer) : Json { { "status", "error" }, { "error", "submission_unknown" } };
+    }
+    Actions& actions()
+    {
+        if (running) return *running;
+        stablecoin_module::private_actions::Host host;
+        host.call = [this](const std::string& method, const Json& asked) { return called(method, asked); };
+        host.accounts = [this]() -> std::optional<stablecoin_module::private_actions::Host::Accounts> {
+            stablecoin_module::private_actions::Host::Accounts own;
+            own.open = { "payer", "me", "collateralHolding", "stableHolding" };
+            for (const QString& id : std::as_const(chain->emptyStablecoin)) own.open.insert(id.toStdString());
+            for (auto other = walletOthers.cbegin(); other != walletOthers.cend(); ++other)
+                (other.value() ? own.open : own.hidden).insert(other.key().toStdString());
+            return own;
+        };
+        host.makeAccount = [](bool isPublic) {
+            const QString made = QStringLiteral("fresh%1").arg(++walletAccountsCreated);
+            walletOthers[made] = isPublic;
+            return made.toStdString();
+        };
+        // The app names some in the wallet's spelling.
+        host.spell = [](const std::string& id) { return id.rfind("hex-", 0) == 0 ? id.substr(4) : id; };
+        host.notes = [this] { return book(); };
+        host.newId = [this] { return "action" + std::to_string(++ids); };
+        host.now = [] { return QDateTime::currentMSecsSinceEpoch(); };
+        running = std::make_shared<Actions>(std::move(host));
+        return *running;
+    }
+    int ids = 0;
+    // The module doesn't answer, or its process is a new one.
+    bool silent = false, forgets = false;
+    QVariantMap privateAccounts(const QVariantMap& r) { return fromJson(actions().accounts(toJson(r))); }
+    QVariantMap previewPrivate(const QVariantMap& r, logos::CallError* = nullptr, Timeout = Timeout()) { return fromJson(actions().preview(toJson(r))); }
+    QVariantMap startPrivate(const QVariantMap& r, logos::CallError* = nullptr, Timeout = Timeout()) { return fromJson(actions().start(toJson(r))); }
+    QVariantMap nextPrivateStep(const QVariantMap& r, logos::CallError* = nullptr, Timeout = Timeout()) { return fromJson(actions().next(toJson(r))); }
+    QVariantMap unfinishedPrivate(const QVariantMap& r) { return fromJson(actions().overview(toJson(r))); }
+    QVariantMap dismissPrivate(const QVariantMap& r) { return fromJson(actions().dismiss(toJson(r))); }
+    QVariantMap checkPublicUse(const QVariantMap& r) { return fromJson(actions().checkPublicUse(toJson(r))); }
+    QVariantMap agreePublicUse(const QVariantMap& r) { return fromJson(actions().agreePublicUse(toJson(r))); }
 };
 
 struct FakeTokenModule {

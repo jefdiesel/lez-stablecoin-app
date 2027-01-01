@@ -117,7 +117,7 @@ class StablecoinUiBackend
     // The network fee of the action's first transaction, by the wallet's dry run.
     // With `fromPrivate` set in the request: { estimatedFee, setAside, steps: [{ name, proof }] },
     // or an error with shortBy. For "hide" also moves: what arrives. The same request starts it from private
-    // accounts; its operation may also be "hide" (see PrivatePath.h).
+    // accounts; its operation may also be "hide".
     SLOT(QVariantMap estimateFee(QVariantMap request))
     SLOT(QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds))
     // Starts the action; progress is in `flow`. operation may also be "close": repay

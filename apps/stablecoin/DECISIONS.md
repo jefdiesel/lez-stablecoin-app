@@ -558,3 +558,14 @@ Newest last. Each entry is what was decided and why.
     An indexer does this once for everybody, but whoever asks it tells it which
     positions are theirs. Notes kept by this app would be private and free, but start with
     the installation and are gone after a restore, so they can't be called the history.
+79. **The private way is the module's, and the app shows it.** Which accounts belong together, the
+    order of the steps, the fees set aside, the notes and what is left to do after a crash were first
+    written in this app. Any other client would have had to copy them, and a copy that forgets the
+    fee for the last step leaves money in public. Now `stablecoin_module` plans, notes, sends one
+    step at a time and goes on; the app asks the person, shows the plan and the steps, and keeps its
+    record of what it sent (29), as for everything public. The same 90 cases of 76 and 10,000
+    random ones gave the same plans in both places before the app's copy was deleted.
+    The module's notes are a file in its own folder, one for each program and chain, so two apps on
+    this device see the same. They name accounts and amounts, never a key or a phrase, and aren't
+    encrypted. Whoever can read that folder learns which public accounts belong to one private position. The suite `stablecoin-module-private` goes through it
+    without any app, and ends the module in the middle of a proof.

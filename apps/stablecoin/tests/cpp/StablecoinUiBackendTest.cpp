@@ -12,6 +12,9 @@
 #include <QSettings>
 
 #include <csignal>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #include <sys/resource.h>
 #include <QTemporaryDir>
 #include <QJsonDocument>
@@ -66,7 +69,8 @@ QStringList damagedFiles()
 }
 
 struct App {
-    explicit App(LogosModules& modules) { start(modules); }
+    explicit App(LogosModules& modules) : logos(modules) { start(modules); }
+    LogosModules& logos;
     void start(LogosModules& modules)
     {
         backend = std::make_unique<StablecoinUiBackend>();
@@ -151,7 +155,8 @@ struct App {
     QString found(const char* name) const { return backend->liquidations().value(QLatin1String(name)).toString(); }
     QStringList names(const char* name) const { return backend->privateFunds().value(QLatin1String(name)).toStringList(); }
     QVariantList auctions() const { return backend->liquidations().value(QStringLiteral("rows")).toList(); }
-    QVariantMap note(const QString& owner) const { return backend->positionNotes().value(owner).toMap(); }
+    QVariantMap note(const QString& owner) const { return logos.stablecoin_module.note(owner); }
+    bool noNotes() const { return logos.stablecoin_module.book().read().positions.empty(); }
     // What the first transaction the user stopped waiting for has come to.
     QVariantMap first() const { return backend->property("earlierTransactions").toList().value(0).toMap(); }
     QString settled() const { return first().value(QStringLiteral("settled")).toString(); }
@@ -1168,7 +1173,7 @@ private slots:
         const int accounts = walletAccountsCreated;
         const QVariantMap priced = app.priced(request);
         QCOMPARE(walletAccountsCreated, accounts);
-        QVERIFY(app.backend->positionNotes().isEmpty());
+        QVERIFY(app.noNotes());
         chain().refuseNext = QStringLiteral("private_trial_failed");
         QCOMPARE(app.start(priced), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 20000);
@@ -1179,7 +1184,7 @@ private slots:
         QCOMPARE(app.start(app.priced(request)), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
         QCOMPARE(walletAccountsCreated, accounts + 2);
-        QVERIFY(app.backend->positionNotes().isEmpty());
+        QVERIFY(app.noNotes());
         QCOMPARE(payer(app), QStringLiteral("payer"));
     }
 
@@ -1623,7 +1628,7 @@ private slots:
         QCOMPARE(total(&FakeChain::Funds::stablecoin, true), 150);
         // Every step was signed by the position's own account, none by the wallet's payer.
         for (const FakeChain::Sent& sent : std::as_const(chain().accepted)) QCOMPARE(sent.owner, own);
-        QCOMPARE(app.note(own).value(QStringLiteral("goal")).toString(), QString());
+        QTRY_COMPARE(app.note(own).value(QStringLiteral("goal")).toString(), QString());
 
         QCOMPARE(app.start(app.agreedPrivately("close", 0, 100, own)), QString());
         QTRY_VERIFY_WITH_TIMEOUT(app.state() != QStringLiteral("running"), 40000);
@@ -1699,21 +1704,53 @@ private slots:
         QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
     }
 
+    // The answer is lost, and the app closed. Opened again it asks the module and has the transaction.
+    void aProofWhoseAnswerWasLostIsTakenUp()
+    {
+        const QString own = savings();
+        {
+            App app(*logos);
+            chain().duringProof = [this] { logos->stablecoin_module.silent = true; };
+            QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("unknown"), 10000);
+        }
+        QCOMPARE(chain().accepted.size(), 1);
+        logos->stablecoin_module.silent = false;
+        App again(*logos);
+        QTRY_COMPARE_WITH_TIMEOUT(again.error(), QStringLiteral("interrupted"), 20000);
+        QCOMPARE(again.start(again.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(again.state(), QStringLiteral("done"), 20000);
+        // The fees given first weren't given twice.
+        QCOMPARE(chain().accepted.size(), 4);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
+    }
+
+    // The module's process was started again during the proof and has forgotten it: nobody knows,
+    // and it isn't sent a second time.
+    void aModuleThatForgotTheProofLeavesItOpen()
+    {
+        const QString own = savings();
+        App app(*logos);
+        chain().duringProof = [this] { logos->stablecoin_module.forgets = true; };
+        chain().includeAtOnce = false;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("operation_unresolved"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
     // The note says which accounts belong together. What can't be noted isn't begun.
     void nothingIsSentWhileAnotherCopyHoldsTheNotes()
     {
         const QString own = savings();
         App app(*logos);
         const QVariantMap request = app.agreedPrivately("open", 300, 0, own);
-        const QSettings settings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI"));
-        const QDir folder = QFileInfo(settings.fileName()).absoluteDir();
-        QVERIFY(folder.mkpath(QStringLiteral(".")));
-        QLockFile other(folder.filePath(QStringLiteral("StablecoinUI.private-lock")));
-        QVERIFY(other.tryLock(0));
+        const int other = ::open((logos->stablecoin_module.book().path() + ".lock").c_str(), O_RDWR | O_CREAT, 0600);
+        QVERIFY(other >= 0 && ::flock(other, LOCK_EX | LOCK_NB) == 0);
         QCOMPARE(app.start(request), QStringLiteral("records_busy"));
         QCOMPARE(chain().accepted.size(), 0);
         QVERIFY(app.note(own).isEmpty());
-        other.unlock();
+        ::close(other);
         QCOMPARE(app.start(request), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
     }
@@ -1908,7 +1945,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!(till = app.note(own).value(QStringLiteral("till")).toString()).isEmpty() || app.state() == QStringLiteral("done"), 40000);
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 60000);
         QVERIFY(!till.isEmpty());
-        QVERIFY(app.note(own).isEmpty());
+        QTRY_VERIFY(app.note(own).isEmpty());
         // The till is the wallet's only account for stablecoins now.
         chain().hasStablecoin = false;
         chain().emptyStablecoin = { till };
@@ -2176,7 +2213,7 @@ private slots:
             // Nobody knows what it is: then the person is asked.
             App app(*logos);
             QCOMPARE(app.start(app.agreed("mint", 0, 50)), QStringLiteral("may_be_private"));
-            QVERIFY(app.backend->remember("former", { QStringLiteral("payer") }));
+            QCOMPARE(logos->stablecoin_module.book().keep("former", { "payer" }), std::string());
         }
         App app(*logos);
         // The only account with money is the one of a position from private accounts.

@@ -45,8 +45,6 @@ logos_module(
     SOURCES
         src/StablecoinUiBackend.h
         src/StablecoinUiBackend.cpp
-        src/PrivatePath.h
-        src/PrivatePath.cpp
     INCLUDE_DIRS
         src
     FIND_PACKAGES

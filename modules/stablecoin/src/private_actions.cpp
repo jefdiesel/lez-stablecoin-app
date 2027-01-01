@@ -303,16 +303,19 @@ Json Actions::preview(Json request)
     if (const auto problem = ours(request); !problem.empty()) return bad(problem);
     request.erase(PASSED);
     path::Chain chain;
+    bool made = false;
     auto problem = readChain(request, chain);
     // Trying this out takes a private account to move it to. Any will do, and nothing is noted.
     if (problem.empty() && text(request, "operation") == "hide" && chain.savings.empty()) {
         if (host_.makeAccount(false).empty()) return bad("account_not_made");
+        made = true;
         problem = readChain(request, chain);
     }
     if (problem.empty()) problem = feeForEach(chain, request);
     if (!problem.empty()) return bad(problem == "check_unanswered" ? "account_read_failed" : problem);
     const auto plan = path::plan(request, request.at("accounts"), chain);
     auto result = plan.error.empty() ? good() : bad(plan.error);
+    result["madeAccount"] = made;
     result["shortBy"] = plan.shortBy;
     result["estimatedFee"] = text(request, "estimatedFee");
     result["feeEach"] = text(request, "feeEach");
