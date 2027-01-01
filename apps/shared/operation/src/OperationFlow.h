@@ -31,6 +31,10 @@ class OperationFlow : public QObject {
     Q_OBJECT
 
 public:
+    // In the context of every step but the first: the nonces before the last one that was applied.
+    // A read that still shows the signer's is older than that step.
+    static inline const QString PASSED = QStringLiteral("passed");
+
     // `context` is the caller's own: what it needs to submit the steps, kept with the
     // record of a sent transaction.
     struct Calls {
