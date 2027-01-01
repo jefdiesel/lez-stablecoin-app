@@ -8,6 +8,8 @@
 #   liquidate <position> [<n>]   APP's rival liquidates it, into its auction n (0 if not given)
 #   bid <position> <amount> [<n>]   the rival bids stablecoins on that auction
 #   auction <position> [<n>]     the auction as the chain has it, as JSON
+#   price                        publishes the source's price anew: six hours later it is too old
+#                                to liquidate anything
 set -euo pipefail
 
 : "${REPO_014:?}" "${WORK_DIR:?}" "${APP:=a}"
@@ -21,7 +23,7 @@ export RISC0_DEV_MODE=1 LEE_WALLET_HOME_DIR="$WORK_DIR/wallet" LEE_WALLET_PASSWO
 . "$REPO_ROOT/e2e/lib/liquidation.sh"
 work="$WORK_DIR/spel" log="$WORK_DIR/spel/liquidated-$$.log" passed=0 failed=0 step_timeout=600
 
-action="$1" position="$2"
+action="$1" position="${2:-}"
 number=0
 case "$action" in
   give) ;;
@@ -29,6 +31,19 @@ case "$action" in
   *) number="${3:-0}" ;;
 esac
 FEE_PAYER="$(id_of "$APP-rival-pay")"
+if [ "$action" = price ]; then
+  oracle=(--program twap_oracle send
+    --root "$(field current_tick_account "$(example twap_oracle_pdas "$twap_oracle" "$source" key "$WINDOW_MS")")@twap_oracle"
+    --no-auto-actors --actor "$clock" --actor "$observations@twap_oracle")
+  # Two records: after more than a window, the first only replaces the one that is there.
+  for i in 1 2; do
+    tx "record the price ($i)" 0 "${oracle[@]}" -- record-tick --window-duration "$WINDOW_MS"
+    sleep 10
+  done
+  tx "publish the price" 0 "${oracle[@]}" --actor "$feed@twap_oracle" -- publish-price --window-duration "$WINDOW_MS"
+  spel_ inspect "$feed@twap_oracle" 2>"$log" | jq -c .
+  [ "$failed" = 0 ]; exit
+fi
 pdas="$(example liquidation_pdas "$liquidation" "$position" "$number")"
 auction="$(field auction "$pdas")" proceeds="$(field proceeds "$pdas")"
 case "$action" in
