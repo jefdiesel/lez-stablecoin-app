@@ -54,6 +54,7 @@ press stableOperationCancel
 step Opening with less than the minimum debt
 press stableBack
 press stableOpenPosition
+press stableFromPublic
 type stableOpenCollateral 100000000000000000000
 type stableOpenMint 5000000000000000000
 check stableOpenError :: message.indexOf("at least the protocol's minimum debt") > 0

@@ -151,6 +151,7 @@ async function openForm(app, collateral) {
   await openApp(app);
   if ((await shown(app, "stableBack")) !== null) await click(app, "stableBack");
   await click(app, "stableOpenPosition");
+  await click(app, "stableFromPublic");
   await type(app, "stableOpenCollateral", collateral);
   await waitShown(app, "stablePreview", 60000);
   const hint = await hintOf(app, "stableOpenMint");

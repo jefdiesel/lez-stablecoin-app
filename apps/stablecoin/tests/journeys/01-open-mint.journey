@@ -15,6 +15,7 @@ look empty
 step The amounts give a preview
 remember
 press stableOpenFirst
+press stableFromPublic
 check stableOpenCollateral :: visible
 type stableOpenCollateral 600000000000000000000
 check stableOpenMintMax :: enabled === true

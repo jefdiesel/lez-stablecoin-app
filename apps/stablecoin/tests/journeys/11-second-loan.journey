@@ -4,6 +4,7 @@ timeout 120000
 caughtup
 press stableBack
 press stableOpenFirst
+press stableFromPublic
 type stableOpenCollateral 300000000000000000000
 type stableOpenMint 100000000000000000000
 check stableOpenSubmit :: enabled === true

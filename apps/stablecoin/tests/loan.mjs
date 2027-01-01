@@ -149,6 +149,7 @@ const near = (actual, expected, what) => {
 test("loan: opens", async (app) => {
   const { position, before, after } = await act(app, "open", amounts.open, async () => {
     await click(app, (await backend(app, "backend.positions")).length === 0 ? "stableOpenFirst" : "stableOpenPosition");
+    await click(app, "stableFromPublic");
     await type(app, "stableOpenCollateral", String(amounts.open));
   });
   equal(position.collateral, amounts.open, "chain: collateral");

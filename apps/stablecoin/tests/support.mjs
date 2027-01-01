@@ -227,6 +227,7 @@ export async function openPosition(app, collateral, mint) {
   const known = (await backend(app, "backend.positions")).map((position) => position.ownerId);
   if ((await shown(app, "stableBack")) !== null) await click(app, "stableBack");
   await click(app, known.length === 0 ? "stableOpenFirst" : "stableOpenPosition");
+  await click(app, "stableFromPublic");
   await type(app, "stableOpenCollateral", collateral);
   if (mint) await type(app, "stableOpenMint", mint);
   await waitShown(app, "stablePreview", 60000);
