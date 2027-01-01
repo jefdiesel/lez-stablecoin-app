@@ -151,7 +151,7 @@ Item {
                     positionPage.choose("close")
                 } else if (begun.hasPosition === true) {
                     root.show("position", begun.ownerId)
-                    positionPage.choose("mint")
+                    positionPage.choose("mint", begun.stablecoinAmount)
                 } else {
                     openPage.resume(begun)
                     root.show("open")

@@ -62,8 +62,11 @@ ColumnLayout {
         return lines
     }
 
-    function choose(name) {
+    // `amount` is one the person asked for before. It stays theirs to change.
+    function choose(name, amount) {
         operation = name
+        if (amount !== undefined && !T.isZero(amount))
+            panel.take(amount)
         if (name !== "")
             Qt.callLater(function() { root.reveal(actionCard) })
     }

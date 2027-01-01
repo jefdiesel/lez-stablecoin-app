@@ -490,6 +490,16 @@ Item {
             compare(fake.started.operation, "hide")
             compare(fake.started.ownerId, "begunOwner")
         }
+        function test_what_was_not_minted_is_filled_in() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { unfinished: [{ ownerId: "riskyOwner", operation: "open", hasPosition: true, collateralAmount: "3000", stablecoinAmount: "40" }] })
+            open()
+            press("stableResume")
+            compare(shown("stableAmount").text, "40")
+            // Chosen by hand it starts empty, as before.
+            press("stableOperationCancel")
+            press("stableAction_deposit")
+            compare(shown("stableAmount").text, "")
+        }
         function test_a_position_without_its_stablecoins_can_stay_so() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { unfinished: [{ ownerId: "riskyOwner", operation: "open", hasPosition: true, collateralAmount: "3000", stablecoinAmount: "40" }] })
             open()

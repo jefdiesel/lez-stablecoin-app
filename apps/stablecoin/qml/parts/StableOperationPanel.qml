@@ -205,6 +205,7 @@ StableCard {
     }
 
     onRequestKeyChanged: { unsure = []; unread = false }
+    function take(amount) { field.set(amount) }
     onOperationChanged: { field.clear(); startError = ""; inPublic = false; payerUnread = false; renewing = false; renewClosing(true) }
 
     objectName: "stableOperation"

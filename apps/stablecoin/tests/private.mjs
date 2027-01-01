@@ -175,6 +175,27 @@ async function open(app, name) {
   const before = await settled(app);
   const begun = before.unfinished.length > 0;
   await note({ resumes: begun });
+  const rest = before.unfinished[0];
+  if (begun && rest.hasPosition) {
+    // Only its stablecoins are missing, and the app offers exactly that.
+    await shot(app, "private-unfinished");
+    await click(app, "stableResume");
+    await waitShown(app, "stableOperationSubmit");
+    await type(app, "stableAmount", rest.stablecoinAmount);
+    await waitShown(app, "stablePrivateSteps", 300000);
+    await reveal(app, "stablePrivateSteps");
+    await shot(app, `${name}-mint-steps`);
+    await click(app, "stableOperationSubmit", 300000);
+    await done(app, "mint");
+    await shot(app, `${name}-done`);
+    const now = await settled(app);
+    await note({ funds: now, positions: await backend(app, "backend.positions") });
+    equal(BigInt(now.stablecoin), BigInt(before.stablecoin) + BigInt(rest.stablecoinAmount), "the private stablecoins");
+    equal(now.unfinished.length, 0, "unfinished actions");
+    equal(chainPosition(rest.ownerId).collateral, BigInt(COLLATERAL), "chain: collateral");
+    equal(chainBalance(rest.ownerId), 0n, "chain: nothing waits on the account");
+    return rest.ownerId;
+  }
   if (begun) {
     await shot(app, "private-unfinished");
     await click(app, "stableResume");
