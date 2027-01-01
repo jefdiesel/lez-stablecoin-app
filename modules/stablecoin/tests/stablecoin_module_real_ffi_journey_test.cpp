@@ -693,6 +693,33 @@ LOGOS_TEST(a_proof_is_not_begun_above_the_fee_that_was_agreed_to) {
     }
 }
 
+// Somebody gave up on a transaction with that nonce, and it goes through during the trial.
+LOGOS_TEST(one_that_must_have_a_nonce_is_not_sent_with_another) {
+    PrivateFixture f;
+    auto request = f.funding();
+    const auto nonce = f.module.accountNonces({{"accountIds", {OWNER}}}).at("nonces").at(OWNER);
+    request["expected"] = {{"accountId", OWNER}, {"nonce", nonce}};
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("status"), json("ok"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+    request["expected"]["nonce"] = "77";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("nonce_moved"));
+    // It was looked at after the trial, and for an answer at once as well.
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_trials.size(), 2u);
+    request["submissionId"] = "one";
+    request["answerAtOnce"] = true;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("nonce_moved"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+    // In public the same.
+    const std::string one = "01000000000000000000000000000000";
+    f.state(OWNER, PROGRAM, "01" + TOKEN + COLLATERAL + one + one + "00");
+    auto withdrawal = f.position();
+    withdrawal["amount"] = 0;
+    withdrawal["userCollateralHoldingId"] = std::string(64, '6');
+    withdrawal["expected"] = {{"accountId", OWNER}, {"nonce", "77"}};
+    LOGOS_ASSERT_EQ(f.module.withdrawCollateral(withdrawal).at("error"), json("nonce_moved"));
+    LOGOS_ASSERT(f.modules.lez_core.submissions.empty());
+}
+
 LOGOS_TEST(what_cannot_be_tried_out_is_not_proven) {
     PrivateFixture f;
     f.modules.lez_core.trial = R"({"success":false,"error":"send: wallet FFI error 99"})";

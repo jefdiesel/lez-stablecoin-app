@@ -537,7 +537,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                    });
             return is_private
                 ? submitRemembered(result.value, *private_ids, payer, request, dry_run, started + READ_DEADLINE)
-                : submitPlan(result.value, program, payer, dry_run, started + READ_DEADLINE);
+                : submitPlan(result.value, program, payer, request, dry_run, started + READ_DEADLINE);
         }
         auto response = publicOk();
         if (result_key) response[result_key] = result.value;
@@ -546,8 +546,18 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
     });
 }
 
+// Whether the account still has the nonce that the caller named. The wallet takes the nonce itself
+// and says nothing of it, so this is asked as late as it can be.
+LogosMap StablecoinModuleImpl::nonceStands(const LogosMap& request) {
+    const auto expected = request.find("expected");
+    if (expected == request.end()) return publicOk();
+    const auto read = readPublicAccount(normalizeAccountId(jsonString(*expected, "accountId")));
+    if (read.at("status") != "ok") return publicError("account_read_failed");
+    return read.at("account").at("nonce") == expected->value("nonce", json()) ? publicOk() : publicError("nonce_moved");
+}
+
 LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& program,
-                                          const std::string& payer, bool dry_run,
+                                          const std::string& payer, const LogosMap& request, bool dry_run,
                                           std::chrono::steady_clock::time_point deadline) {
     const auto accounts = plan.at("accountIds").get<std::vector<std::string>>();
     const auto programs = plan.at("actorProgramIds").get<std::vector<std::string>>();
@@ -580,6 +590,8 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
         failure["reason"] = call_error.message;
         return failure;
     };
+    if (!dry_run)
+        if (const auto stands = nonceStands(request); stands.at("status") != "ok") return stands;
     if (const auto failure = send(dry_run); failure.at("status") != "ok") return failure;
     if (dry_run) return stablecoin_module::detail::dryRunResult(reply);
     const auto hash = stablecoin_module::detail::transactionId(reply);
@@ -835,6 +847,8 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
                 fee["max_fee"] = most;
         }
     }
+    if (!dry_run)
+        if (const auto stands = nonceStands(request); stands.at("status") != "ok") return stands;
     if (!dry_run && request.value("answerAtOnce", json()) == true) {
         // Reading the programs lets other calls in, and one of those can have started a proof.
         if (proving()) return publicError("wallet_busy");
@@ -955,7 +969,7 @@ LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
         const bool dry_run = input.value("dryRun", json()) == true;
         return is_private
             ? submitRemembered(plan.value, *private_ids, payer, input, dry_run, started + READ_DEADLINE)
-            : submitPlan(plan.value, "", payer, dry_run, started + READ_DEADLINE);
+            : submitPlan(plan.value, "", payer, input, dry_run, started + READ_DEADLINE);
     });
 }
 

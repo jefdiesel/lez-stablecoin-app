@@ -384,6 +384,11 @@ std::string difference(const std::string& a, const std::string& b)
 }
 std::string times(const std::string& a, int factor) { return text(amount(a) * Amount(factor)); }
 bool isZero(const std::string& value) { return amount(value) == 0; }
+bool isAmount(const std::string& value)
+{
+    // Anything that isn't one reads as 0.
+    return !value.empty() && (amount(value) != 0 || value.find_first_not_of('0') == std::string::npos);
+}
 
 std::vector<std::string> Plan::names() const
 {

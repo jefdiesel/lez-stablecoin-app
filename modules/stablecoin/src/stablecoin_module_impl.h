@@ -229,8 +229,9 @@ private:
     LogosMap moveFunds(Operation op, const LogosMap& request, std::initializer_list<const char*> accounts);
     LogosMap invoke(Operation op, const LogosMap& input, std::initializer_list<Read> reads,
                     const char* result_key = nullptr, bool submit = true);
+    LogosMap nonceStands(const LogosMap& request);
     LogosMap submitPlan(const nlohmann::json& plan, const std::string& program,
-                        const std::string& fee_payer, bool dry_run,
+                        const std::string& fee_payer, const LogosMap& request, bool dry_run,
                         std::chrono::steady_clock::time_point deadline);
     // The same with private accounts in it: run and proven on this device.
     LogosMap submitPrivatePlan(nlohmann::json plan, const std::set<std::string>& private_ids,

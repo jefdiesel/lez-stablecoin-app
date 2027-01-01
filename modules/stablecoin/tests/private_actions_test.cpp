@@ -32,6 +32,10 @@ struct Bench {
     Json answer;
     bool arrives = false, allowed = true, behind = false;
     std::function<void()> meanwhile;
+    // Right before this call is answered, once.
+    std::map<std::string, std::function<void()>> before;
+    bool receipts_told = true;
+    std::string fails;
     std::set<std::string> made;
     std::unique_ptr<actions::Actions> module;
 
@@ -100,7 +104,14 @@ struct Bench {
             return ended.count(id) ? with({{"state", "ended"}, {"result", ended[id]}}) : Json{{"status", "error"}, {"error", "submission_not_found"}};
         }
         if (meanwhile) std::exchange(meanwhile, nullptr)();
+        const auto dry = r.value("dryRun", false);
+        if (const auto first = before.find(dry ? "trial" : method); first != before.end()) {
+            const auto happens = first->second;
+            before.erase(first);
+            happens();
+        }
         if (!proofs.empty()) return {{"status", "error"}, {"error", "wallet_busy"}};
+        if (method == fails) return {{"status", "error"}, {"error", "account_read_failed"}};
         if (method == "syncPrivateAccounts") return ok;
         if (method == "accountNonces") return with({{"nonces", {{OWNER, std::to_string(nonce - (behind ? 1 : 0))}}}});
         if (method == "positionAccount")
@@ -120,6 +131,7 @@ struct Bench {
             return with({{"positions", listed}});
         }
         if (method == "previewOperation") return with({{"preview", {{"allowed", allowed}, {"violation", allowed ? "" : "undercollateralized"}}}});
+        if (method == "transactionStatus" && !receipts_told) return {{"status", "error"}, {"error", "receipt_unavailable"}};
         if (method == "transactionStatus") {
             const auto id = word(r, "transactionId");
             return with({{"transactionStatus", receipts.count(id) ? receipts[id] : "pending"}});
@@ -128,6 +140,7 @@ struct Bench {
             const auto needs = PrivatePath::isZero(PrivatePath::difference(fee, word(world.all.at(word(r, "feePayerId")), "native")));
             return needs ? with({{"setAside", fee}, {"estimatedFee", "3"}}) : Json{{"status", "error"}, {"error", "fee_payer_short"}};
         }
+        if (word(r["expected"], "nonce") != std::to_string(nonce)) return {{"status", "error"}, {"error", "nonce_moved"}};
         ++sends;
         const auto id = word(r, "submissionId");
         LOGOS_ASSERT(!id.empty());
@@ -263,6 +276,160 @@ LOGOS_TEST(a_restart_sends_nothing_twice)
         LOGOS_ASSERT_EQ(bench.finish(word(second, "actionId")), std::string("done"));
         LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("300"));
     }
+}
+
+// The person gave up on one that then goes through after all, at any moment before the next is sent.
+// The next would add the same amount again: it isn't sent.
+LOGOS_TEST(one_that_was_given_up_and_goes_through_late_is_not_followed_by_another)
+{
+    // While the start reads the chain, when the step reads the nonce, and during the trial before the proof.
+    for (const std::string moment : {"positionAccount", "trial", "accountNonces", "last"})
+    for (const char* operation : {"deposit", "withdraw"}) {
+        Bench bench;
+        LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+        // The second withdrawal is one transaction, and a second one of it looks just like the first.
+        LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("withdraw", "20")), "actionId")), std::string("done"));
+        const auto id = word(bench.begin(bench.request(operation, "100")), "actionId");
+        bench.module->next({{"actionId", id}});
+        const auto proof = bench.proofs.front();
+        bench.proofs.clear();
+        bench.restart();
+        const auto sends = bench.sends;
+        LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "state"), std::string("unknown"));
+        auto asked = bench.request(operation, "100");
+        asked["agreedFee"] = bench.module->preview(asked);
+        asked["giveUpLast"] = true;
+        const auto lands = [&] { bench.arrive(proof.step, proof.id); };
+        if (moment == "positionAccount" || moment == "trial") bench.before[moment] = lands;
+        const auto second = bench.module->start(asked);
+        std::string error = word(second, "error");
+        if (error.empty()) {
+            if (moment == "accountNonces") bench.before[moment] = lands;
+            if (moment == "last") bench.before[proof.step.method] = lands;
+            error = bench.finish(word(second, "actionId"));
+        }
+        LOGOS_ASSERT(bench.before.empty());
+        // Money that is already there for the next step changes what is next, and that is refused as well.
+        if (std::string(operation) == "withdraw" || error != "position_changed")
+            LOGOS_ASSERT_EQ(moment + " " + operation + " " + error, moment + " " + operation + " earlier_went_first");
+        LOGOS_ASSERT_EQ(bench.sends, sends);
+        // It stays so until the person begins anew, and then from what the chain shows.
+        LOGOS_ASSERT_TRUE(bench.finish(word(second, "actionId")) != "done");
+        LOGOS_ASSERT_EQ(bench.sends, sends);
+        if (std::string(operation) == "withdraw") LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("180"));
+    }
+}
+
+// It doesn't arrive, and the one in its place has its nonce.
+LOGOS_TEST(one_that_was_given_up_and_never_arrives_is_replaced)
+{
+    Bench bench;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+    const auto id = word(bench.begin(bench.request("deposit", "100")), "actionId");
+    bench.module->next({{"actionId", id}});
+    bench.proofs.clear();
+    bench.restart();
+    auto asked = bench.request("deposit", "100");
+    asked["agreedFee"] = bench.module->preview(asked);
+    asked["giveUpLast"] = true;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.module->start(asked), "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("400"));
+}
+
+// The nonce says that the last one's place is taken, and no receipt says by what.
+LOGOS_TEST(an_end_that_nobody_saw_is_not_called_done)
+{
+    for (const bool arrived : {true, false}) {
+        Bench bench;
+        LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+        bench.receipts_told = false;
+        const auto id = word(bench.begin(bench.request("deposit", "100")), "actionId");
+        std::string state;
+        for (int turns = 0; turns < 20 && state != "unsure"; ++turns) {
+            const auto now = bench.module->next({{"actionId", id}});
+            state = word(now, "state");
+            LOGOS_ASSERT_TRUE(state != "done");
+            if (bench.proofs.empty()) continue;
+            const auto step = bench.proofs.front().step;
+            if (arrived || step.name != "depositCollateral") bench.prove();
+        }
+        LOGOS_ASSERT_EQ(state, std::string("unsure"));
+        LOGOS_ASSERT(!bench.note().contains("action"));
+    }
+}
+
+// The last step of a closing failed, and nobody saw it. The position is still there, and so is the note.
+LOGOS_TEST(a_closing_that_nobody_saw_end_is_done_when_the_position_is_gone)
+{
+    for (const bool closed : {true, false}) {
+        Bench bench;
+        LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300", "100")), "actionId")), std::string("done"));
+        bench.receipts_told = false;
+        const auto id = word(bench.begin(bench.request("close", "0", "110")), "actionId");
+        std::string state;
+        for (int turns = 0; turns < 40 && (state.empty() || state == "working" || state == "waiting"); ++turns) {
+            state = word(bench.module->next({{"actionId", id}}), "state");
+            if (!bench.proofs.empty()) bench.prove();
+            // The chain as it is when that one failed.
+            const auto action = bench.note().value("action", Json::object());
+            if (!closed && action.contains("sent") && action["current"] == Json(action["steps"].size() - 1))
+                bench.world.chain.hasPosition = true;
+        }
+        LOGOS_ASSERT_EQ(state, std::string(closed ? "done" : "unsure"));
+        LOGOS_ASSERT_EQ(bench.note().empty(), closed);
+        if (!closed) LOGOS_ASSERT_EQ(word(bench.note(), "goal"), std::string("close"));
+    }
+}
+
+// The network or the notes don't answer about the last one. Then nothing is begun beside it.
+LOGOS_TEST(nothing_is_begun_while_nobody_can_say_what_the_last_one_came_to)
+{
+    for (const bool gives_up : {false, true}) {
+        Bench bench;
+        const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+        bench.module->next({{"actionId", id}});
+        bench.proofs.clear();
+        bench.restart();
+        auto asked = bench.request("open", "300");
+        asked["agreedFee"] = bench.module->preview(asked);
+        if (gives_up) asked["giveUpLast"] = true;
+        const auto kept = bench.note();
+        bench.fails = "syncPrivateAccounts";
+        LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("check_unanswered"));
+        LOGOS_ASSERT_EQ(bench.note(), kept);
+        LOGOS_ASSERT_EQ(bench.sends, 1);
+    }
+}
+
+// Another process went on with the same action meanwhile. What it wrote down about its transaction stays.
+LOGOS_TEST(a_second_process_does_not_overwrite_what_the_first_one_sent)
+{
+    Bench bench;
+    const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+    bench.before["accountNonces"] = [&] {
+        auto note = bench.note();
+        note["action"]["sent"] = {{"submissionId", "elsewhere"}, {"before", "0"}, {"sentAt", "1"}};
+        LOGOS_ASSERT_EQ(bench.book().save(OWNER, note), std::string());
+    };
+    LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "error"), std::string("records_busy"));
+    LOGOS_ASSERT_EQ(bench.sends, 0);
+    LOGOS_ASSERT_EQ(word(bench.note()["action"]["sent"], "submissionId"), std::string("elsewhere"));
+}
+
+LOGOS_TEST(an_amount_that_cannot_be_read_is_refused_and_not_taken_for_none)
+{
+    Bench bench;
+    for (const Json& wrong : {Json("1.5"), Json("1e6"), Json("-1"), Json(" 5"), Json("five"), Json(1.5), Json(-5), Json(true), Json::array(),
+                              Json("340282366920938463463374607431768211456")}) {
+        auto asked = bench.request("open", "300");
+        asked["stablecoinAmount"] = wrong;
+        LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("bad_request"));
+        LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("bad_request"));
+    }
+    auto asked = bench.request("open", "0300");
+    asked["stablecoinAmount"] = 100;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(asked), "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(bench.world.chain.debt, std::string("100"));
 }
 
 // Another transaction of the same account went first. The node goes on calling this one pending.

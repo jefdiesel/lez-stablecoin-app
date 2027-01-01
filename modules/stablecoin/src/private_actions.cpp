@@ -16,6 +16,11 @@ const std::string ACTION = "action";
 const std::string PLAIN = "plain";
 // The nonces the owner had when its last step went out.
 const std::string PASSED = "passed";
+// The nonce of a transaction the person gave up on. What is sent in its place has the same one, or
+// isn't sent.
+const std::string INSTEAD = "instead";
+// The last step's nonce is used up, and no receipt says by what.
+const std::string UNSURE = "unsure";
 const Names ASSOCIATED { path::TILL, path::COINS, path::BACK, path::CHANGE };
 // How long a receipt may come after the state it belongs to.
 constexpr long long RECEIPT_MILLISECONDS = 180000;
@@ -72,6 +77,28 @@ bool namesUnused(const Json& request)
         if (!contains(takes->second, key) && !path::isZero(text(request, key))) return true;
     return false;
 }
+// Every amount is a whole number in quotes from here on. One that can't be read would count as none.
+bool readAmounts(Json& request)
+{
+    for (const char* key : {"collateralAmount", "stablecoinAmount", "nativeAmount", "maximumBurn"}) {
+        const auto found = request.find(key);
+        if (found == request.end()) continue;
+        const auto given = found->is_number_integer() ? found->dump() : found->is_string() ? found->get<std::string>() : "-";
+        if (given.empty()) request.erase(key);
+        else if (path::isAmount(given)) request[key] = path::sum(given, "0");
+        else return false;
+    }
+    return true;
+}
+// What is out of an action, to see whether another process has changed it.
+std::string outOf(const Json& note)
+{
+    const auto action = at(note, ACTION);
+    return text(action, "id") + "\n" + at(action, "sent").dump();
+}
+// Done again from what the chain shows, these do only what is left. The others would do it twice.
+bool startsOver(const std::string& operation) { return operation == "open" || operation == "close"; }
+
 // A quarter more than was shown is the same price; beyond that the person hasn't seen it.
 bool rose(const std::string& now, const std::string& before)
 {
@@ -310,7 +337,8 @@ Json Actions::preview(Json request)
     if (busy_) return bad("operation_running");
     const Busy busy(busy_);
     const auto owner = host_.spell(text(request, "ownerId"));
-    if (owner.empty() || !contains(OPERATIONS, text(request, "operation")) || namesUnused(request)) return bad("bad_request");
+    if (owner.empty() || !contains(OPERATIONS, text(request, "operation")) || !readAmounts(request) || namesUnused(request))
+        return bad("bad_request");
     request["ownerId"] = owner;
     const auto read = host_.notes().read();
     if (!read.error.empty()) return bad(read.error);
@@ -354,7 +382,7 @@ Json Actions::start(Json request)
     if (busy_) return bad("operation_running");
     const Busy busy(busy_);
     const auto owner = host_.spell(text(request, "ownerId")), operation = text(request, "operation");
-    if (owner.empty() || !contains(OPERATIONS, operation) || namesUnused(request)) return bad("bad_request");
+    if (owner.empty() || !contains(OPERATIONS, operation) || !readAmounts(request) || namesUnused(request)) return bad("bad_request");
     const auto agreed = at(request, "agreedFee");
     request.erase("agreedFee");
     const bool giveUp = flag(request, "giveUpLast");
@@ -365,13 +393,26 @@ Json Actions::start(Json request)
 
     const auto before = host_.notes().read();
     if (!before.error.empty()) return bad(before.error);
-    Action action { owner, at(before.positions, owner) };
+    Action action { owner, at(before.positions, owner), {} };
+    action.was = outOf(action.note);
+    std::string instead;
     if (!at(action.note, ACTION).empty()) {
+        const auto last = at(action.data(), "sent");
         // One step at a time, also for somebody who starts anew: what is out may still arrive.
         const auto out = settle(action);
-        const auto state = text(out, "state");
-        // Giving up on it is safe: the next one has the same nonce, so only one of them can go through.
-        // So is starting anew when its place is taken: it can't arrive any more.
+        const auto state = text(out, "state"), error = text(out, "error");
+        // Nobody knows what became of it, so it isn't given up either.
+        if (error == "check_unanswered" || error == "records_busy") return out;
+        // It went through between the look at it and giving it up. What the person wanted in its
+        // place would come on top.
+        if (giveUp && !last.empty() && (out.is_null() || flag(out, "placeTaken")) && !startsOver(operation)) {
+            auto refusal = bad("earlier_went_first");
+            refusal["transactionId"] = text(last, "transactionId");
+            return refusal;
+        }
+        // Giving up on it is for the person to say. What is sent in its place has the same nonce, so only
+        // one of them can go through (submit). Starting anew is fine when its place is taken: it
+        // can't arrive any more.
         if (state == "working" || ((state == "waiting" || state == "unknown") && !giveUp && !flag(out, "placeTaken"))) {
             auto refusal = bad(state == "unknown" ? "operation_unresolved" : "operation_running");
             refusal["actionId"] = text(action.data(), "id");
@@ -380,6 +421,7 @@ Json Actions::start(Json request)
             refusal["transactionId"] = text(at(action.data(), "sent"), "transactionId");
             return refusal;
         }
+        if ((state == "waiting" || state == "unknown") && !flag(out, "placeTaken")) instead = text(at(action.data(), "sent"), "before");
         // What is read has to know of the last one, also when nobody knows which took its place.
         const auto passed = flag(out, "placeTaken") ? text(at(action.data(), "sent"), "before") : text(action.data(), PASSED);
         if (!passed.empty()) request[PASSED] = passed;
@@ -440,17 +482,21 @@ Json Actions::start(Json request)
     }
     action.note[ACTION] = {{"id", host_.newId()}, {"request", request}, {"steps", stepsOf(plan)},
                            {"current", 0}, {PASSED, text(request, PASSED)}};
+    if (!instead.empty()) action.data()[INSTEAD] = instead;
     // Without the note the accounts made for this couldn't be told from others later. For good is
     // who they were: closing forgets the note, and everybody can go on seeing them.
     Names own {owner};
     if (const auto till = text(action.note, path::TILL); !till.empty()) own.push_back(till);
+    bool overtaken = false;
     const auto saved = host_.notes().change([&](notes::Notes::Read& all) {
+        overtaken = outOf(at(all.positions, owner)) != action.was;
+        if (overtaken) return;
         all.positions[owner] = action.note;
         if (claims || action.note.contains(PLAIN)) return;
         for (const auto& id : own)
             if (!contains(all.former, id)) all.former.push_back(id);
     });
-    if (!saved.empty()) return bad("records_busy");
+    if (!saved.empty() || overtaken) return bad("records_busy");
     checked_[text(action.data(), "id")] = stepAt(action.data());
     return described(action, "ready");
 }
@@ -463,11 +509,24 @@ std::optional<Actions::Action> Actions::find(const std::string& id, std::string&
     error = read.error.empty() ? "action_not_found" : read.error;
     if (!read.error.empty() || id.empty()) return std::nullopt;
     for (auto note = read.positions.begin(); note != read.positions.end(); ++note)
-        if (text(at(note.value(), ACTION), "id") == id) return Action {note.key(), note.value()};
+        if (text(at(note.value(), ACTION), "id") == id) return Action {note.key(), note.value(), outOf(note.value())};
     return std::nullopt;
 }
 
-std::string Actions::save(const Action& action) const { return host_.notes().save(action.owner, action.note); }
+// Not over what another process wrote down since: that could be the trace of a transaction.
+std::string Actions::save(Action& action) const
+{
+    bool overtaken = false;
+    const auto problem = host_.notes().change([&](notes::Notes::Read& all) {
+        overtaken = outOf(at(all.positions, action.owner)) != action.was;
+        if (overtaken) return;
+        if (action.note.empty()) all.positions.erase(action.owner);
+        else all.positions[action.owner] = action.note;
+    });
+    if (!problem.empty() || overtaken) return "records_busy";
+    action.was = outOf(action.note);
+    return {};
+}
 
 Json Actions::described(Action& action, const std::string& state) const
 {
@@ -496,6 +555,8 @@ Json Actions::settle(Action& action)
         step["status"] = status;
         if (const auto id = text(sent, "transactionId"); !id.empty()) step["transactionId"] = id;
         data.erase("sent");
+        data.erase(INSTEAD);
+        data.erase(UNSURE);
     };
     if (text(sent, "transactionId").empty()) {
         const auto known = host_.call("submissionState", {{"submissionId", text(sent, "submissionId")}});
@@ -515,7 +576,7 @@ Json Actions::settle(Action& action)
         }
         // No answer, or a module that was started since, says nothing: then the nonce tells.
     }
-    bool included = false;
+    bool included = false, sure = false;
     if (const auto id = text(sent, "transactionId"); !id.empty()) {
         const auto receipt = host_.call("transactionStatus", {{"transactionId", id}});
         const auto outcome = text(receipt, "transactionStatus");
@@ -527,8 +588,10 @@ Json Actions::settle(Action& action)
             if (const auto problem = save(action); !problem.empty()) return bad("records_busy");
             return bad("transaction_reverted");
         }
-        included = outcome == "applied";
-        if (outcome == "pending") {
+        included = sure = outcome == "applied";
+        // No answer about the receipt says no more than that it isn't there yet. An embedded
+        // sequencer never has one.
+        if (!included && text(receipt, "error") != "receipt_unavailable") {
             auto waiting = described(action, "waiting");
             const auto nonces = host_.call("accountNonces", {{"accountIds", {action.owner}}});
             if (!isOk(nonces) || path::isZero(path::difference(text(at(nonces, "nonces"), action.owner), text(sent, "before"))))
@@ -556,6 +619,7 @@ Json Actions::settle(Action& action)
         // from the chain, so it shows whether it was this.
     }
     over("done");
+    if (!sure) data[UNSURE] = true;
     data[PASSED] = text(sent, "before");
     data["current"] = data.value("current", std::size_t(0)) + 1;
     return save(action).empty() ? Json() : bad("records_busy");
@@ -622,6 +686,14 @@ Json Actions::submit(Action& action, const std::string& step, const std::string&
     const auto nonces = host_.call("accountNonces", {{"accountIds", {action.owner}}});
     const auto before = text(at(nonces, "nonces"), action.owner);
     if (!isOk(nonces) || before.empty()) return again(bad("check_unanswered"));
+    // One that was given up went through after all. This would come after it, not in its place.
+    const auto instead = text(data, INSTEAD);
+    const auto late = [&]() -> Json {
+        data.erase("sent");
+        data["stopped"] = "earlier_went_first";
+        return bad(save(action).empty() ? "earlier_went_first" : "records_busy");
+    };
+    if (!instead.empty() && before != instead) return late();
     // First what will tell later whether it went through, then the transaction.
     data["sent"] = {{"submissionId", id}, {"before", before}, {"sentAt", std::to_string(host_.now())}};
     if (!save(action).empty()) {
@@ -630,6 +702,8 @@ Json Actions::submit(Action& action, const std::string& step, const std::string&
     }
     auto ask = next.request;
     ask["submissionId"] = id;
+    // Read again after the trial, which takes a while, right before it is sent.
+    ask["expected"] = {{"accountId", action.owner}, {"nonce", before}};
     if (next.proof) {
         ask["maximumFee"] = next.most;
         ask["answerAtOnce"] = true;
@@ -649,22 +723,31 @@ Json Actions::submit(Action& action, const std::string& step, const std::string&
         open["reason"] = text(result, "reason");
         return open;
     }
+    if (error == "nonce_moved" && !instead.empty()) return late();
     data.erase("sent");
     if (!save(action).empty()) return bad("records_busy");
     auto failure = result;
     if (error == "fee_rose") failure["error"] = "fees_went_up";
+    if (error == "nonce_moved") failure["error"] = "position_changed";
     return failure;
 }
 
 // The note of a position that is gone isn't needed any more.
-void Actions::finish(Action& action)
+bool Actions::finish(Action& action, bool unsure, bool& gone)
 {
     const auto operation = text(at(action.data(), "request"), "operation");
-    const bool gone = operation == "close"
-        || (operation == "hide" && text(host_.call("positionAccount", {{"ownerId", action.owner}}), "error") == "not_found");
-    if (operation != "claim") action.note.erase(GOAL);
+    gone = operation == "close" && !unsure;
+    if (operation == "hide" || (operation == "close" && unsure)) {
+        const auto read = host_.call("positionAccount", {{"ownerId", action.owner}});
+        gone = text(read, "error") == "not_found";
+        if (operation == "close" && !gone && !isOk(read)) return false;
+    }
+    // What may not have happened stays noted as begun: the chain shows whether something is left to do.
+    if (operation != "claim" && !(unsure && startsOver(operation) && !gone)) action.note.erase(GOAL);
     action.note.erase(ACTION);
-    host_.notes().save(action.owner, gone ? Json::object() : action.note);
+    if (gone) action.note = Json::object();
+    save(action);
+    return true;
 }
 
 // The module answers others while it waits for the wallet. Who asks for the same step meanwhile is
@@ -684,8 +767,11 @@ Json Actions::next(const Json& request)
     while (true) {
         const auto step = stepAt(action->data());
         if (step.empty()) {
+            const bool unsure = flag(action->data(), UNSURE), closes = text(at(action->data(), "request"), "operation") == "close";
             auto result = described(*action, "done");
-            finish(*action);
+            bool gone = false;
+            if (!finish(*action, unsure, gone)) return again(bad("check_unanswered"));
+            if (unsure && !(closes && gone)) result["state"] = "unsure";
             checked_.erase(id);
             return result;
         }
@@ -733,7 +819,8 @@ Json Actions::state(const Json& request)
     const auto out = settle(*action);
     if (!out.is_null()) return out;
     if (const auto stopped = text(action->data(), "stopped"); !stopped.empty()) return bad(stopped);
-    return described(*action, stepAt(action->data()).empty() ? "done" : "ready");
+    if (!stepAt(action->data()).empty()) return described(*action, "ready");
+    return described(*action, flag(action->data(), UNSURE) ? "unsure" : "done");
 }
 
 // ---- going on, and back ---------------------------------------------------------------------
@@ -773,7 +860,8 @@ Json Actions::dismiss(const Json& request)
     const auto owner = host_.spell(text(request, "ownerId"));
     const auto read = host_.notes().read();
     if (!read.error.empty()) return bad(read.error);
-    Action action {owner, at(read.positions, owner)};
+    Action action {owner, at(read.positions, owner), {}};
+    action.was = outOf(action.note);
     if (text(action.note, GOAL).empty()) return bad("nothing_begun");
     if (!at(action.note, ACTION).empty()) {
         settle(action);

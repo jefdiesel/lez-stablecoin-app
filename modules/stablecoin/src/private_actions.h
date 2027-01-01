@@ -62,9 +62,11 @@ private:
         std::string owner;
         Json note;
         Json& data() { return note["action"]; }
+        // What was out when it was read or last written. Another process can have gone on since.
+        std::string was;
     };
     std::optional<Action> find(const std::string& id, std::string& error) const;
-    std::string save(const Action& action) const;
+    std::string save(Action& action) const;
     std::string readChain(const Json& request, private_path::Chain& chain);
     std::string prepareAccounts(Json& request, const private_path::Chain& chain);
     std::string ours(const Json& request) const;
@@ -74,7 +76,8 @@ private:
     // What became of the step that was sent last. Empty when nothing is out.
     Json settle(Action& action);
     Json described(Action& action, const std::string& state) const;
-    void finish(Action& action);
+    // False if what became of a closing can't be read right now: then the note stays as it is.
+    bool finish(Action& action, bool unsure, bool& gone);
     Json meanwhile(const Json& request) const;
     Json positions(const Json& request);
 

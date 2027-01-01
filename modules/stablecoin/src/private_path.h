@@ -78,5 +78,7 @@ std::string sum(const std::string& a, const std::string& b);
 std::string difference(const std::string& a, const std::string& b);
 std::string times(const std::string& a, int factor);
 bool isZero(const std::string& amount);
+// A whole number, written in digits, that fits into 128 bits.
+bool isAmount(const std::string& value);
 
 }  // namespace stablecoin_module::private_path
