@@ -125,6 +125,8 @@ class StablecoinUiBackend
     // checked before the next action on the same position.
     SLOT(void stopWaiting())
     SLOT(void dismissEarlier(QString recordId))
+    // Takes "Opening isn't finished" off the page when the position stands without a debt.
+    SLOT(bool dismissUnfinished(QString ownerId))
     // Keeps a damaged file of notes under another name and goes on with what can still be
     // read of it.
     SLOT(void setRecordsAside())

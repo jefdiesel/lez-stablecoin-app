@@ -52,6 +52,8 @@ ColumnLayout {
         }
     }
 
+    // What began from private accounts goes on from there.
+    property bool resumed: false
     property bool preparing: false
     property bool starting: false
     // Minting then would make a second account for a stablecoin the user may already hold.
@@ -65,11 +67,13 @@ ColumnLayout {
         startError = ""
         ownerId = ""
         hidden = true
+        resumed = false
     }
     // Goes on with an opening that stopped, on the account it began with.
     function resume(begun) {
         reset()
         ownerId = T.clean(begun.ownerId)
+        resumed = true
         collateral.set(begun.collateralAmount)
         if (!T.isZero(begun.stablecoinAmount))
             mint.set(begun.stablecoinAmount)
@@ -155,6 +159,7 @@ ColumnLayout {
                 }
                 LogosButton {
                     objectName: "stableFromPublic"
+                    visible: !root.resumed
                     text: qsTr("From public accounts")
                     variant: root.hidden ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary
                     onClicked: root.hidden = false

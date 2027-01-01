@@ -142,6 +142,11 @@ QtObject {
                 }
                 return
             }
+            if (result.error === "wallet_cannot_sign") {
+                root.error = result.error
+                root.answered = null
+                return
+            }
             if (result.status !== "ok") {
                 root.feeNote = result.error === "estimate_unavailable"
                     ? qsTr("The first transaction gives your account a stablecoin balance. Its fee can't be estimated.")
@@ -162,6 +167,12 @@ QtObject {
             if (serial !== root.serial)
                 return
             root.estimating = false
+            // Nobody can agree to a price that isn't there. It is asked again by itself.
+            if (asked.fromPrivate === true) {
+                root.error = "account_read_failed"
+                root.answered = null
+                return
+            }
             root.tested = true
             root.feeNote = qsTr("The wallet didn't answer, so the fee is unknown.")
         })

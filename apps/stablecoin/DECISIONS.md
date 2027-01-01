@@ -313,6 +313,7 @@ Newest last. Each entry is what was decided and why.
     from private accounts, and go back to private ones. Every position has its own set: the owner,
     a *till* (public, holds stablecoins on their way to a repayment), and three private accounts
     that receive: *coins* (minted stablecoins), *back* (collateral) and *change* (unused fees).
+    Each is made when a step needs it: one that is never used counts as a gap in a restore (57).
     None is used for a second position.
 52. **The owner signs every transaction of the private way.** So its nonce alone tells of each
     whether it went through, and of two made at the same nonce only one can. What is left to do is
@@ -337,7 +338,15 @@ Newest last. Each entry is what was decided and why.
     withdrawals to *back* show as one receiver. Times and amounts are public, and with few private
     transactions on the network they can be enough to guess who it is. The Privacy page says so.
     An account that is emptied shows by the amount what it held: with Max, and for all but the last
-    account when one isn't enough. Nobody sees that this is so, but they can guess it.
+    account when one isn't enough. Nobody sees that this is so, but they can guess it. What the
+    position gets for later fees is public too, so it is one of three amounts worked out from the
+    fee alone: enough for everything including a closing, a little, or the least that will do. The
+    smaller ones show that the account that paid had little.
+    This is about the chain. The node the wallet uses sees more: for every private transaction the
+    wallet asks it, by the exact commitment, for the place of each private account's state, also
+    while a fee is worked out. The commitment was made public when that state was. So whoever runs
+    the node can tell which earlier payment is being spent, and from where it is asked. The wallet
+    also asks about all its public accounts together.
 54. **A private account pays for the last step.** When the owner pays for sending its own rest, the
     part of the fee that the network set aside and didn't use stays on it: 3,254,139 in the
     measured closing, where sending that privately costs about 5,160,000. A public transfer costs
@@ -362,11 +371,16 @@ Newest last. Each entry is what was decided and why.
     255 of each, and then one more each time, up to 13. Accounts never used are dropped from the
     last one back to the first used one, so gaps are kept, and so are the accounts of closed
     positions. An account behind a whole unused layer, 32 accounts or more in a row, isn't found.
+    The app used to cause such gaps: every start that looked at "Open a position" made an account
+    and forgot it. It now keeps the unused one for the next start (70).
 58. **A position is recognised without notes.** Its owner is a public account with its own holding
     of the collateral. What the app noted on the old device (which till, which private accounts)
     isn't on the chain in words, so after a restore these three are made anew. Nothing is lost by
     it: an opening that was cut off shows as money on a public account that can be taken back, and
-    so do stablecoins left on an old till. The note is written before anything is sent. If another
+    so do stablecoins left on an old till. Without the note the app can't tell that such an account
+    belonged to a position: the owner of an opening that was cut off before it held collateral, and
+    the owner of a closed position that somebody pays something to, look like ordinary accounts.
+    The note is written before anything is sent. If another
     copy of the app holds the notes for more than five seconds, nothing is sent and the user is told.
 59. **A wallet made or restored here asks for 7 blocks at a time.** The sequencer refuses an answer
     above 10 MiB, which 100 blocks with proofs exceed (LEZ#1059), and a single refusal ends a
@@ -398,14 +412,18 @@ Newest last. Each entry is what was decided and why.
     receipt, only that the account has moved on. Nothing is sent until the user says "I have seen
     this, go on". If another transaction was sent in between, the notice says that it can't tell
     which of the two went through. It holds for every action, public and private.
-63. **The accounts of a private position stay out of everything public.** They aren't offered as fee
+63. **The accounts of a private position stay out of everything public in this app.** They aren't offered as fee
     payer or token account, and a public action is checked for them against the chain at the click.
     A position whose owner couldn't be read isn't offered the public way until it could. One thing
     can't be known: after a restore, an old till without the app's note looks like any other public
-    account with stablecoins.
+    account with stablecoins. An opening that has had something from private accounts can't be
+    finished from public ones. The wallet has no mark for such an account, so other apps that share
+    the wallet can't know, and may pick one to pay a fee. That would name it beside another account.
+    An ordinary public account that something is moved to private from isn't kept apart.
 64. **What was agreed is what is sent.** The fee, the money for later fees and the number of
     transactions are worked out again at the click. Above a quarter more, or with one transaction
-    more, nothing is sent and the new numbers are shown. The module has the wallet try every private
+    more, nothing is sent and the new numbers are shown. Without a price on the page nothing can be
+    confirmed. The module has the wallet try every private
     step out before it is proven, because afterwards a fee that couldn't be paid looks the same as a
     transaction that got lost. A public payer must also hold the highest fee that gets signed: the
     price can rise during the minutes of a proof, and the trial doesn't check that.
@@ -442,3 +460,22 @@ Newest last. Each entry is what was decided and why.
     nothing. Another app in the same Basecamp that uses the wallet before the restart gets network
     errors: it can't read or send. The wallet's file is complete by then, and other programs, which
     start from the shared settings, can use it at once.
+70. **An account that wasn't used is used next time.** The one made for a position is kept in the
+    app's settings until something is about to be sent from it. The next start takes it if it is
+    still in the wallet, holds nothing and is in no note. Only one running copy of the app does so;
+    a second one makes its own.
+71. **A search can be made deeper.** It ends where a whole layer was never used, and says at how many
+    accounts in a row that was. Whoever misses something can go on in the same wallet before the
+    restart, two layers at a time up to 13, with the phrase again. After the restart the wallet
+    counts as a finished one and is never replaced: then its folder has to be set aside first, and
+    the phrase restored again. A restore counts as done only if the wallet has read as many blocks
+    as the chain had when it began, and its list of accounts could be read.
+72. **A wallet module that can't sign is named.** `lez_core` 0.8.1 was published in a build that signs
+    nothing in the transactions this app makes, and the fixed build has the same version. The app
+    gets an error number, or a refusal by the program, and neither says why. So where one of them
+    comes up while the fee is worked out, the app tries out the simplest transaction there is, one
+    unit of the network's token. If that is refused for more than money or the network, it says that
+    the wallet module can't sign and needs a newer version. No proof is started.
+73. **A step waits for a node that knows the last one.** Every step of the private way is signed by
+    the owner. Before the next one the app reads the owner's nonce, and until that has moved it takes
+    nothing from the same node. Otherwise an old read could have a step done again.

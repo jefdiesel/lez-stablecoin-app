@@ -215,13 +215,13 @@ struct Planner {
         const Amount best = need + feeEach * Amount(SPARE);
         const QList<QVariantMap> savings = largestFirst(NATIVE);
         const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
-        // The payer needs its own fee on top, and keeps another for the last step if it can.
-        Amount most = saved > feeEach + lastFee() ? saved - feeEach - lastFee() : 0;
-        if (have + most < need)
-            most = saved > feeEach ? saved - feeEach : 0;
-        const Amount much = std::min(best, most);
-        if (have + much < need) {
-            fail(QStringLiteral("private_native_short"), need - have - much);
+        // The payer needs its own fee on top, and keeps another for the last step if it can. The
+        // amount is public, so it is one of three and never the payer's balance less something.
+        const Amount most = saved > feeEach ? saved - feeEach : 0;
+        const Amount much = best + lastFee() <= most ? best
+            : need + feeEach * 3 - have + lastFee() <= most ? need + feeEach * 3 - have : need - have;
+        if (much > most) {
+            fail(QStringLiteral("private_native_short"), much - most);
             return;
         }
         const QList<PrivatePath::Step> rest = std::exchange(plan.steps, {});
@@ -305,6 +305,9 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain)
 {
     const QString operation = text(request, QStringLiteral("operation"));
     const QVariantMap owner = chain.funds.value(text(request, QStringLiteral("ownerId")));
+    const QVariantMap till = chain.funds.value(text(request.value(QStringLiteral("accounts")).toMap(), TILL));
+    const bool owes = chain.hasPosition && amount(chain.debt) > 0;
+    const bool locked = chain.hasPosition && amount(chain.collateral) > 0;
     if (operation == QStringLiteral("open"))
         return amount(text(request, QStringLiteral("stablecoinAmount"))) > 0 ? QStringList { COINS } : QStringList();
     if (operation == QStringLiteral("mint"))
@@ -313,15 +316,16 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain)
         return { BACK };
     if (operation == QStringLiteral("repay"))
         return { TILL };
-    if (operation == QStringLiteral("close"))
-        return { TILL, COINS, BACK, CHANGE };
-    if (operation != QStringLiteral("hide"))
+    const bool closes = operation == QStringLiteral("close");
+    if (!closes && operation != QStringLiteral("hide"))
         return {};
-    QStringList found { CHANGE, TILL };
-    if (amount(text(owner, COLLATERAL)) > 0)
+    // Only what will be used: an account that never is makes a gap for a restore.
+    QStringList found { CHANGE };
+    if (closes && owes)
+        found << TILL;
+    if ((closes && locked) || amount(text(owner, COLLATERAL)) > 0)
         found << BACK;
-    // Also those on the till, which goes with the position and not with the request.
-    if (amount(text(owner, STABLECOIN)) > 0 || request.value(QStringLiteral("assets")).toStringList().contains(STABLECOIN))
+    if ((closes && owes) || amount(text(owner, STABLECOIN)) > 0 || amount(text(till, STABLECOIN)) > 0)
         found << COINS;
     return found;
 }

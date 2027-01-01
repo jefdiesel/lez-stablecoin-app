@@ -25,6 +25,7 @@ ColumnLayout {
     // An opening or a closing that stopped partway.
     signal resumeRequested(var begun)
     signal takeBackRequested(string ownerId)
+    signal leaveRequested(string ownerId)
 
     readonly property bool busy: backend !== null && (backend.flow.state === "running" || backend.flow.state === "unknown")
     readonly property bool connected: backend !== null && backend.isWalletOpen
@@ -91,13 +92,18 @@ ColumnLayout {
             id: begun
             required property var modelData
             objectName: "stableUnfinished"
-            title: begun.modelData.operation === "close" ? qsTr("Closing isn't finished") : qsTr("Opening isn't finished")
+            readonly property bool mintLeft: begun.modelData.operation === "open" && begun.modelData.hasPosition === true
+            title: begun.modelData.operation === "close" ? qsTr("Closing isn't finished")
+                : begun.mintLeft ? qsTr("The stablecoins weren't minted") : qsTr("Opening isn't finished")
             LogosText {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.palette.textSecondary
                 text: begun.modelData.operation === "close"
                     ? qsTr("Something of position %1 is still on public accounts of yours. The app reads from the chain what is done and does the rest.").arg(T.shortId(begun.modelData.ownerId))
+                    : begun.mintLeft
+                    ? qsTr("Position %1 is open and holds its collateral. Minting the %2 stablecoins you asked for with it didn't happen.")
+                        .arg(T.shortId(begun.modelData.ownerId)).arg(T.amount(begun.modelData.stablecoinAmount))
                     : qsTr("Account %1 is ready for a position of %2 collateral. The app reads from the chain what is done and does the rest.")
                         .arg(T.shortId(begun.modelData.ownerId)).arg(T.amount(begun.modelData.collateralAmount))
             }
@@ -109,13 +115,19 @@ ColumnLayout {
                         visible: begun.modelData.operation === "open" && begun.modelData.hasPosition !== true
                         text: qsTr("Take it back")
                         onClicked: root.takeBackRequested(T.clean(begun.modelData.ownerId))
+                    },
+                    LogosButton {
+                        objectName: "stableLeaveIt"
+                        visible: begun.mintLeft
+                        text: qsTr("Leave it without")
+                        onClicked: root.leaveRequested(T.clean(begun.modelData.ownerId))
                     }
                 ]
                 rightActions: [
                     LogosButton {
                         objectName: "stableResume"
                         variant: LogosButton.Variant.Primary
-                        text: qsTr("Go on")
+                        text: begun.mintLeft ? qsTr("Mint them") : qsTr("Go on")
                         onClicked: root.resumeRequested(begun.modelData)
                     }
                 ]

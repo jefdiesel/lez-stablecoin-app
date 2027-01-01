@@ -140,13 +140,14 @@ ColumnLayout {
             }
             Repeater {
                 model: [
-                    [qsTr("Not shown"), qsTr("Which private accounts the collateral, the repaid stablecoins and the fees came from, and what they hold. One exception: if a private account is emptied, the amount shown is what it held. That happens with Max, and when one account isn't enough and the next is used too.")],
+                    [qsTr("Not shown"), qsTr("Which private accounts the collateral, the repaid stablecoins and the fees came from, and what they hold. One exception: if a private account is emptied, the amount shown is what it held. That happens with Max, and when one account isn't enough and the next is used too. If an account with little pays for the fees, the position gets less for later ones, and that shows.")],
                     [qsTr("Shown"), qsTr("That all transactions of one position belong together, from opening to closing. Each names the position's account. Repaying also names a second public account made for it.")],
                     [qsTr("Shown"), qsTr("The ID of every private account that receives something: minted stablecoins, returned collateral, unused fees. The app makes new ones for each position. Spending from them later doesn't name them.")],
                     [qsTr("Amounts and times"), qsTr("Each amount shows when it reaches the position and when it leaves. If a public account of yours moved a similar amount to private shortly before, or receives one shortly after, people can guess that the position is yours. Few people use private transactions today, which makes the guess easier. Waiting and using other amounts helps, but doesn't rule it out.")],
                     [qsTr("Without private money for fees"), qsTr("If no private account can pay a fee, the public account pays it itself. When a position closes that way, the unused part stays on its account, where anyone can see it. The app says how much and where. Sending it to a public account of yours shows that both are yours.")],
                     [qsTr("This device"), qsTr("The app keeps a note of which accounts belong to which position. The note isn't encrypted, so whoever can read your files can read it. It holds no keys.")],
-                    [qsTr("Your network node"), qsTr("It sees your internet address and which accounts the wallet asks about. Running your own node avoids that.")]
+                    [qsTr("Other apps"), qsTr("They share this wallet but not the note. If one of them pays a fee from a position's account, the two are tied together in public. Look at the fee payer there first.")],
+                    [qsTr("Your network node"), qsTr("Whoever runs it sees your internet address and all your public accounts together. For each private transaction it can also tell which earlier private payment is being spent. What is said above holds for everybody else. Running your own node avoids this.")]
                 ]
                 ColumnLayout {
                     id: line

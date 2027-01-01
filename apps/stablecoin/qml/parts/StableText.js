@@ -232,6 +232,10 @@ function explain(code, reason) {
         return qsTr("The wallet couldn't work out the fee. Most often no single private account holds enough of the network's token: one account has to hold a whole fee. Nothing was sent. Move some there on the Privacy page, or try again.")
     case "private_trial_failed":
         return qsTr("The wallet tried this step out and couldn't do it, so nothing was sent for it. Most often the private account that pays the fee holds too little. Move some of the network's token to private on the Privacy page, then continue.")
+    case "wallet_cannot_sign":
+        return qsTr("The Logos wallet module in this Basecamp can't sign this yet. Nothing was sent. It needs a newer version.")
+    case "opening_is_private":
+        return qsTr("This opening has had something from your private accounts. Finish it from there, or take it back first.")
     case "fee_rose":
         return qsTr("The fee, or the number of transactions, went up since it was shown. Nothing was sent. Look at the new numbers and confirm again.")
     case "position_is_private":

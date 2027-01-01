@@ -110,6 +110,8 @@ Item {
         function setWarningMargin(points) { return false }
         function refreshProtocol() { ++refreshed }
         function dismissFlow() { flow = {} }
+        property string left: ""
+        function dismissUnfinished(ownerId) { left = ownerId; return true }
     }
 
     QtObject {
@@ -283,6 +285,7 @@ Item {
             open()
             verify(shown("stableUnfinished"))
             press("stableResume")
+            compare(shown("stableFromPublic"), null)
             tryVerify(function() { return shown("stableOpenSubmit").enabled })
             press("stableOpenSubmit")
             compare(fake.started.ownerId, "begunOwner")
@@ -292,6 +295,27 @@ Item {
             press("stableFinishSubmit")
             compare(fake.started.operation, "hide")
             compare(fake.started.ownerId, "begunOwner")
+        }
+        function test_a_position_without_its_stablecoins_can_stay_so() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { unfinished: [{ ownerId: "riskyOwner", operation: "open", hasPosition: true, collateralAmount: "3000", stablecoinAmount: "40" }] })
+            open()
+            compare(shown("stableUnfinished").title, "The stablecoins weren't minted")
+            compare(shown("stableTakeBack"), null)
+            press("stableLeaveIt")
+            compare(fake.left, "riskyOwner")
+        }
+        // The wallet module that Logos published signs nothing, and its own words don't say so.
+        function test_a_wallet_module_that_cannot_sign_is_said_before_anything_is_sent() {
+            fake.estimate = { status: "error", error: "wallet_cannot_sign" }
+            open()
+            press("stableOpenPosition")
+            for (const way of ["stableFromPrivate", "stableFromPublic"]) {
+                press(way)
+                shown("stableOpenCollateral").text = way === "stableFromPrivate" ? "3000" : "4000"
+                tryVerify(function() { return shown("stableOpenError") !== null })
+                compare(shown("stableOpenError").message, "The Logos wallet module in this Basecamp can't sign this yet. Nothing was sent. It needs a newer version.")
+                verify(!shown("stableOpenSubmit").enabled)
+            }
         }
         function test_moving_to_private_shows_what_it_takes_first() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "openAccount", native: "0", collateral: "500", stablecoin: "" }] })

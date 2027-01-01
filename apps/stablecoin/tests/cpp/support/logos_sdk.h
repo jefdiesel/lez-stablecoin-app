@@ -53,9 +53,23 @@ struct FakeChain {
     int proofs = 0;
     // The name the last private step was given, and what became of it by now, if that is known.
     QString submissionId;
+    QStringList submissionIds;
     QVariantMap submission;
     // The wallet can't try a private transaction out, and doesn't say why.
     bool trialFails = false;
+    // It signs nothing, as the lez_core that was published first.
+    bool cannotSign = false;
+    // The program refuses what is tried out from public accounts.
+    bool trialReverts = false;
+    // For this many questions about nonces the node answers as it would have before.
+    int staleReads = 0;
+    QMap<QString, Funds> oldFunds;
+    void goStale(int questions)
+    {
+        staleReads = questions;
+        oldFunds = funds;
+        oldNonces = nonces;
+    }
     // What these accounts hold can't be read.
     QStringList unreadFunds;
     // Runs before what accounts hold is read: the wallet's new ones appear.
@@ -303,9 +317,11 @@ struct FakeStablecoinModule {
             const auto once = std::exchange(chain->beforeNote, nullptr);
             once();
         }
+        const QMap<QString, int>& seen = chain->staleReads > 0 ? chain->oldNonces : chain->nonces;
         QVariantMap nonces;
         for (const QVariant& id : request.value(QStringLiteral("accountIds")).toList())
-            nonces[id.toString()] = QString::number(chain->nonces.value(id.toString()));
+            nonces[id.toString()] = QString::number(seen.value(id.toString()));
+        if (chain->staleReads > 0) --chain->staleReads;
         return ok(QStringLiteral("nonces"), nonces);
     }
     QVariantMap previewOperation(const QVariantMap& request)
@@ -370,6 +386,11 @@ struct FakeStablecoinModule {
         for (const char* key : { "fromId", "toId", "accountId", "feePayerId", "userCollateralHoldingId", "userStablecoinHoldingId" })
             hidden = hidden || chain->funds.value(word(request, key)).hidden;
         if (request.value(QStringLiteral("dryRun")).toBool()) {
+            if (chain->cannotSign) {
+                QVariantMap result = failed(QStringLiteral("wallet_submission_failed"));
+                result[QStringLiteral("reason")] = QStringLiteral("send: wallet FFI error 99");
+                return result;
+            }
             if (chain->trialFails) return failed(QStringLiteral("wallet_submission_failed"));
             if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
             QVariantMap result = ok(QStringLiteral("estimatedFee"), QString::number(FakeChain::FEE));
@@ -378,7 +399,7 @@ struct FakeStablecoinModule {
         }
         if (chain->trialFails) return failed(QStringLiteral("private_trial_failed"));
         if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
-        chain->submissionId = word(request, "submissionId");
+        chain->submissionIds << (chain->submissionId = word(request, "submissionId"));
         if (hidden) {
             ++chain->proofs;
             if (chain->duringProof) std::exchange(chain->duringProof, nullptr)();
@@ -404,14 +425,15 @@ struct FakeStablecoinModule {
     {
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
         if (chain->beforeFunds) chain->beforeFunds();
+        const QMap<QString, FakeChain::Funds>& seen = chain->staleReads > 0 ? chain->oldFunds : chain->funds;
         QVariantList rows, unread;
         if (request.contains(QStringLiteral("accountIds"))) {
             for (const QVariant& id : request.value(QStringLiteral("accountIds")).toList()) {
                 if (chain->unreadFunds.contains(id.toString())) unread << id;
-                else rows << row(id.toString(), chain->funds.value(id.toString()));
+                else rows << row(id.toString(), seen.value(id.toString()));
             }
         } else {
-            for (auto entry = chain->funds.cbegin(); entry != chain->funds.cend(); ++entry)
+            for (auto entry = seen.cbegin(); entry != seen.cend(); ++entry)
                 if (entry.value().hidden) rows << row(entry.key(), entry.value());
         }
         QVariantMap result = ok(QStringLiteral("accounts"), rows);
@@ -479,8 +501,11 @@ struct FakeStablecoinModule {
     {
         if (chain->funds.contains(owner(request)) && word(request, "feePayerId") != QStringLiteral("payer"))
             return sendPrivately(QLatin1String(step), request, number(request, amount), error, timeout);
-        if (request.value(QStringLiteral("dryRun")).toBool())
-            return ok(QStringLiteral("estimatedFee"), QStringLiteral("5"));
+        if (request.value(QStringLiteral("dryRun")).toBool()) {
+            QVariantMap result = ok(QStringLiteral("estimatedFee"), QStringLiteral("5"));
+            result[QStringLiteral("wouldRevert")] = chain->cannotSign || chain->trialReverts;
+            return result;
+        }
         return chain->send(QLatin1String(step), owner(request), number(request, amount), error, timeout);
     }
     QVariantMap openPosition(const QVariantMap& r, logos::CallError* e = nullptr, Timeout t = Timeout()) { return send("open", r, "initialCollateralAmount", e, t); }

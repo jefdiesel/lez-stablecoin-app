@@ -28,6 +28,18 @@ async function note(entry) {
 const funds = (app) => backend(app, "backend.privateFunds");
 let previous = "";
 async function done(app, kind) {
+  // Refused before it starts, it says so at once and never begins.
+  await app.waitFor(async () => {
+    const now = await backend(app, "backend.flow");
+    if (now.kind !== kind || JSON.stringify(now) === previous) throw new Error("not started");
+  }, { timeout: 180000, interval: 500, description: `${kind} to start` }).catch(async (error) => {
+    await shot(app, `private-${kind}-refused`);
+    for (const name of ["stableHideError", "stableOpenError", "stableOperationError"]) {
+      const id = await shown(app, name);
+      if (id !== null) throw new Error(`${kind}: ${await evaluate(app, id, "message")}`);
+    }
+    throw error;
+  });
   const since = Date.now();
   let last = "";
   let flow;

@@ -155,6 +155,7 @@ Item {
                 }
             }
             onTakeBackRequested: function(ownerId) { finish.ask("hide", ownerId) }
+            onLeaveRequested: function(ownerId) { root.runtime.watch(root.backend.dismissUnfinished(ownerId), function() {}, function() {}) }
         }
         StableOpenPage {
             id: openPage

@@ -31,6 +31,11 @@ position, its collateral and debt, every amount and every time are public, and a
 one position belong together for anybody to see. An account that is emptied shows by the amount what
 it held. Matching amounts or times can give away who it is.
 
+This is what the chain shows. The network node that the wallet uses can tell more: which payment is
+being spent, and all public accounts of the wallet together. Running your own node avoids that.
+Only this app keeps a position's accounts out of public actions. Another app that uses the same
+wallet doesn't know them and may offer them to pay a fee.
+
 ## Finding positions again
 
 In a Basecamp without a wallet, "I have a recovery phrase" takes the phrase and a new password. The wallet finds
@@ -40,12 +45,18 @@ again: then the app finds the positions. The app's notes aren't
 restored: old repayment accounts then show under your public accounts on the Privacy page, if
 anything is left on them. A wallet that is already there is never replaced.
 
+The search stops where 32 accounts in a row were never used, and then says so. "Search deeper" goes
+on to 128 and then 512. If you only miss something after the restart: quit Basecamp, rename the folder
+of the wallet (the app names it when it creates a wallet), open Basecamp and restore again, this time with "Search deeper".
+Every valid phrase opens a wallet, so a wallet that seems empty can also mean another phrase.
+
 ## What it keeps on the device
 
 In plain text, in the folder `Logos` of the user's configuration folder (on macOS in
 `Library/Preferences`):
 
-- in the settings `StablecoinUI`, the warning margin and the shared wallet settings;
+- in the settings `StablecoinUI`, the warning margin, the shared wallet settings and the account made for the
+  next position;
 - in `StablecoinUI.transactions`, for each combination of wallet file, program and network, named by a
   hash of the three, a note about the transaction that isn't settled yet and about those the user stopped waiting
   for: which action, the position's account, the fee payer, the token accounts and amounts,
@@ -82,8 +93,9 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 - **The private way stops when a program is upgraded,** until this app knows the new version.
 - **One private account has to hold a whole fee.** The wallet can't add up several for it.
 - **A restore reads the whole chain, and starts over if it is interrupted.**
-- **After a restore, an old repayment account looks like any other public account.** The app can't
-  tell that it belonged to a position, so it can be offered for public actions.
+- **After a restore, some accounts of a position look like any other public account:** an old
+  repayment account, the account of an opening that was cut off before it held collateral, and that
+  of a closed position. The app can't tell, so they can be offered for public actions.
 
 ## Layout
 
@@ -103,8 +115,10 @@ nix build .#stablecoin-ui-install-portable   # for Basecamp's bundles
 nix run .#stablecoin-ui                      # the app in Basecamp's development launcher
 ```
 
-Only the root flake builds this app. It needs `lez_core` 0.8.1 at commit
-`c4a403de`: an earlier build with the same version drops actor authorization.
+Only the root flake builds this app. It needs `lez_core` 0.8.1 at commit `c4a403de` or later. The
+build of 0.8.1 that Logos published first (`55c5bda9`) has the same version number and can't sign
+what this app sends. With it you can look at positions, but every action ends before anything is
+sent, with "The Logos wallet module in this Basecamp can't sign this yet. Nothing was sent. It needs a newer version."
 
 ## Try it on a local chain
 

@@ -275,6 +275,43 @@ private slots:
         QCOMPARE(plan.steps.first().request["amount"].toString(), QString("120"));
     }
 
+    // The amount is public. With the payer's balance in it, it would tell that balance.
+    void whatThePositionGetsForFeesDoesNotFollowWhatThePayerHolds()
+    {
+        QSet<QString> seen;
+        for (int held = 0; held < 400; ++held) {
+            World world;
+            world.add("savings", true, QByteArray::number(held).constData(), "500", {});
+            const Plan plan = PrivatePath::plan(ask("open", "300"), world.accounts, world.chain);
+            if (plan.error.isEmpty())
+                seen << plan.steps.first().request["amount"].toString();
+            else
+                QCOMPARE(plan.error, QString("private_native_short"));
+        }
+        QCOMPARE(seen.size(), 3);
+    }
+
+    // An account that is made and never used is one a restore counts as the end.
+    void makesOnlyTheAccountsItUses()
+    {
+        World world;
+        world.add(OWNER, false, "500", "300", {});
+        QCOMPARE(PrivatePath::accountsFor(ask("hide"), world.chain), (QStringList { PrivatePath::CHANGE, PrivatePath::BACK }));
+        world.chain.hasPosition = true;
+        world.chain.collateral = "300";
+        world.chain.debt = "0";
+        world.add(OWNER, false, "500", "0", {});
+        QCOMPARE(PrivatePath::accountsFor(ask("close"), world.chain), (QStringList { PrivatePath::CHANGE, PrivatePath::BACK }));
+        world.chain.debt = "5";
+        QCOMPARE(PrivatePath::accountsFor(ask("close"), world.chain).size(), 4);
+        // Stablecoins left on the account repayments go through.
+        QVariantMap request = ask("hide");
+        request["accounts"] = QVariantMap { { PrivatePath::TILL, "till" } };
+        world.add(OWNER, false, "500", "0", {});
+        world.add("till", false, "0", {}, "7");
+        QCOMPARE(PrivatePath::accountsFor(request, world.chain), (QStringList { PrivatePath::CHANGE, PrivatePath::COINS }));
+    }
+
     void amountsUpToTheLargest()
     {
         const QString largest = "340282366920938463463374607431768211455";

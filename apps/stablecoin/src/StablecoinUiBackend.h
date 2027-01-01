@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 
+#include <QLockFile>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -68,6 +69,7 @@ public slots:
     void dismissFlow() override;
     void stopWaiting() override;
     void dismissEarlier(QString recordId) override;
+    bool dismissUnfinished(QString ownerId) override;
     void setRecordsAside() override;
 
 private:
@@ -117,6 +119,8 @@ private:
     // False when it isn't kept, for example because another copy of the app holds the notes.
     bool saveNote(const QString& ownerId, const QVariantMap& note);
     void forgetNote(const QString& ownerId);
+    QVariantMap accountsOf(const QString& ownerId) const;
+    bool walletCannotSign(const QString& ownerId);
     QStringList privateSide() const;
     void keepApart();
     // Why this public action would show that private accounts are behind a position, or empty.
@@ -155,6 +159,11 @@ private:
     QString m_flowWallet;
     // Created for a new position but not used yet.
     QString m_unusedOwner;
+    // It is also kept on disk, so that an app that is opened again and again doesn't leave a row of
+    // unused accounts that a restore stops at. Only the copy of the app that holds this does so.
+    std::unique_ptr<QLockFile> m_unusedLock;
+    QString savedOwner();
+    bool saveOwner(const QString& ownerId);
     // Of positions from private accounts, as last read; and what the wallet calls accounts.
     QStringList m_privateOwners;
     QMap<QString, QString> m_walletIds;

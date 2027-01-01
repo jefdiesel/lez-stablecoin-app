@@ -251,6 +251,16 @@ QVariantMap tokenResult(QVariantMap result)
     return result;
 }
 
+// lez_core 0.8.1 as it was first published signs nothing, and gives no version or reason to tell
+// it by. In a trial that shows as a refusal by the program, or as the wallet's error 99. Only for
+// the plainest transaction does either mean that and nothing else.
+bool cannotSign(const QVariantMap& trial)
+{
+    static const QRegularExpression internal(QStringLiteral("wallet FFI error 99\\b"));
+    return trial.value(QStringLiteral("wouldRevert")).toBool() || text(trial, "error") == QStringLiteral("would_revert")
+        || text(trial, "reason").contains(internal);
+}
+
 // Leaves the app usable meanwhile.
 void pause(int milliseconds)
 {
@@ -261,6 +271,8 @@ void pause(int milliseconds)
 
 const QString PRIVATE = QStringLiteral("fromPrivate");
 const QString GOAL = QStringLiteral("goal");
+// Of an ordinary public account that something was moved from: nothing keeps it apart.
+const QString PLAIN = QStringLiteral("plain");
 
 } // namespace
 
@@ -309,7 +321,7 @@ void StablecoinUiBackend::onContextReady()
         if (text(flow, "kind") == QStringLiteral("open") && text(flow, "state") == QStringLiteral("failed")
             && flow.value(QStringLiteral("current")).toInt() == 0 && !maybeUsed.contains(text(flow, "error"))
             && text(flow.value(QStringLiteral("steps")).toList().value(0).toMap(), "status") == QStringLiteral("failed"))
-            m_unusedOwner = text(flow, "ownerId");
+            saveOwner(m_unusedOwner = text(flow, "ownerId"));
     });
     connect(m_flow.get(), &OperationFlow::settled, this,
             [this](const QString& ownerId, const QVariantMap& nonces) {
@@ -896,12 +908,63 @@ QString StablecoinUiBackend::prepareOwner()
     for (const QVariant& position : positions())
         if (text(position.toMap(), "ownerId") == m_unusedOwner)
             m_unusedOwner.clear();
+    if (m_unusedOwner.isEmpty())
+        m_unusedOwner = savedOwner();
     if (m_unusedOwner.isEmpty()) {
         const QString created = m_walletController->createAccount(true);
         if (!created.isEmpty())
-            m_unusedOwner = m_logos->lez_core.account_id_to_base58(created);
+            saveOwner(m_unusedOwner = m_logos->lez_core.account_id_to_base58(created));
     }
     return m_unusedOwner;
+}
+
+// An account an earlier run of the app made and never used.
+QString StablecoinUiBackend::savedOwner()
+{
+    if (m_recordKey.isEmpty())
+        return {};
+    if (!m_unusedLock) {
+        const QDir folder = QFileInfo(settings().fileName()).absoluteDir();
+        folder.mkpath(QStringLiteral("."));
+        auto lock = std::make_unique<QLockFile>(folder.filePath(QStringLiteral("StablecoinUI.unused-lock")));
+        // Only the end of the process that holds it frees it, not its age.
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock(0))
+            return {};
+        m_unusedLock = std::move(lock);
+    }
+    const QString owner = settings().value(QStringLiteral("unused/") + m_recordKey).toString();
+    if (owner.isEmpty() || positionNotes().contains(owner) || privateSide().contains(owner))
+        return {};
+    for (const QVariant& position : positions())
+        if (text(position.toMap(), "ownerId") == owner)
+            return {};
+    // Still in this wallet, and nothing was ever done with it, whoever did it.
+    const QVariantMap read = answered(m_logos->stablecoin_module.accountFunds(
+        { { QStringLiteral("accountIds"), QVariantList { owner } } }));
+    const QVariantMap row = read.value(QStringLiteral("accounts")).toList().value(0).toMap();
+    const QString id = m_logos->lez_core.account_id_from_base58(owner);
+    const WalletAccountModel* accounts = accountModel();
+    bool held = false;
+    for (int at = 0; at < accounts->rowCount(); ++at) {
+        const QString named = accounts->data(accounts->index(at), WalletAccountModel::AddressRole).toString();
+        held = held || named == owner || named.compare(id, Qt::CaseInsensitive) == 0;
+    }
+    const bool untouched = text(read, "status") == QStringLiteral("ok")
+        && read.value(QStringLiteral("unreadAccounts")).toList().isEmpty()
+        && text(row, "accountId") == owner && !isPositive(text(row, "native"))
+        && row.value(QStringLiteral("canHold")).toBool();
+    return held && untouched ? owner : QString();
+}
+
+bool StablecoinUiBackend::saveOwner(const QString& ownerId)
+{
+    if (m_recordKey.isEmpty() || !m_unusedLock)
+        return true;
+    QSettings saved = settings();
+    saved.setValue(QStringLiteral("unused/") + m_recordKey, ownerId);
+    saved.sync();
+    return saved.status() == QSettings::NoError;
 }
 
 QVariantMap StablecoinUiBackend::previewOperation(QVariantMap request)
@@ -1056,6 +1119,28 @@ QVariantMap StablecoinUiBackend::submitStep(const QString& step, QVariantMap& re
     return submissionResult(result, error);
 }
 
+// The simplest transaction there is, tried out: one unit from the fee payer. If even that is
+// refused for more than money or the network, the wallet module doesn't sign.
+bool StablecoinUiBackend::walletCannotSign(const QString& ownerId)
+{
+    const QString payer = m_logos->lez_core.account_id_to_base58(feePayer());
+    QString to = ownerId;
+    const WalletAccountModel* accounts = accountModel();
+    for (int row = 0; to == payer && row < accounts->rowCount(); ++row) {
+        const QModelIndex account = accounts->index(row);
+        if (accounts->data(account, WalletAccountModel::IsPublicRole).toBool())
+            to = m_logos->lez_core.account_id_to_base58(accounts->data(account, WalletAccountModel::AddressRole).toString());
+    }
+    if (payer.isEmpty() || to.isEmpty() || to == payer)
+        return false;
+    return cannotSign(m_logos->stablecoin_module.transferFunds(
+        { { QStringLiteral("asset"), QStringLiteral("native") }, { QStringLiteral("fromId"), payer },
+          { QStringLiteral("toId"), to }, { QStringLiteral("amount"), QStringLiteral("1") },
+          { QStringLiteral("signerId"), payer }, { QStringLiteral("feePayerId"), payer },
+          { QStringLiteral("dryRun"), true } },
+        nullptr, Timeout(SUBMIT_TIMEOUT_MILLISECONDS)));
+}
+
 QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
 {
     if (request.value(PRIVATE).toBool())
@@ -1069,7 +1154,8 @@ QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
         return errorResult(QStringLiteral("bad_request"));
     // token_module has no dry run, so the holding's own fee can't be estimated.
     if (steps.first() == QStringLiteral("holding"))
-        return errorResult(QStringLiteral("estimate_unavailable"));
+        return errorResult(walletCannotSign(text(request, "ownerId")) ? QStringLiteral("wallet_cannot_sign")
+                                                                      : QStringLiteral("estimate_unavailable"));
     QVariantMap trial = withSettings(request);
     trial[QStringLiteral("feePayerId")] = feePayer();
     trial[QStringLiteral("dryRun")] = true;
@@ -1077,6 +1163,9 @@ QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
     // A trial sends nothing, so without an answer there is nothing to be unsure about.
     if (text(result, "status").isEmpty() || text(result, "error") == QStringLiteral("submission_unknown"))
         return errorResult(QStringLiteral("account_read_failed"));
+    // Without a signature the program refuses it, as it would for a reason of its own.
+    if (cannotSign(result) && walletCannotSign(text(request, "ownerId")))
+        return errorResult(QStringLiteral("wallet_cannot_sign"));
     result[QStringLiteral("transactions")] = QString::number(steps.size());
     return result;
 }
@@ -1166,12 +1255,19 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     QStringList steps;
     if (hidden) {
         PrivatePath::Chain chain;
+        request[QStringLiteral("accounts")] = accountsOf(owner);
         QString problem = readChain(request, chain);
         if (problem.isEmpty())
             problem = prepareAccounts(request, chain);
         // The accounts made just now have to be read as well.
         if (problem.isEmpty())
             problem = readChain(request, chain);
+        if (problem.isEmpty()) {
+            const QVariantMap made = request.value(QStringLiteral("accounts")).toMap();
+            for (const QString& which : PrivatePath::accountsFor(request, chain))
+                if (!made.contains(which))
+                    problem = QStringLiteral("position_changed");
+        }
         if (problem.isEmpty())
             problem = feeForEach(chain, request);
         if (!problem.isEmpty())
@@ -1189,7 +1285,8 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         const auto rose = [](const QString& now, const QString& before) {
             return !PrivatePath::isZero(PrivatePath::difference(PrivatePath::times(now, 4), PrivatePath::times(before, 5)));
         };
-        if (!agreedFee.isEmpty()
+        // Without a price on the page nobody has agreed to one.
+        if (!plan.steps.isEmpty()
             && (rose(text(request, "estimatedFee"), text(agreedFee, "estimatedFee"))
                 || rose(setAside(plan), text(agreedFee, "setAside"))
                 || plan.steps.size() > text(agreedFee, "transactions").toInt())) {
@@ -1254,10 +1351,17 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         if (!problem.isEmpty())
             return errorResult(problem);
     }
-    if (owner == m_unusedOwner)
+    if (owner == m_unusedOwner) {
+        // Before anything is sent: no later run may take it for unused.
+        if (!saveOwner({}))
+            return errorResult(QStringLiteral("records_busy"));
         m_unusedOwner.clear();
+    }
     if (hidden) {
+        const bool plain = positionNotes().value(owner).toMap().contains(PLAIN);
         QVariantMap note = request.value(QStringLiteral("accounts")).toMap();
+        if (plain && besides)
+            note[PLAIN] = true;
         for (const char* key : { "collateralAmount", "stablecoinAmount" })
             note[QLatin1String(key)] = text(request, key);
         note[GOAL] = text(request, "operation");
@@ -1314,6 +1418,8 @@ QStringList StablecoinUiBackend::privateSide() const
     QStringList found = m_privateOwners;
     const QVariantMap notes = positionNotes();
     for (auto note = notes.cbegin(); note != notes.cend(); ++note) {
+        if (note.value().toMap().contains(PLAIN))
+            continue;
         found << note.key();
         if (const QString till = text(note.value().toMap(), "till"); !till.isEmpty())
             found << till;
@@ -1346,6 +1452,17 @@ QString StablecoinUiBackend::tiedToPrivate(const QVariantMap& request, const QSt
     for (const auto& [id, why] : std::as_const(parts))
         if (apart.contains(id))
             return why;
+    // An opening that has had something from private accounts isn't finished from public ones.
+    const QString owner = text(request, "ownerId");
+    if (text(request, "operation") == QStringLiteral("open") && apart.contains(owner)) {
+        const QVariantMap read = answered(m_logos->stablecoin_module.accountFunds(
+            { { QStringLiteral("accountIds"), QVariantList { owner } } }));
+        const QVariantMap row = read.value(QStringLiteral("accounts")).toList().value(0).toMap();
+        if (text(read, "status") != QStringLiteral("ok") || text(row, "accountId") != owner)
+            return QStringLiteral("account_read_failed");
+        if (isPositive(text(row, "native")) || !row.value(QStringLiteral("canHold")).toBool())
+            return QStringLiteral("opening_is_private");
+    }
     // Without the app's notes a position from private accounts is known by the collateral account
     // its owner has. Read now, and not taken from what the page knew.
     QVariantList owners;
@@ -1369,6 +1486,27 @@ QString StablecoinUiBackend::tiedToPrivate(const QVariantMap& request, const QSt
 
 void StablecoinUiBackend::forgetNote(const QString& ownerId) { saveNote(ownerId, {}); }
 
+// Of a position that is open, but without the stablecoins that were asked for with it.
+bool StablecoinUiBackend::dismissUnfinished(QString ownerId)
+{
+    QVariantMap note = positionNotes().value(ownerId).toMap();
+    if (m_flow->isRunning() || m_flow->isUnknown() || note.remove(GOAL) == 0 || !saveNote(ownerId, note))
+        return false;
+    refreshProtocol();
+    return true;
+}
+
+// The accounts the app made for a position.
+QVariantMap StablecoinUiBackend::accountsOf(const QString& ownerId) const
+{
+    const QVariantMap note = positionNotes().value(ownerId).toMap();
+    QVariantMap accounts;
+    for (const QString& which : { PrivatePath::TILL, PrivatePath::COINS, PrivatePath::BACK, PrivatePath::CHANGE })
+        if (!text(note, which.toLatin1().constData()).isEmpty())
+            accounts[which] = note.value(which);
+    return accounts;
+}
+
 QString StablecoinUiBackend::readChain(const QVariantMap& request, PrivatePath::Chain& chain)
 {
     auto& module = m_logos->stablecoin_module;
@@ -1378,6 +1516,14 @@ QString StablecoinUiBackend::readChain(const QVariantMap& request, PrivatePath::
     if (text(synced, "status") != QStringLiteral("ok"))
         return QStringLiteral("check_unanswered");
     const QString owner = text(request, "ownerId");
+    // The owner signs every step. A node that doesn't know of the last one yet would have it done again.
+    if (const QVariantMap passed = request.value(OperationFlow::PASSED).toMap(); passed.contains(owner)) {
+        const QVariantMap nonces = answered(module.accountNonces({ { QStringLiteral("accountIds"), QVariantList { owner } } }));
+        if (text(nonces, "status") != QStringLiteral("ok")
+            || PrivatePath::isZero(PrivatePath::difference(text(nonces.value(QStringLiteral("nonces")).toMap(), owner.toLatin1().constData()),
+                                                           text(passed, owner.toLatin1().constData()))))
+            return QStringLiteral("check_unanswered");
+    }
     const QVariantMap read = answered(module.positionAccount({ { QStringLiteral("ownerId"), owner } }));
     chain.hasPosition = text(read, "status") == QStringLiteral("ok");
     if (!chain.hasPosition && text(read, "error") != QStringLiteral("not_found"))
@@ -1406,10 +1552,12 @@ QString StablecoinUiBackend::prepareAccounts(QVariantMap& request, const Private
 {
     const QString owner = text(request, "ownerId");
     QVariantMap note = positionNotes().value(owner).toMap();
-    QVariantMap accounts;
-    for (const QString& which : { PrivatePath::TILL, PrivatePath::COINS, PrivatePath::BACK, PrivatePath::CHANGE })
-        if (!text(note, which.toLatin1().constData()).isEmpty())
-            accounts[which] = note.value(which);
+    QVariantMap accounts = accountsOf(owner);
+    // An ordinary public account that something is moved from stays one.
+    if (text(request, "operation") != QStringLiteral("hide"))
+        note.remove(PLAIN);
+    else if (note.isEmpty() && !chain.hasPosition && !m_privateOwners.contains(owner))
+        note[PLAIN] = true;
     for (const QString& which : PrivatePath::accountsFor(request, chain)) {
         if (accounts.contains(which))
             continue;
@@ -1455,6 +1603,8 @@ QString StablecoinUiBackend::feeForEach(const PrivatePath::Chain& chain, QVarian
               { QStringLiteral("signerId"), owner }, { QStringLiteral("feePayerId"), from },
               { QStringLiteral("dryRun"), true } },
             nullptr, Timeout(SUBMIT_TIMEOUT_MILLISECONDS));
+        if (cannotSign(tried))
+            return QStringLiteral("wallet_cannot_sign");
         if (text(tried, "status") != QStringLiteral("ok")) {
             if (text(tried, "error") != QStringLiteral("fee_payer_short"))
                 problem = QStringLiteral("private_estimate_failed");
@@ -1481,18 +1631,13 @@ QVariantMap StablecoinUiBackend::estimatePrivately(QVariantMap request)
     if (text(question, "operation") == QStringLiteral("repay"))
         request[QStringLiteral("maximumBurn")] = text(question, "stablecoinAmount");
     // Accounts that don't exist yet count as empty.
-    request[QStringLiteral("accounts")] = [&] {
-        QVariantMap known = positionNotes().value(text(request, "ownerId")).toMap();
-        for (const char* key : { "goal", "collateralAmount", "stablecoinAmount" })
-            known.remove(QLatin1String(key));
-        return known;
-    }();
+    request[QStringLiteral("accounts")] = accountsOf(text(request, "ownerId"));
     PrivatePath::Chain chain;
     QString problem = readChain(request, chain);
-    // Trying this out takes an account to move it to.
-    if (problem.isEmpty() && text(request, "operation") == QStringLiteral("hide")) {
-        if (const QString refused = prepareAccounts(request, chain); !refused.isEmpty())
-            return errorResult(refused);
+    // Trying this out takes a private account to move it to. Any will do, and nothing is noted.
+    if (problem.isEmpty() && text(request, "operation") == QStringLiteral("hide") && chain.savings.isEmpty()) {
+        if (m_walletController->createAccount(false).isEmpty())
+            return errorResult(QStringLiteral("account_not_made"));
         problem = readChain(request, chain);
     }
     if (problem.isEmpty())
@@ -1665,8 +1810,12 @@ void StablecoinUiBackend::readPrivateFunds()
     };
     QStringList withPosition;
     const QVariantList listed = positions();
-    for (const QVariant& position : listed)
+    QStringList indebted;
+    for (const QVariant& position : listed) {
         withPosition << text(position.toMap(), "ownerId");
+        if (!PrivatePath::isZero(text(position.toMap(), "normalizedDebtAmount")))
+            indebted << withPosition.last();
+    }
     QMap<QString, QVariantMap> rows;
     for (const QVariant& entry : open.value(QStringLiteral("accounts")).toList())
         rows[text(entry.toMap(), "accountId")] = entry.toMap();
@@ -1685,6 +1834,10 @@ void StablecoinUiBackend::readPrivateFunds()
             if (const QString coins = text(rows.value(text(begun, "till")), "stablecoin"); !PrivatePath::isZero(coins))
                 waitingCoins[note.key()] = coins;
         }
+        // Open, and nothing else was asked for or the debt is there.
+        if (stands && goal == QStringLiteral("open")
+            && (PrivatePath::isZero(text(begun, "stablecoinAmount")) || indebted.contains(note.key())))
+            continue;
         if ((goal != QStringLiteral("open") && goal != QStringLiteral("close"))
             || (!stands && isEmpty(rows.value(note.key())) && isEmpty(rows.value(text(begun, "till")))))
             continue;
