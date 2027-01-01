@@ -117,6 +117,21 @@ A withdrawal request can use these fields.
 }
 ```
 
+### Private accounts
+
+A position belongs to a public account, so that anybody can liquidate it. These methods bring tokens there from private accounts and back, so that the position isn't tied to the other accounts of its owner.
+
+| Method | Request fields | Result |
+| --- | --- | --- |
+| `accountFunds` | none, or `accountIds` | `accounts`: what the wallet's private accounts hold of the network token, the collateral and the stablecoin; with `accountIds`, what those accounts hold, public or private. Private ones are as the wallet last synced them. |
+| `syncPrivateAccounts` | | Reads the blocks since the last sync, so that private accounts are current. |
+| `prepareHolding` | `accountId`, `asset`, `feePayerId` | Lets the account hold `collateral` or `stablecoin`. |
+| `transferFunds` | `fromId`, `toId`, `asset`, `amount`, `signerId`, `feePayerId` | Sends `native`, `collateral` or `stablecoin`. |
+
+`generateDebt` and `withdrawCollateral` also take a private account as the destination, and a private account can be the `feePayerId` of a transaction that is proven.
+
+When a private account takes part, the wallet makes the proof on this device. That takes minutes, and it runs only programs whose image the module knows (`program_not_the_pinned_one`). On the chain, a private account that sends or pays is not named and one that receives is. Amounts, times and public accounts are always shown. Every private way transaction of the stablecoin app is signed by the position's own account, so that its nonce alone says whether it went through.
+
 ### Maintenance and administration
 
 `accrueStabilityFee(callerId, feePayerId)`, `updateRedemptionRate(callerId, feePayerId)` and `refreshGlobals(callerId, feePayerId)` use the engine as an unsigned root actor. The first argument remains for compatibility. A strict rate update requires `canSubmit`. The engine validates the producer's reply during execution.
