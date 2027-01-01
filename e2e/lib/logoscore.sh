@@ -78,11 +78,29 @@ ctl() { "$LOGOSCTL" --config-dir "$work/session" "$@"; }
 # logoscore_start [VAR=value...]: starts the daemon with VARs in its environment, loads
 # lez_core and the module, and opens lez_core on a copy of the wallet, synced to the chain.
 logoscore_start() {
-  local wallet_copy="$work/lez-wallet" out height
-  cp -R "$LEE_WALLET_HOME_DIR" "$wallet_copy"
+  cp -R "$LEE_WALLET_HOME_DIR" "$work/lez-wallet"
   mkdir -p "$work/session/modules"
   cp -R "$modules_dir/." "$work/session/modules/"
-  env "$@" "$LOGOSCTL" --config-dir "$work/session" -D -d >"$log" 2>&1 \
+  logoscore_env=("$@")
+  logoscore_open
+}
+
+# logoscore_kill: the daemon and its modules end at once, as in a power cut. Nothing is saved.
+logoscore_kill() {
+  # Every one of them has the session's folder, which only this run uses, in its command line.
+  pgrep -f -- "$work/session" | xargs kill -KILL 2>/dev/null || true
+  for _ in $(seq 20); do
+    pgrep -f -- "$work/session" >/dev/null || return 0
+    sleep 0.5
+  done
+  echo "the daemon is still running" >&2
+  exit 1
+}
+
+# logoscore_open: starts the daemon as logoscore_start did, on the same session and wallet copy.
+logoscore_open() {
+  local wallet_copy="$work/lez-wallet" out height
+  env ${logoscore_env[@]+"${logoscore_env[@]}"} "$LOGOSCTL" --config-dir "$work/session" -D -d >"$log" 2>&1 \
     || { cat "$log" >&2; echo "logoscore didn't start" >&2; exit 1; }
   daemon_started=1
   ctl module load lez_core >"$log" 2>&1 && ctl module load "$logoscore_module" >>"$log" 2>&1 \

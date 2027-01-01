@@ -220,6 +220,11 @@ COMPONENTS = [
     e2e("token-module"),
     e2e("oracle-module"),
     e2e("stablecoin-module", "scripts/deploy-stablecoin.sh"),
+    e2e(
+        "stablecoin-module-private",
+        "scripts/deploy-stablecoin.sh",
+        label="logoscore → stablecoin_module (private)",
+    ),
     {
         "kind": "single",
         "name": "integration",
