@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -14,18 +15,31 @@
 #include <QTcpSocket>
 #include <QTimer>
 
+#include <utility>
+
 namespace {
 const QString PATH_START = QStringLiteral("/logos-restore-");
 constexpr int LARGEST_REQUEST = 64 * 1024;
 constexpr int LONGEST_PAUSE = 8000;
 
 // All that LEZ's restore_keys asks a sequencer.
-bool isRead(const QByteArray& body)
+bool isRead(const QString& method)
 {
     static const QSet<QString> reads { QStringLiteral("getLastBlockId"), QStringLiteral("getBlock"),
                                        QStringLiteral("getBlockRange"), QStringLiteral("getAccount"),
                                        QStringLiteral("getPublications") };
-    return reads.contains(QJsonDocument::fromJson(body).object().value(QStringLiteral("method")).toString());
+    return reads.contains(method);
+}
+
+// Ours in a question ahead. The answer repeats it before the blocks, and the wallet's goes there.
+const QByteArray AHEAD_ID = QByteArrayLiteral("\"id\":7700770");
+constexpr int AHEAD_NUMBER = 7700770;
+constexpr int START = 200;
+
+// Anything but these will be the same next time.
+bool worthAskingAgain(int status)
+{
+    return status < 300 || status >= 500 || status == 408 || status == 429;
 }
 
 QByteArray header(const QByteArray& head, const QByteArray& name)
@@ -41,8 +55,22 @@ struct RestoreRelay::Request {
     QPointer<QTcpSocket> socket;
     QByteArray body;
     QByteArray authorization;
+    QString method;
+    // For getBlockRange.
+    QByteArray id;
+    qint64 first = 0;
+    qint64 last = 0;
     QElapsedTimer since;
     int pause = 0;
+};
+
+struct RestoreRelay::Ahead {
+    qint64 first = 0;
+    qint64 last = 0;
+    QByteArray answer;
+    int pause = 0;
+    // The wallet, when it is here before the blocks are.
+    std::shared_ptr<Request> waiting;
 };
 
 RestoreRelay::RestoreRelay(QUrl node, QObject* parent)
@@ -80,6 +108,9 @@ void RestoreRelay::stop()
     // Open connections belong to the server, and the questions on the way to the network.
     m_network.reset();
     m_server.reset();
+    forgetAhead();
+    m_lastBlock = 0;
+    m_asking = 0;
 }
 
 QString RestoreRelay::address() const
@@ -119,9 +150,131 @@ void RestoreRelay::read(QTcpSocket* socket)
     request->authorization = header(head, "authorization");
     request->pause = firstPauseMilliseconds;
     request->since.start();
-    if (!isRead(request->body))
+    const QJsonObject question = QJsonDocument::fromJson(request->body).object();
+    request->method = question.value(QStringLiteral("method")).toString();
+    if (!isRead(request->method))
         return answer(socket, 403, {});
+    if (request->method == QStringLiteral("getBlockRange")) {
+        const QJsonArray range = question.value(QStringLiteral("params")).toArray();
+        request->id = QByteArray::number(question.value(QStringLiteral("id")).toInteger(-1));
+        request->first = range.at(0).toInteger();
+        request->last = range.at(1).toInteger();
+        if (range.size() == 2 && request->id != "-1" && request->first > 0 && request->last >= request->first) {
+            if (answerFromAhead(request))
+                return readAhead();
+            // The start of a search, or not what was expected.
+            forgetAhead();
+            m_authorization = request->authorization;
+            m_blocksEach = request->last - request->first + 1;
+            m_nextBlock = request->last + 1;
+            readAhead();
+        }
+    }
     ask(request);
+}
+
+bool RestoreRelay::answerFromAhead(const std::shared_ptr<Request>& request)
+{
+    const auto found = m_ahead.find(request->first);
+    if (found == m_ahead.end() || found->second->last != request->last || found->second->waiting
+        || request->authorization != m_authorization)
+        return false;
+    const std::shared_ptr<Ahead> ahead = found->second;
+    if (!ahead->answer.isEmpty()) {
+        m_ahead.erase(found);
+        m_held -= ahead->answer.size();
+        answer(request->socket, 200, ahead->answer.replace(ahead->answer.indexOf(AHEAD_ID), AHEAD_ID.size(),
+                                                           "\"id\":" + request->id));
+        return true;
+    }
+    ahead->waiting = request;
+    QTimer::singleShot(patienceMilliseconds, request->socket, [request] { answer(request->socket, 504, {}); });
+    return true;
+}
+
+bool RestoreRelay::wanted(const std::shared_ptr<Ahead>& ahead)
+{
+    const auto entry = m_ahead.find(ahead->first);
+    if (entry != m_ahead.end() && entry->second == ahead)
+        return true;
+    --m_asking;
+    readAhead();
+    return false;
+}
+
+void RestoreRelay::forgetAhead()
+{
+    m_ahead.clear();
+    m_held = 0;
+    m_nextBlock = 0;
+}
+
+void RestoreRelay::readAhead()
+{
+    while (m_network && m_nextBlock > 0 && m_nextBlock <= m_lastBlock && m_asking < questionsAhead && m_held < mostAhead) {
+        const auto ahead = std::make_shared<Ahead>();
+        ahead->first = m_nextBlock;
+        ahead->last = qMin(m_nextBlock + m_blocksEach - 1, m_lastBlock);
+        ahead->pause = firstPauseMilliseconds;
+        m_nextBlock = ahead->last + 1;
+        m_ahead.emplace(ahead->first, ahead);
+        ++m_asking;
+        askAhead(ahead);
+    }
+}
+
+void RestoreRelay::askAhead(const std::shared_ptr<Ahead>& ahead)
+{
+    const QJsonObject question { { QStringLiteral("jsonrpc"), QStringLiteral("2.0") }, { QStringLiteral("id"), AHEAD_NUMBER },
+                                 { QStringLiteral("method"), QStringLiteral("getBlockRange") },
+                                 { QStringLiteral("params"), QJsonArray { ahead->first, ahead->last } } };
+    QNetworkReply* const reply = post(QJsonDocument(question).toJson(QJsonDocument::Compact), m_authorization, silenceMilliseconds);
+    connect(reply, &QNetworkReply::finished, m_server.get(), [this, reply, ahead] {
+        reply->deleteLater();
+        if (!wanted(ahead))
+            return;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        if (reply->error() == QNetworkReply::NoError && status == 200)
+            ahead->answer = body;
+        if (const QByteArray start = ahead->answer.left(START); start.contains(AHEAD_ID) && start.contains("\"result\":")) {
+            --m_asking;
+            m_held += body.size();
+            if (const auto waiting = std::exchange(ahead->waiting, nullptr); waiting && waiting->socket)
+                answerFromAhead(waiting);
+            return readAhead();
+        }
+        if (status != 200 && worthAskingAgain(status) && body.size() <= largestAnswer) {
+            QTimer::singleShot(ahead->pause, m_server.get(), [this, ahead] {
+                if (wanted(ahead))
+                    askAhead(ahead);
+            });
+            ahead->pause = qMin(ahead->pause * 2, LONGEST_PAUSE);
+            return;
+        }
+        // A refusal is for the wallet to hear, when it asks for these blocks itself.
+        const auto waiting = ahead->waiting;
+        --m_asking;
+        forgetAhead();
+        if (waiting && waiting->socket)
+            ask(waiting);
+    });
+}
+
+QNetworkReply* RestoreRelay::post(const QByteArray& body, const QByteArray& authorization, int timeout)
+{
+    QNetworkRequest question(m_node);
+    question.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
+    question.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    question.setTransferTimeout(timeout);
+    if (!authorization.isEmpty())
+        question.setRawHeader("Authorization", authorization);
+    QNetworkReply* const reply = m_network->post(question, body);
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 received) {
+        if (received > largestAnswer)
+            reply->abort();
+    });
+    return reply;
 }
 
 void RestoreRelay::ask(const std::shared_ptr<Request>& request)
@@ -131,18 +284,8 @@ void RestoreRelay::ask(const std::shared_ptr<Request>& request)
         return;
     if (left <= 0)
         return answer(request->socket, 504, {});
-    QNetworkRequest question(m_node);
-    question.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
-    question.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    question.setTransferTimeout(int(qMin<qint64>(silenceMilliseconds, left)));
-    if (!request->authorization.isEmpty())
-        question.setRawHeader("Authorization", request->authorization);
-    QNetworkReply* const reply = m_network->post(question, request->body);
+    QNetworkReply* const reply = post(request->body, request->authorization, int(qMin<qint64>(silenceMilliseconds, left)));
     connect(request->socket, &QObject::destroyed, reply, &QNetworkReply::abort);
-    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 received) {
-        if (received > largestAnswer)
-            reply->abort();
-    });
     connect(reply, &QNetworkReply::finished, this, [this, reply, request] {
         reply->deleteLater();
         if (!request->socket)
@@ -151,10 +294,13 @@ void RestoreRelay::ask(const std::shared_ptr<Request>& request)
         const QByteArray body = reply->readAll();
         if (body.size() > largestAnswer)
             return answer(request->socket, 502, {});
-        if (reply->error() == QNetworkReply::NoError && status == 200)
+        if (reply->error() == QNetworkReply::NoError && status == 200) {
+            if (request->method == QStringLiteral("getLastBlockId"))
+                m_lastBlock = QJsonDocument::fromJson(body).object().value(QStringLiteral("result")).toInteger();
             return answer(request->socket, 200, body);
-        // Not answered, too busy, or broken. Anything else will be the same next time.
-        if (status >= 300 && status < 500 && status != 408 && status != 429)
+        }
+        // Else it wasn't answered, or the node is too busy or broken.
+        if (!worthAskingAgain(status))
             return answer(request->socket, status, {});
         if (request->since.elapsed() + request->pause >= patienceMilliseconds)
             return answer(request->socket, 504, {});
@@ -165,6 +311,8 @@ void RestoreRelay::ask(const std::shared_ptr<Request>& request)
 
 void RestoreRelay::answer(QTcpSocket* socket, int status, const QByteArray& body)
 {
+    if (socket->state() != QAbstractSocket::ConnectedState)
+        return;
     socket->write("HTTP/1.1 " + QByteArray::number(status) + (status == 200 ? " OK" : " Failed")
                   + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
                   + QByteArray::number(body.size()) + "\r\n\r\n" + body);

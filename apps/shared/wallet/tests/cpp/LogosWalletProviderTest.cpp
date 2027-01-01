@@ -87,6 +87,7 @@ private slots:
     void removesRestoreSettingsAtTheNextStart();
     void restoredWalletWaitsForTheNextStart();
     void relayAsksAgain();
+    void relayReadsAhead();
     void relayPassesOnlyReads();
     void checksRecoveryPhrase_data();
     void checksRecoveryPhrase();
@@ -573,6 +574,8 @@ struct FakeNode : QTcpServer {
     // For each request in turn: 0 closes without an answer, -1 never answers, else the status.
     QList<int> statuses;
     QByteArray body = R"({"jsonrpc":"2.0","id":1,"result":7})";
+    // Answers questions for blocks with the range it was asked for.
+    bool hasBlocks = false;
     QList<QByteArray> asked;
     FakeNode()
     {
@@ -587,6 +590,13 @@ struct FakeNode : QTcpServer {
                 asked << *got;
                 got->clear();
                 const int status = statuses.isEmpty() ? 200 : statuses.takeFirst();
+                const QJsonObject question = QJsonDocument::fromJson(asked.last().mid(asked.last().indexOf("\r\n\r\n") + 4)).object();
+                QByteArray body = this->body;
+                if (hasBlocks && question.value(QStringLiteral("method")).toString() == QStringLiteral("getBlockRange")) {
+                    const QJsonArray range = question.value(QStringLiteral("params")).toArray();
+                    body = "{\"jsonrpc\":\"2.0\",\"id\":" + QByteArray::number(question.value(QStringLiteral("id")).toInt())
+                        + ",\"result\":[\"" + QByteArray::number(range.at(0).toInt()) + '-' + QByteArray::number(range.at(1).toInt()) + "\"]}";
+                }
                 if (status < 0)
                     return;
                 if (status > 0)
@@ -641,6 +651,58 @@ void LogosWalletProviderTest::relayAsksAgain()
     relay.patienceMilliseconds = 5000;
     QCOMPARE(question(relay.address(), READ).first, 401);
     QCOMPARE(node.asked.size(), 1);
+}
+
+// A network that is gone for a while isn't noticed by the wallet as long as there are blocks.
+void LogosWalletProviderTest::relayReadsAhead()
+{
+    FakeNode node;
+    node.hasBlocks = true;
+    node.body = R"({"jsonrpc":"2.0","id":1,"result":60})";
+    RestoreRelay relay(node.address());
+    relay.firstPauseMilliseconds = 5;
+    relay.patienceMilliseconds = 300;
+    QVERIFY(relay.start());
+    const auto range = [](int id, int first, int last) {
+        return QStringLiteral(R"({"jsonrpc":"2.0","id":%1,"method":"getBlockRange","params":[%2,%3]})").arg(id).arg(first).arg(last).toUtf8();
+    };
+    const auto blocks = [](int id, int first, int last) {
+        return std::pair(200, QStringLiteral(R"({"jsonrpc":"2.0","id":%1,"result":["%2-%3"]})").arg(id).arg(first).arg(last).toUtf8());
+    };
+    QCOMPARE(question(relay.address(), READ).first, 200);
+    QCOMPARE(question(relay.address(), range(5, 1, 7)), blocks(5, 1, 7));
+    // Up to the last block there is, each once.
+    QTRY_COMPARE(node.asked.size(), 1 + 9);
+    QVERIFY(node.asked.last().contains("[57,60]") || node.asked.at(8).contains("[57,60]")
+            || node.asked.at(7).contains("[57,60]") || node.asked.at(6).contains("[57,60]"));
+    node.close();
+    for (int first = 8, id = 6; first <= 60; first += 7, ++id)
+        QCOMPARE(question(relay.address(), range(id, first, qMin(first + 6, 60))), blocks(id, first, qMin(first + 6, 60)));
+    QCOMPARE(node.asked.size(), 1 + 9);
+
+    // Blocks that are still on their way, after some tries.
+    FakeNode slow;
+    slow.hasBlocks = true;
+    slow.body = node.body;
+    RestoreRelay second(slow.address());
+    second.firstPauseMilliseconds = 100;
+    second.questionsAhead = 1;
+    QVERIFY(second.start());
+    QCOMPARE(question(second.address(), READ).first, 200);
+    slow.statuses = { 200, 503, 0, 200 };
+    QCOMPARE(question(second.address(), range(5, 1, 7)).first, 200);
+    QCOMPARE(question(second.address(), range(6, 8, 14)), blocks(6, 8, 14));
+    // Another range than the next one is asked for as it is.
+    QCOMPARE(question(second.address(), range(7, 1, 20)), blocks(7, 1, 20));
+    QCOMPARE(question(second.address(), range(8, 21, 40)), blocks(8, 21, 40));
+    // A refusal reaches the wallet, and only so much is kept.
+    second.mostAhead = 1;
+    QCOMPARE(question(second.address(), range(9, 1, 2)).first, 200);
+    QTest::qWait(50);
+    slow.statuses = QList<int>(4, 400);
+    QCOMPARE(question(second.address(), range(10, 3, 4)).first, 200);
+    QTest::qWait(50);
+    QCOMPARE(question(second.address(), range(11, 5, 6)).first, 400);
 }
 
 void LogosWalletProviderTest::relayPassesOnlyReads()
