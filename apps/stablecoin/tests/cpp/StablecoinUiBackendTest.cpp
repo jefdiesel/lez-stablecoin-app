@@ -1207,7 +1207,8 @@ private slots:
         QCOMPARE(app.start(app.priced(request)), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
         QCOMPARE(walletAccountsCreated, accounts + 2);
-        QVERIFY(app.noNotes());
+        // The module puts its note away right after the app says that it is done.
+        QTRY_VERIFY(app.noNotes());
         QCOMPARE(payer(app), QStringLiteral("payer"));
     }
 
@@ -2025,7 +2026,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!(till = app.note(own).value(QStringLiteral("till")).toString()).isEmpty() || app.state() == QStringLiteral("done"), 40000);
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 60000);
         QVERIFY(!till.isEmpty());
-        QTRY_VERIFY(app.note(own).isEmpty());
+        QVERIFY(app.note(own).isEmpty());
         // The till is the wallet's only account for stablecoins now.
         chain().hasStablecoin = false;
         chain().emptyStablecoin = { till };
