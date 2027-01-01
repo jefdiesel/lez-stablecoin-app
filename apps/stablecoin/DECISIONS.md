@@ -389,7 +389,9 @@ Newest last. Each entry is what was decided and why.
     file of a wallet that exists as it is. Such a wallet can be refused again and again, and then
     didn't open. The wallet never asks for more blocks than it is told to read, so after a refusal
     the app and the module tell it to read 7 further at a time. That needs no change to the shared
-    file and no restart, and any wallet gets through. What the small number costs, measured
+    file and no restart. Shown on the public testnet on 31 December 2026: a wallet more than 3,100
+    blocks behind, still asking for 100, was refused once and open after 235 seconds, its file
+    unchanged. What the small number costs, measured
     on the public testnet while another restore was reading too, 180 seconds each: 1,914 blocks at
     7 a request, 2,127 at 20 and 2,461 at 100. The chain makes about 1,200 blocks a day, so catching
     up on a day takes about 1 minute 50 at 7 and 1 minute 30 at 100.

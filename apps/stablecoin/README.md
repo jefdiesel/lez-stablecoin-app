@@ -165,6 +165,12 @@ blocks after its preview.
 step per case. It writes each transaction with its block and what the network holds after it.
 The top of the file says what the wallet needs.
 
+`tests/private.mjs` is the private way: money moves to private accounts, a position opens, changes
+and closes from them, and every transaction is written down with what the accounts held.
+`tests/restore.mjs` makes that wallet again from its phrase in a Basecamp that has never seen it,
+and compares. Use a published phrase, never your own. `e2e/suites/stablecoin-app-private.sh`
+runs both.
+
 `tests/newcomer.mjs` is the first mint of a wallet that never held the stablecoin.
 `tests/local-newcomer.sh` makes that wallet on the running local chain; start Basecamp with
 the `basecamp.env` it writes.

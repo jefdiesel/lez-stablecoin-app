@@ -39,9 +39,9 @@ std::mutex programInfoMutex;
 constexpr int SEND_TIMEOUT_MILLISECONDS = 120000;
 // Proving takes minutes, and on a slow device much longer.
 constexpr int PROOF_TIMEOUT_MILLISECONDS = 3600000;
-// A wallet that was closed for long has many blocks to read.
 // A block has at most 1 MiB and travels as base64, so this many always fit in an answer.
 constexpr std::int64_t BLOCKS_PER_REQUEST = 7;
+// A wallet that was closed for long has many blocks to read.
 constexpr int SYNC_TIMEOUT_MILLISECONDS = 1200000;
 const std::string NATIVE_PROGRAM(64, '0');
 // A submission whose reads took longer than this is not sent. Its caller may have given
