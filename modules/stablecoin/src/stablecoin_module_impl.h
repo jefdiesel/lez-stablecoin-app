@@ -171,6 +171,9 @@ private:
     nlohmann::json readAccount(const std::string& account_id);
     // The wallet's private accounts, as it last listed them for this call.
     std::optional<std::set<std::string>> walletPrivateAccounts();
+    // Before a private transaction is planned: the wallet knows a private account only as of the
+    // last block it read. False when one is named and the wallet can't catch up.
+    bool caughtUpFor(const LogosMap& request);
     LogosMap moveFunds(Operation op, const LogosMap& request, std::initializer_list<const char*> accounts);
     LogosMap invoke(Operation op, const LogosMap& input, std::initializer_list<Read> reads,
                     const char* result_key = nullptr, bool submit = true);

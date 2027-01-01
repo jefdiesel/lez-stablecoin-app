@@ -126,7 +126,7 @@ A position belongs to a public account, so that anybody can liquidate it. These 
 | Method | Request fields | Result |
 | --- | --- | --- |
 | `accountFunds` | none, or `accountIds` | `accounts`: what the wallet's private accounts hold of the network token, the collateral and the stablecoin; with `accountIds`, what those accounts hold, public or private. Private ones are as the wallet last synced them. |
-| `syncPrivateAccounts` | | Reads the blocks since the last sync, so that private accounts are current. |
+| `syncPrivateAccounts` | | Reads the blocks since the last sync, so that private accounts are current. A transaction that names a private account does this first, before its plan, its trial and its proof, and is refused with `account_read_failed` if the wallet can't catch up. |
 | `prepareHolding` | `accountId`, `asset`, `feePayerId` | Lets the account hold `collateral` or `stablecoin`. |
 | `transferFunds` | `fromId`, `toId`, `asset`, `amount`, `signerId`, `feePayerId` | Sends `native`, `collateral` or `stablecoin`. |
 

@@ -351,6 +351,18 @@ std::optional<std::set<std::string>> StablecoinModuleImpl::walletPrivateAccounts
     return found;
 }
 
+bool StablecoinModuleImpl::caughtUpFor(const LogosMap& request) {
+    const auto private_ids = walletPrivateAccounts();
+    if (!private_ids) return false;
+    for (auto field = request.begin(); field != request.end(); ++field) {
+        const std::string name = field.key();
+        if (name.size() < 2 || name.compare(name.size() - 2, 2, "Id") != 0 || !field.value().is_string()) continue;
+        if (private_ids->count(normalizeAccountId(field.value().get<std::string>())) != 0)
+            return syncPrivateAccounts().at("status") == "ok";
+    }
+    return true;
+}
+
 nlohmann::json StablecoinModuleImpl::readAccount(const std::string& account_id) {
     const auto private_ids = walletPrivateAccounts();
     if (!private_ids) return {{"id", account_id}, {"status", "backend_error"}};
@@ -380,7 +392,7 @@ LogosMap StablecoinModuleImpl::programInfo() {
 LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                                       std::initializer_list<Read> reads,
                                       const char* result_key, bool submit) {
-    const auto started = std::chrono::steady_clock::now();
+    auto started = std::chrono::steady_clock::now();
     return guarded([&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
@@ -406,6 +418,8 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
         if (submit) {
             payer = normalizeAccountId(jsonString(input, "feePayerId"));
             if (payer.empty()) return publicError("invalid_fee_payer");
+            if (!caughtUpFor(input)) return publicError("account_read_failed");
+            started = std::chrono::steady_clock::now();
         }
         auto read = [&](const char* key, const std::string& id) {
             request[key] = readPublicAccount(id);
@@ -817,7 +831,7 @@ LogosMap StablecoinModuleImpl::accountFunds(const LogosMap& input) {
 // Plans about the accounts named in the request rather than about a position.
 LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
                                          std::initializer_list<const char*> accounts) {
-    const auto started = std::chrono::steady_clock::now();
+    auto started = std::chrono::steady_clock::now();
     return guarded([&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
@@ -825,6 +839,8 @@ LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
         if (!info.is_object()) return publicError(error);
         const auto payer = normalizeAccountId(jsonString(input, "feePayerId"));
         if (payer.empty()) return publicError("invalid_fee_payer");
+        if (!caughtUpFor(input)) return publicError("account_read_failed");
+        started = std::chrono::steady_clock::now();
         json query = {{"stablecoinProgramId", info.at("programIdHex")},
                       {"engine", readPublicAccount(info.at("engineIdHex"))},
                       {"asset", input.value("asset", json())},
@@ -1079,7 +1095,7 @@ LogosMap StablecoinModuleImpl::tokenHoldings() {
         if (query["engine"].at("status") != "ok") return publicError("account_read_failed");
         json unread = json::array();
         std::set<std::string> seen;
-        const auto started = std::chrono::steady_clock::now();
+        auto started = std::chrono::steady_clock::now();
         for (const auto& account : accounts) {
             if (!account.is_object() || account.value("is_public", false) != true) continue;
             const auto id = normalizeAccountId(jsonString(account, "account_id"));

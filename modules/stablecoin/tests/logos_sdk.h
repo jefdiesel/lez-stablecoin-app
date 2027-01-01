@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Wallet test double for the generated universal dependency client.
@@ -41,6 +42,8 @@ struct TestLezCore {
     std::int64_t height = 12;
     std::int64_t synced = 0;
     std::int64_t sync_result = 0;
+    // What the wallet learns by catching up, and not before.
+    std::function<void()> on_sync;
     std::map<std::string, std::string> accounts;
     std::map<std::string, std::string> base58_ids;
     nlohmann::json inventory = nlohmann::json::array();
@@ -87,6 +90,7 @@ struct TestLezCore {
     std::int64_t get_current_block_height(logos::CallError*) { return height; }
     std::int64_t sync_to_block(std::int64_t block, logos::CallError*, int = 0) {
         synced = block;
+        if (sync_result == 0 && on_sync) std::exchange(on_sync, nullptr)();
         return sync_result;
     }
     std::string send_generic_private_transaction_with_accounts(

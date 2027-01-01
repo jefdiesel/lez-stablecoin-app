@@ -565,6 +565,41 @@ struct PrivateFixture : Fixture {
 };
 }  // namespace
 
+LOGOS_TEST(a_private_transaction_is_planned_with_what_the_wallet_learns_by_catching_up) {
+    PrivateFixture f;
+    f.modules.lez_core.private_accounts.erase(SAVINGS);
+    const auto arrives = [&] { f.hold(SAVINGS, NATIVE, TEN); };
+    f.modules.lez_core.on_sync = arrives;
+    // It can't catch up: then nothing is tried out or proven.
+    f.modules.lez_core.sync_result = 8;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT(f.modules.lez_core.private_trials.empty() && f.modules.lez_core.private_submissions.empty());
+    f.modules.lez_core.sync_result = 0;
+    auto estimate = f.funding();
+    estimate["dryRun"] = true;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(estimate).at("status"), json("ok"));
+    f.modules.lez_core.private_accounts.erase(SAVINGS);
+    f.modules.lez_core.on_sync = arrives;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("transactionId"), json(TX));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+}
+
+LOGOS_TEST(a_position_operation_catches_up_only_when_it_names_a_private_account) {
+    PrivateFixture f;
+    const std::string one = "01000000000000000000000000000000";
+    f.state(OWNER, PROGRAM, "01" + TOKEN + COLLATERAL + one + one + "00");
+    auto request = f.position();
+    request["amount"] = 0;
+    request["userCollateralHoldingId"] = std::string(64, '6');
+    f.modules.lez_core.sync_result = 8;
+    LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("error"), json(""));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.synced, 0);
+    request["userCollateralHoldingId"] = SAVINGS;
+    LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT(f.modules.lez_core.private_trials.empty());
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 1u);
+}
+
 LOGOS_TEST(a_position_is_funded_from_a_private_account_with_its_owner_signing) {
     PrivateFixture f;
     LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("transactionId"), json(TX));
