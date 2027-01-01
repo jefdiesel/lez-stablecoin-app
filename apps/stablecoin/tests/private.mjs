@@ -140,7 +140,7 @@ test("private: money moves to private accounts", async (app) => {
   const payer = before.exposed.slice().sort((a, b) => b.native.length - a.native.length || (b.native > a.native ? 1 : -1))[0];
   // The network's token first: a private account then pays for the collateral's move, so that
   // no transaction names both public accounts.
-  await hide(app, payer.id, "native", String(BigInt(payer.native) / 2n));
+  await hide(app, payer.id, "native", String(BigInt(payer.native) - (BigInt(payer.native) / 5n > 10000000n ? 10000000n : BigInt(payer.native) / 5n)));
   await settled(app);
   await hide(app, holder.id, "collateral");
   let after = await settled(app);
