@@ -836,3 +836,46 @@ LOGOS_TEST(a_private_transaction_can_be_started_without_waiting_for_the_proof) {
     LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "four"}}).at("state"), json("ended"));
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
 }
+
+// However a start or an answer goes wrong, the module doesn't stay busy.
+LOGOS_TEST(a_proof_that_breaks_off_leaves_the_module_free) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request["answerAtOnce"] = true;
+    const auto start = [&](const char* id) {
+        request["submissionId"] = id;
+        return f.module.transferFunds(request);
+    };
+    const auto ends_unknown = [&](const char* id) {
+        const auto now = f.module.submissionState({{"submissionId", id}});
+        LOGOS_ASSERT_EQ(now.at("state"), json("ended"));
+        LOGOS_ASSERT_EQ(now.at("result").at("error"), json("submission_unknown"));
+        LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
+    };
+    f.modules.lez_core.start_throws = true;
+    LOGOS_ASSERT_EQ(start("throws").at("error"), json("submission_unknown"));
+    ends_unknown("throws");
+    // It did go out, and the wallet says so after all.
+    f.modules.lez_core.proven({f.modules.lez_core.reply, {}});
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "throws"}}).at("result").at("transactionId"), json(TX));
+    f.modules.lez_core.start_throws = false;
+    // The wallet's process ends while it proves.
+    LOGOS_ASSERT_EQ(start("dies").at("state"), json("working"));
+    logos::CallError gone;
+    gone.code = "transport_error";
+    f.modules.lez_core.proven({"", gone});
+    ends_unknown("dies");
+    for (const std::string answer : {"", "no json", "[]", R"({"success":"yes"})", R"({"success":true,"tx_hash":7})", R"({"success":false,"error":3})"}) {
+        const auto id = "odd" + answer;
+        LOGOS_ASSERT_EQ(start(id.c_str()).at("state"), json("working"));
+        f.modules.lez_core.proven({answer, {}});
+        LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", id}}).at("state"), json("ended"));
+        LOGOS_ASSERT(!f.module.submissionState({{"submissionId", id}}).at("result").contains("transactionId"));
+        LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
+    }
+    // Nothing of it was sent: the wallet wasn't there to be asked.
+    LOGOS_ASSERT_EQ(start("absent").at("state"), json("working"));
+    gone.code = "object_unavailable";
+    f.modules.lez_core.proven({"", gone});
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "absent"}}).at("result").at("error"), json("wallet_submission_failed"));
+}

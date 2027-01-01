@@ -639,7 +639,8 @@ LogosMap StablecoinModuleImpl::submitRemembered(const json& plan, const std::set
     try {
         result = submitPrivatePlan(plan, private_ids, payer, request, dry_run, deadline);
     } catch (const std::exception&) {
-        // What was sent by then isn't known.
+        // What was sent by then isn't known. If the wallet still answers, that counts.
+        if (proving_ == state) proving_.reset();
     }
     if (proving_ == state) return result;
     *state = {{"state", "ended"}, {"result", result}};
@@ -807,7 +808,13 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
         modules().lez_core.send_generic_private_transaction_with_accountsAsyncResult(
             described, root, bytes, root_binary, disclosed(programs[root]), binaries, kinds, programs, fee.dump(), false,
             [state](logos::AsyncResult<std::string> answer) {
-                *state = {{"state", "ended"}, {"result", privateOutcome(answer.error, answer.value, false)}};
+                auto result = publicError("submission_unknown");
+                try {
+                    result = privateOutcome(answer.error, answer.value, false);
+                } catch (const std::exception&) {
+                    // An answer that can't be read says nothing about what was sent.
+                }
+                *state = {{"state", "ended"}, {"result", result}};
             },
             PROOF_TIMEOUT_MILLISECONDS);
         return {{"status", "ok"}, {"error", ""}, {"state", "working"}};

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -118,6 +119,7 @@ struct TestLezCore {
     }
     // Answered when the test says so.
     std::function<void(logos::AsyncResult<std::string>)> proven;
+    bool start_throws = false;
     void send_generic_private_transaction_with_accountsAsyncResult(
         const std::vector<std::string>& described, std::uint64_t root, const std::vector<std::uint8_t>& message,
         const std::vector<std::uint8_t>& binary, const std::string& kind,
@@ -128,6 +130,7 @@ struct TestLezCore {
         send_generic_private_transaction_with_accounts(described, root, message, binary, kind, binaries, kinds, programs,
                                                        fee, dry_run, &ignored, timeout_ms);
         proven = std::move(callback);
+        if (start_throws) throw std::runtime_error("not started");
     }
     std::string send_generic_public_transaction(const std::vector<std::string>& ids, std::uint64_t root,
                                                 const std::vector<bool>& grants,
