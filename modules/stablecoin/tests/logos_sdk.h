@@ -71,6 +71,14 @@ struct TestLezCore {
         const auto entry = base58_ids.find(id);
         return entry == base58_ids.end() ? std::string() : entry->second;
     }
+    // Looking for the wallet while it proves: answered when the test says so.
+    std::function<void(logos::AsyncResult<std::string>)> looked_for;
+    int looks = 0;
+    void account_id_from_base58AsyncResult(const std::string&,
+                                           std::function<void(logos::AsyncResult<std::string>)> callback, int) {
+        ++looks;
+        looked_for = std::move(callback);
+    }
     std::string get_balance(const std::string&, bool is_public, logos::CallError*) {
         return is_public ? balance : "";
     }

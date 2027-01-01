@@ -39,6 +39,8 @@ std::mutex programInfoMutex;
 constexpr int SEND_TIMEOUT_MILLISECONDS = 120000;
 // Proving takes minutes, and on a slow device much longer.
 constexpr int PROOF_TIMEOUT_MILLISECONDS = 3600000;
+// A wallet that is gone holds the asking call up for this long, once.
+constexpr int WALLET_CHECK_MILLISECONDS = 2000;
 // A block has at most 1 MiB and travels as base64, so this many always fit in an answer.
 constexpr std::int64_t BLOCKS_PER_REQUEST = 7;
 // A wallet that was closed for long has many blocks to read.
@@ -377,7 +379,7 @@ nlohmann::json StablecoinModuleImpl::readAccount(const std::string& account_id) 
 }
 
 LogosMap StablecoinModuleImpl::programInfo() {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         std::string error;
         const json info = stablecoinProgramInfo(error);
         if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
@@ -397,7 +399,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                                       std::initializer_list<Read> reads,
                                       const char* result_key, bool submit) {
     auto started = std::chrono::steady_clock::now();
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -650,6 +652,7 @@ LogosMap StablecoinModuleImpl::submitRemembered(const json& plan, const std::set
 LogosMap StablecoinModuleImpl::submissionState(const LogosMap& request) {
     const auto known = submissions_.find(jsonString(request, "submissionId"));
     if (known == submissions_.end()) return publicError("submission_not_found");
+    walletBusy();
     auto answer = publicOk();
     answer.update(*known->second);
     return answer;
@@ -674,6 +677,33 @@ LogosMap privateOutcome(const logos::CallError& call_error, const std::string& r
 
 bool StablecoinModuleImpl::proving() const {
     return proving_ && proving_->at("state") == "working";
+}
+
+bool StablecoinModuleImpl::walletBusy() noexcept {
+    // Nobody tells a waiting call that the wallet's process has ended: it would wait until its time
+    // is up. So whoever asks has the wallet looked for too. A wallet that proves is there and doesn't
+    // answer. One that is gone isn't found. Each is asked only when the last asking is over.
+    const auto looking = wallet_looked_for_;
+    try {
+        if (!proving()) return false;
+        if (*looking) return true;
+        *looking = true;
+        const auto state = proving_;
+        modules().lez_core.account_id_from_base58AsyncResult(
+            "", [state, looking](logos::AsyncResult<std::string> answer) {
+                *looking = false;
+                if (answer.error.code != "object_unavailable" || state->at("state") != "working") return;
+                // What it sent before it ended isn't known.
+                auto result = publicError("submission_unknown");
+                result["reason"] = answer.error.message;
+                *state = {{"state", "ended"}, {"result", result}};
+            },
+            WALLET_CHECK_MILLISECONDS);
+        return proving();
+    } catch (const std::exception&) {
+        *looking = false;
+        return true;
+    }
 }
 
 LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::string>& private_ids,
@@ -824,7 +854,7 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
 }
 
 LogosMap StablecoinModuleImpl::syncPrivateAccounts() {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         logos::CallError call_error;
         const auto height = modules().lez_core.get_current_block_height(&call_error);
         if (!call_error.ok() || height <= 0) return publicError("account_read_failed");
@@ -850,7 +880,7 @@ LogosMap StablecoinModuleImpl::syncPrivateAccounts() {
 }
 
 LogosMap StablecoinModuleImpl::accountFunds(const LogosMap& input) {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -892,7 +922,7 @@ LogosMap StablecoinModuleImpl::accountFunds(const LogosMap& input) {
 LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
                                          std::initializer_list<const char*> accounts) {
     auto started = std::chrono::steady_clock::now();
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -1088,7 +1118,7 @@ LogosMap StablecoinModuleImpl::projectPosition(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         if (!request.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -1143,7 +1173,7 @@ LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::tokenHoldings() {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         std::string error;
         const json info = stablecoinProgramInfo(error);
         if (!info.is_object()) return publicError(error);
@@ -1182,7 +1212,7 @@ LogosMap StablecoinModuleImpl::tokenHoldings() {
 }
 
 LogosMap StablecoinModuleImpl::accountNonces(const LogosMap& request) {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         const auto ids = request.is_object() ? request.find("accountIds") : request.end();
         if (!request.is_object() || ids == request.end() || !ids->is_array())
             return publicError("bad_request");
@@ -1223,7 +1253,7 @@ LogosMap StablecoinModuleImpl::repayAndCloseStep(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::transactionStatus(const LogosMap& request) {
-    return guarded(proving(), [&]() -> LogosMap {
+    return guarded(walletBusy(), [&]() -> LogosMap {
         if (!request.is_object()) return publicError("bad_request");
         const auto id = jsonString(request, "transactionId");
         const auto sequencer = sequencerEndpoint();

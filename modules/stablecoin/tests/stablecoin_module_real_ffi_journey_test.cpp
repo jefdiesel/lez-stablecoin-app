@@ -837,6 +837,47 @@ LOGOS_TEST(a_private_transaction_can_be_started_without_waiting_for_the_proof) {
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
 }
 
+// The call that waits for the proof isn't told when the wallet's process ends. Looking for it does.
+LOGOS_TEST(a_wallet_that_is_gone_ends_the_proof_and_a_busy_one_does_not) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request["answerAtOnce"] = true;
+    request["submissionId"] = "one";
+    auto& wallet = f.modules.lez_core;
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
+    LOGOS_ASSERT_EQ(wallet.looks, 0);
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("state"), json("working"));
+    const auto state = [&] { return f.module.submissionState({{"submissionId", "one"}}); };
+    const auto looked = [&](const char* code) {
+        logos::CallError error;
+        error.code = code;
+        std::exchange(wallet.looked_for, nullptr)({"", error});
+    };
+    // Proving: it is there and doesn't answer. It is asked again only when the last asking is over.
+    LOGOS_ASSERT_EQ(state().at("state"), json("working"));
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("wallet_busy"));
+    LOGOS_ASSERT_EQ(wallet.looks, 1);
+    for (const char* code : {"timeout", "transport_error", ""}) {
+        looked(code);
+        LOGOS_ASSERT_EQ(state().at("state"), json("working"));
+    }
+    LOGOS_ASSERT_EQ(wallet.looks, 4);
+    // Gone: what it sent isn't known, and the module is free again.
+    const auto first = std::exchange(wallet.looked_for, nullptr);
+    first({"", [] { logos::CallError gone; gone.code = "object_unavailable"; return gone; }()});
+    LOGOS_ASSERT_EQ(state().at("state"), json("ended"));
+    LOGOS_ASSERT_EQ(state().at("result").at("error"), json("submission_unknown"));
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
+    LOGOS_ASSERT_EQ(wallet.looks, 4);
+    // An answer isn't undone by a wallet that ends after it.
+    request["submissionId"] = "two";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("state"), json("working"));
+    f.module.syncPrivateAccounts();
+    wallet.proven({wallet.reply, {}});
+    looked("object_unavailable");
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "two"}}).at("result").at("transactionId"), json(TX));
+}
+
 // However a start or an answer goes wrong, the module doesn't stay busy.
 LOGOS_TEST(a_proof_that_breaks_off_leaves_the_module_free) {
     PrivateFixture f;

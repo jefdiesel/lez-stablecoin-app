@@ -205,6 +205,9 @@ private:
     // The one the wallet is proving, or proved last, for somebody who didn't wait for it.
     std::shared_ptr<nlohmann::json> proving_;
     bool proving() const;
+    // The same, and looks whether the wallet is still there.
+    bool walletBusy() noexcept;
+    std::shared_ptr<bool> wallet_looked_for_ = std::make_shared<bool>(false);
     std::vector<std::string> submission_order_;
     std::string programInfoJson_;
 };
