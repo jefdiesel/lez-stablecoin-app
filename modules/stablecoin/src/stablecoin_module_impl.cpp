@@ -1095,7 +1095,7 @@ LogosMap StablecoinModuleImpl::tokenHoldings() {
         if (query["engine"].at("status") != "ok") return publicError("account_read_failed");
         json unread = json::array();
         std::set<std::string> seen;
-        auto started = std::chrono::steady_clock::now();
+        const auto started = std::chrono::steady_clock::now();
         for (const auto& account : accounts) {
             if (!account.is_object() || account.value("is_public", false) != true) continue;
             const auto id = normalizeAccountId(jsonString(account, "account_id"));
