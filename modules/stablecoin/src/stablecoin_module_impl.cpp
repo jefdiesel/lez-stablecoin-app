@@ -675,11 +675,49 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
     if (std::chrono::steady_clock::now() > deadline) return publicError("account_read_failed");
 
     // Always named: without it the wallet falls back to a public account that signs.
-    const std::string fee = json{{"payer", payer}, {"payer_is_public", !private_payer}}.dump();
+    json fee = {{"payer", payer}, {"payer_is_public", !private_payer}};
     logos::CallError call_error;
-    const std::string reply = modules().lez_core.send_generic_private_transaction_with_accounts(
-        described, root, bytes, root_binary, disclosed(programs[root]), binaries, kinds, programs, fee, dry_run,
-        &call_error, PROOF_TIMEOUT_MILLISECONDS);
+    const auto send = [&](bool dry) -> std::string {
+        return modules().lez_core.send_generic_private_transaction_with_accounts(
+            described, root, bytes, root_binary, disclosed(programs[root]), binaries, kinds, programs, fee.dump(),
+            dry, &call_error, PROOF_TIMEOUT_MILLISECONDS);
+    };
+    if (!dry_run) {
+        // The proof takes minutes, and after it nobody could tell a fee that can't be paid from
+        // an answer that got lost. So it is tried out first.
+        const auto tried = send(true);
+        const auto trial = call_error.ok() ? stablecoin_module::detail::dryRunResult(tried) : json::object();
+        if (trial.value("status", "") != "ok") {
+            const auto why = trial.value("error", "");
+            auto failure = publicError(why.empty() || why == "wallet_submission_failed" ? "private_trial_failed" : why);
+            failure["reason"] = call_error.ok() ? jsonString(trial, "reason") : call_error.message;
+            return failure;
+        }
+        if (trial.at("wouldRevert") == true) {
+            auto failure = publicError("would_revert");
+            failure["reason"] = trial.at("revertReason");
+            return failure;
+        }
+        if (!private_payer) {
+            // The wallet's trial doesn't say that a public payer is short, and compares with the
+            // fee of this moment. It can rise to the signed maximum while the proof is made.
+            const json info = stablecoinProgramInfo(error);
+            if (!info.is_object()) return publicError(error);
+            const auto funds = callStablecoin(stablecoin_account_funds,
+                {{"stablecoinProgramId", info.at("programIdHex")},
+                 {"engine", readPublicAccount(info.at("engineIdHex"))},
+                 {"accounts", json::array({readPublicAccount(payer)})}});
+            if (!funds.ok || funds.value.at("accounts").size() != 1) return publicError("account_read_failed");
+            const auto holds = jsonString(funds.value.at("accounts").at(0), "native");
+            const auto needs = jsonString(trial, "setAside");
+            // Without leading zeros the longer one is the larger.
+            if (holds.size() < needs.size() || (holds.size() == needs.size() && holds < needs))
+                return publicError("fee_payer_short");
+            if (const auto most = jsonString(json::parse(tried).value("fee", json()), "max_fee"); !most.empty())
+                fee["max_fee"] = most;
+        }
+    }
+    const std::string reply = send(dry_run);
     if (!call_error.ok()) {
         STABLECOIN_TRACE("lez_core private submission transport failure: " << call_error.code);
         auto failure = publicError(dry_run || call_error.code == "object_unavailable"

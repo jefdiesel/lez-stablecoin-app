@@ -260,10 +260,12 @@ nlohmann::json dryRunResult(const std::string& raw_response) {
     const auto reverted = jsonString(report, "revert_reason");
     // Decimal strings without leading zeros: the longer one is the larger.
     std::string aside;
-    for (const char* key : {"fee_at_head", "reserve_at_head", "headroom_reserve"}) {
-        const auto amount = jsonString(report, key);
+    const auto most = [&aside](const std::string& amount) {
         if (amount.size() > aside.size() || (amount.size() == aside.size() && amount > aside)) aside = amount;
-    }
+    };
+    for (const char* key : {"fee_at_head", "reserve_at_head", "headroom_reserve"}) most(jsonString(report, key));
+    // What a public payer signs for: the fee may rise to it until the block.
+    most(jsonString(reply.value("fee", json()), "max_fee"));
     return {{"status", "ok"}, {"error", ""}, {"dryRun", true},
             {"estimatedFee", jsonString(report, "fee_at_head")}, {"setAside", aside},
             {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};

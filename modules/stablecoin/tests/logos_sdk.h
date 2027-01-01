@@ -30,6 +30,10 @@ struct TestLezCore {
         int timeout_ms;
     };
     std::vector<PrivateSubmission> private_submissions;
+    // What trying a private transaction out was asked with, and says.
+    std::vector<PrivateSubmission> private_trials;
+    std::string trial =
+        R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"9"}})";
     std::map<std::string, std::string> private_accounts;
     std::int64_t height = 12;
     std::int64_t synced = 0;
@@ -44,6 +48,8 @@ struct TestLezCore {
     std::vector<std::string> replies;
     // What the next calls to send fail with, instead of a reply.
     std::string send_error;
+    // The same, after a private transaction was tried out.
+    std::string real_send_error;
     int send_timeout_ms = 0;
     std::string balance = "0";
     bool local_sequencer = false;
@@ -88,13 +94,14 @@ struct TestLezCore {
         int timeout_ms = 0) {
         std::vector<nlohmann::json> parsed;
         for (const auto& account : described) parsed.push_back(nlohmann::json::parse(account));
-        private_submissions.push_back({parsed, root, message, binary.size(), nlohmann::json::parse(kind), programs,
+        (dry_run ? private_trials : private_submissions).push_back({parsed, root, message, binary.size(), nlohmann::json::parse(kind), programs,
                                        nlohmann::json::parse(fee), dry_run, timeout_ms});
-        if (!send_error.empty()) {
-            error->code = send_error;
+        const auto& failure = dry_run || real_send_error.empty() ? send_error : real_send_error;
+        if (!failure.empty()) {
+            error->code = failure;
             return {};
         }
-        return reply;
+        return dry_run ? trial : reply;
     }
     std::string send_generic_public_transaction(const std::vector<std::string>& ids, std::uint64_t root,
                                                 const std::vector<bool>& grants,

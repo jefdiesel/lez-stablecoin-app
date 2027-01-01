@@ -552,6 +552,7 @@ struct PrivateFixture : Fixture {
         seedEngine();
         modules.lez_core.inventory.push_back({{"account_id", SAVINGS}, {"is_public", false}});
         hold(SAVINGS, NATIVE, TEN);
+        for (const auto& account : {PAYER, OWNER}) state(account, NATIVE, TEN);
     }
     void hold(const std::string& account, const std::string& program, const std::string& data) {
         modules.lez_core.private_accounts[account] =
@@ -590,7 +591,8 @@ LOGOS_TEST(a_public_payer_signs_a_private_transaction_it_is_not_part_of) {
     LOGOS_ASSERT_EQ(sent.accounts.at(1).at("kind"), json("public_no_sign"));
     LOGOS_ASSERT_EQ(sent.accounts.at(2), (json{{"kind", "public"}, {"account_id", PAYER}}));
     LOGOS_ASSERT_EQ(sent.programs.at(2), NATIVE);
-    LOGOS_ASSERT_EQ(sent.fee, (json{{"payer", PAYER}, {"payer_is_public", true}}));
+    // What was compared with its balance is also what it signs for.
+    LOGOS_ASSERT_EQ(sent.fee, (json{{"payer", PAYER}, {"payer_is_public", true}, {"max_fee", "9"}}));
 }
 
 LOGOS_TEST(a_private_transaction_without_a_public_signer_is_refused) {
@@ -608,19 +610,68 @@ LOGOS_TEST(a_private_transaction_without_a_public_signer_is_refused) {
 
 LOGOS_TEST(a_lost_answer_to_a_proof_is_not_called_a_failure) {
     PrivateFixture f;
-    f.modules.lez_core.send_error = "timeout";
+    f.modules.lez_core.real_send_error = "timeout";
     LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("submission_unknown"));
-    f.modules.lez_core.send_error = "object_unavailable";
+    f.modules.lez_core.real_send_error = "object_unavailable";
     LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("wallet_submission_failed"));
-    f.modules.lez_core.send_error.clear();
+    f.modules.lez_core.real_send_error.clear();
     f.modules.lez_core.reply = R"({"success":false,"error":"send: wallet FFI error 21"})";
     LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("fee_payer_short"));
+}
+
+LOGOS_TEST(a_public_payer_must_hold_the_highest_fee_it_signs_for) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request["feePayerId"] = PAYER;
+    // Enough for the fee of the moment (4), and not for what it can rise to during the proof.
+    f.modules.lez_core.trial =
+        R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"11"}})";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("fee_payer_short"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_trials.size(), 1u);
+    LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
+    // An estimate names the same amount.
+    request["dryRun"] = true;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("setAside"), json("11"));
+    request.erase("dryRun");
+    f.modules.lez_core.trial =
+        R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"10"}})";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("status"), json("ok"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+}
+
+LOGOS_TEST(what_cannot_be_tried_out_is_not_proven) {
+    PrivateFixture f;
+    f.modules.lez_core.trial = R"({"success":false,"error":"send: wallet FFI error 99"})";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("private_trial_failed"));
+    f.modules.lez_core.send_error = "timeout";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(f.funding()).at("error"), json("private_trial_failed"));
+    f.modules.lez_core.send_error.clear();
+    f.modules.lez_core.trial =
+        R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":"no"}})";
+    const auto refused = f.module.transferFunds(f.funding());
+    LOGOS_ASSERT_EQ(refused.at("error"), json("would_revert"));
+    LOGOS_ASSERT_EQ(refused.at("reason"), json("no"));
+    LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
 }
 
 LOGOS_TEST(nothing_is_proven_with_a_program_that_could_not_be_read) {
     PrivateFixture f;
     const LogosMap request = {{"asset", "collateral"}, {"accountId", SAVINGS}, {"feePayerId", OWNER}};
     LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
+    LOGOS_ASSERT(f.modules.lez_core.submissions.empty());
+}
+
+LOGOS_TEST(a_holding_that_exists_is_refused_before_a_trial_or_a_proof) {
+    PrivateFixture f;
+    for (const auto& account : {SAVINGS, OWNER}) {
+        if (account == SAVINGS) f.hold(SAVINGS, TOKEN, TEN);
+        else f.state(OWNER, TOKEN, TEN);
+        for (const bool dry : {true, false}) {
+            LogosMap request = {{"asset", "collateral"}, {"accountId", account}, {"feePayerId", OWNER}, {"dryRun", dry}};
+            LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("holding_exists"));
+        }
+    }
     LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
     LOGOS_ASSERT(f.modules.lez_core.submissions.empty());
 }
