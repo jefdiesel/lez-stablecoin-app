@@ -34,7 +34,9 @@ it held. Matching amounts or times can give away who it is.
 ## Finding positions again
 
 In a Basecamp without a wallet, "I have a recovery phrase" takes the phrase and a new password. The wallet finds
-its accounts on the chain, and the app finds the positions on them. The app's notes aren't
+its accounts on the chain. It reads the whole chain for that; the app shows how far it is and about how long it
+still takes. If it is cut off it starts again from the beginning. When it is done, quit Basecamp and open it
+again: then the app finds the positions. The app's notes aren't
 restored: old repayment accounts then show under your public accounts on the Privacy page, if
 anything is left on them. A wallet that is already there is never replaced.
 

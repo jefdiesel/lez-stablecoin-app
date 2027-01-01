@@ -356,15 +356,18 @@ Newest last. Each entry is what was decided and why.
 57. **Recovery is the wallet's own.** All accounts come from the recovery phrase, in the wallet's
     tree: each layer is filled before the next, for public and private accounts apart. The app adds
     no derivation of its own. The tree doesn't take the program's address as an input, which
-    RFP-013 asks for; that would have to come with the wallet. A restore searches 9 layers, 255
-    accounts of each kind. Accounts never used are dropped from the last one back to the first used
-    one, so gaps are kept, and so are the accounts of closed positions. If the last layer is in
-    use, it searches one deeper, up to 13.
+    RFP-013 asks for; that would have to come with the wallet. A restore searches 7 layers, 63
+    accounts of each kind, because the wallet writes its whole file after every block and a wider
+    search makes each block slower. If the last of these layers is in use, it starts again with 9,
+    255 of each, and then one more each time, up to 13. Accounts never used are dropped from the
+    last one back to the first used one, so gaps are kept, and so are the accounts of closed
+    positions. An account behind a whole unused layer, 32 accounts or more in a row, isn't found.
 58. **A position is recognised without notes.** Its owner is a public account with its own holding
     of the collateral. What the app noted on the old device (which till, which private accounts)
     isn't on the chain in words, so after a restore these three are made anew. Nothing is lost by
     it: an opening that was cut off shows as money on a public account that can be taken back, and
-    so do stablecoins left on an old till.
+    so do stablecoins left on an old till. The note is written before anything is sent. If another
+    copy of the app holds the notes for more than five seconds, nothing is sent and the user is told.
 59. **A wallet made or restored here asks for 7 blocks at a time.** The sequencer refuses an answer
     above 10 MiB, which 100 blocks with proofs exceed (LEZ#1059), and a single refusal ends a
     restore. A block has at most 1 MiB and travels as base64, so 7 always fit. The setting is in the
@@ -374,7 +377,7 @@ Newest last. Each entry is what was decided and why.
     on the public testnet while another restore was reading too, 180 seconds each: 1,914 blocks at
     7 a request, 2,127 at 20 and 2,461 at 100. The chain makes about 1,200 blocks a day, so catching
     up on a day takes about 1 minute 50 at 7 and 1 minute 30 at 100.
-60. **A restore can't go on where it stopped.** `lez_core` searches in one call and starts at the
+60. **A restore that was cut off starts again.** `lez_core` searches in one call and starts at the
     first block each time. The app shows how many blocks are read, marks a wallet whose restore
     didn't finish, and doesn't open such a wallet as if it were whole. What an unfinished one left
     is renamed, not deleted. A restore never replaces a wallet.
@@ -411,6 +414,26 @@ Newest last. Each entry is what was decided and why.
 66. **A proof can outlive the app, and that is waited out.** Closing Basecamp ends the wallet and the
     proof with it, and nothing was sent. If only the app is closed, the wallet may go on and send.
     The note written before the proof tells the next start, which watches the owner's nonce and
-    sends nothing meanwhile. `OperationFlow` can also ask whoever makes the proof (`resume`), as the
-    liquidation app does; `stablecoin_module` doesn't keep such a list yet, so here the wait
-    can't say "still proving".
+    sends nothing meanwhile. The module remembers
+    what became of its last 32 private transactions, each under the name its note has. So after a
+    start the app can say that the proof is still being made, and then follows the transaction or
+    gives the reason why it wasn't sent. A module that was started again knows nothing; then the
+    nonce tells.
+67. **A restore asks the node through the app.** One question that gets no answer ends the wallet's
+    search, and `lez_core` can't go on afterwards (on the public testnet a search ended that way
+    after 86 minutes, 92 % through). So for the time of a restore the app stands between them
+    (`RestoreRelay`) and asks again, with longer and longer pauses, for up to 55 seconds; the wallet
+    waits 60. It listens on this computer only, on a port the system picks, under a random path that
+    is new for each restore. It passes five reading questions and nothing else, to the one node in
+    the wallet's settings, limits the size of questions and answers, and keeps no record: the
+    questions name accounts. It ends with the restore.
+68. **No settings file names that address.** The wallet's settings are shared with the command line
+    wallet and other apps. They keep the node's own address at all times. The wallet module reads
+    the other one from a file beside them, which exists while it opens the wallet and is removed
+    then. If the computer stops in that moment the file stays, nobody else reads it, and the next
+    start of the app removes it.
+69. **A restored wallet is used after the next start of Basecamp.** The module still asks the address
+    that is gone, and it can't close a wallet. The app doesn't open the wallet before, says so, and sends
+    nothing. Another app in the same Basecamp that uses the wallet before the restart gets network
+    errors: it can't read or send. The wallet's file is complete by then, and other programs, which
+    start from the shared settings, can use it at once.
