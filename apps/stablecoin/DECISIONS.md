@@ -579,3 +579,6 @@ Newest last. Each entry is what was decided and why.
     `prepareHolding` tries out the account for the stablecoins, which `token_module` can't. It is an
     estimate: the price can move between two transactions, and another version of the program can take
     more gas. The journey compares what was shown before closing with what was paid.
+81. **An amount that would be ignored is refused.** The module's private calls answer `bad_request` to
+    an amount that the operation doesn't take, unless it is zero. Hiding moves all of a token, and a
+    caller who asked for a part of it found all of it moved.

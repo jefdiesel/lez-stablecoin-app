@@ -58,6 +58,20 @@ Json again(Json answer)
 }
 bool isOk(const Json& answer) { return text(answer, "status") == "ok"; }
 
+// An amount that the operation doesn't take. Hiding moves all of a token, for one: somebody who
+// asks for a part of it must hear so, and not find all of it moved.
+bool namesUnused(const Json& request)
+{
+    static const std::map<std::string, Names> TAKES {
+        { "open", { "collateralAmount", "stablecoinAmount" } }, { "deposit", { "collateralAmount" } }, { "withdraw", { "collateralAmount" } },
+        { "mint", { "stablecoinAmount" } }, { "repay", { "stablecoinAmount" } }, { "close", { "maximumBurn" } }, { "hide", { "nativeAmount" } },
+    };
+    const auto takes = TAKES.find(text(request, "operation"));
+    if (takes == TAKES.end()) return false;
+    for (const char* key : {"collateralAmount", "stablecoinAmount", "nativeAmount", "maximumBurn"})
+        if (!contains(takes->second, key) && !path::isZero(text(request, key))) return true;
+    return false;
+}
 // A quarter more than was shown is the same price; beyond that the person hasn't seen it.
 bool rose(const std::string& now, const std::string& before)
 {
@@ -296,7 +310,7 @@ Json Actions::preview(Json request)
     if (busy_) return bad("operation_running");
     const Busy busy(busy_);
     const auto owner = host_.spell(text(request, "ownerId"));
-    if (owner.empty() || !contains(OPERATIONS, text(request, "operation"))) return bad("bad_request");
+    if (owner.empty() || !contains(OPERATIONS, text(request, "operation")) || namesUnused(request)) return bad("bad_request");
     request["ownerId"] = owner;
     const auto read = host_.notes().read();
     if (!read.error.empty()) return bad(read.error);
@@ -340,7 +354,7 @@ Json Actions::start(Json request)
     if (busy_) return bad("operation_running");
     const Busy busy(busy_);
     const auto owner = host_.spell(text(request, "ownerId")), operation = text(request, "operation");
-    if (owner.empty() || !contains(OPERATIONS, operation)) return bad("bad_request");
+    if (owner.empty() || !contains(OPERATIONS, operation) || namesUnused(request)) return bad("bad_request");
     const auto agreed = at(request, "agreedFee");
     request.erase("agreedFee");
     const bool giveUp = flag(request, "giveUpLast");

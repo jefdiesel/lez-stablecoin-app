@@ -150,6 +150,9 @@ struct Bench {
     {
         auto asked = ask(operation, collateral, stablecoins);
         asked.erase("feeEach");
+        // Closing takes the most it may burn, and no other operation does.
+        if (std::string(operation) != "close") asked.erase("maximumBurn");
+        else asked.erase("stablecoinAmount");
         return asked;
     }
     Json begin(Json asked)
@@ -295,6 +298,21 @@ LOGOS_TEST(one_whose_place_is_taken_is_not_waited_for)
         LOGOS_ASSERT_EQ(bench.sends, 4);
         LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("300"));
     }
+}
+
+// Hiding would move all of it, and the others would go on as if nothing had been said.
+LOGOS_TEST(an_amount_that_would_be_ignored_is_refused)
+{
+    Bench bench;
+    for (const auto& [operation, key] : std::map<std::string, std::string> {{"hide", "collateralAmount"}, {"deposit", "stablecoinAmount"},
+             {"withdraw", "stablecoinAmount"}, {"mint", "collateralAmount"}, {"repay", "nativeAmount"}, {"close", "collateralAmount"}, {"open", "maximumBurn"}}) {
+        Json asked = {{"operation", operation}, {"ownerId", OWNER}, {key, "1"}};
+        LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("bad_request"));
+        LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("bad_request"));
+        asked[key] = "0";
+        LOGOS_ASSERT_TRUE(word(bench.module->preview(asked), "error") != "bad_request");
+    }
+    LOGOS_ASSERT_EQ(bench.sends, 0);
 }
 
 LOGOS_TEST(a_lost_answer_is_not_a_refusal_and_a_refusal_is_not_lost)

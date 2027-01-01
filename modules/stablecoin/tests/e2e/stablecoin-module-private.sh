@@ -95,8 +95,6 @@ go_on() {
 echo "# To private accounts"
 begin "$(jq -cn --arg id "$SAVER" '{operation: "hide", ownerId: $id, assets: ["native"], nativeAmount: "900000000"}')"
 go_on "the network's token is on a private account"
-begin "$(jq -cn --arg id "$CAROL_USDC" '{operation: "hide", ownerId: $id, assets: ["collateral"], collateralAmount: "2000000"}')"
-go_on "the collateral is on a private account"
 carol() {
   jq -cn --arg owner "$CAROL" --arg payer "$payer" --arg usdc "$CAROL_USDC" --arg stable "$CAROL_STABLE" \
     "{ownerId: \$owner, feePayerId: \$payer, userCollateralHoldingId: \$usdc, userStablecoinHoldingId: \$stable} + $1"
@@ -106,10 +104,13 @@ eventually "carol's collateral on chain" 100000 collateral "$CAROL"
 module_send generateDebt "json:$(carol '{amount: "20000"}')"
 balance() { spel_ inspect "$1@token" 2>"$log" | jq -r .Holding.balance; }
 eventually "carol's stablecoins on chain" 20000 balance "$CAROL_STABLE"
-begin "$(jq -cn --arg id "$CAROL_STABLE" '{operation: "hide", ownerId: $id, assets: ["stablecoin"], stablecoinAmount: "20000"}')"
+# Hiding takes the whole holding, so the public position comes first.
+begin "$(jq -cn --arg id "$CAROL_USDC" '{operation: "hide", ownerId: $id, assets: ["collateral"]}')"
+go_on "the collateral is on a private account"
+begin "$(jq -cn --arg id "$CAROL_STABLE" '{operation: "hide", ownerId: $id, assets: ["stablecoin"]}')"
 go_on "the stablecoins are on a private account"
 held() { ask unfinishedPrivate '{}' | jq -r '"\(.collateral) \(.stablecoin) \(.complete)"'; }
-eventually "private accounts hold" "2000000 20000 true" held
+eventually "private accounts hold" "9900000 20000 true" held
 
 echo "# Open, and everything ends while a proof is made"
 begin "$(jq -cn --arg id "$OWNER" '{operation: "open", ownerId: $id, collateralAmount: "1500000", stablecoinAmount: "500000"}')"
@@ -145,7 +146,7 @@ go_on "the position is open"
 eventually "its collateral on chain" 1500000 collateral "$OWNER"
 debt() { ask positionOverview '{ownerId: $id}' --arg id "$OWNER" | jq -r '.position.standing.debtAmount | tonumber | . >= 500000 and . <= 500010'; }
 eventually "its debt is what was minted, and the fee since" true debt
-eventually "private accounts hold" "500000 520000 true" held
+eventually "private accounts hold" "8400000 520000 true" held
 # Its own account signs every step once.
 eventually "transactions its account signed" "$count" nonce "$OWNER"
 
@@ -156,8 +157,8 @@ till="$(ask privateAccounts '{ownerIds: [$id]}' --arg id "$OWNER" | jq -r --arg 
 go_on "the position is closed"
 gone() { ask positionAccount '{ownerId: $id}' --arg id "$OWNER" | jq -r '.status + .error'; }
 eventually "no position any more" errornot_found gone
-all_back() { ask unfinishedPrivate '{}' | jq -r '"\(.collateral) \(.stablecoin | tonumber | . > 19000 and . < 20000) \(.unfinished | length)"'; }
-eventually "all collateral is back, and it cost the debt and its fee" "2000000 true 0" all_back
+all_back() { ask unfinishedPrivate '{}' | jq -r '"\(.collateral) \(.stablecoin | tonumber | . > 19000 and . <= 20000) \(.unfinished | length)"'; }
+eventually "all collateral is back, and it cost no more than the debt and its fee" "9900000 true 0" all_back
 public_rest() {
   ask accountFunds '{accountIds: $ids}' --argjson ids "$(jq -cn '$ARGS.positional | map(select(. != ""))' --args "$OWNER" "$till")" \
     | jq -r '[.accounts[] | .native, .collateral, .stablecoin | tonumber] | add'
