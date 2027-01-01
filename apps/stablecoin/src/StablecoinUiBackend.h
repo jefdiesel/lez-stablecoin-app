@@ -166,6 +166,10 @@ private:
     std::unique_ptr<QLockFile> m_unusedLock;
     QString savedOwner();
     bool saveOwner(const QString& ownerId);
+    // The transaction the module knows and this app doesn't, that the person was told of last.
+    QString m_toldOf;
+    // By position: the transaction that was given up for the one that is out.
+    QMap<QString, QString> m_gaveUp;
     // Public accounts that belong to private positions, also closed ones.
     QStringList m_reserved;
     // The module's action that has nothing left to do: the flow's last steps are left out.

@@ -565,6 +565,10 @@ Newest last. Each entry is what was decided and why.
     step at a time and goes on; the app asks the person, shows the plan and the steps, and keeps its
     record of what it sent (29), as for everything public. The same 90 cases of 76 and 10,000
     random ones gave the same plans in both places before the app's copy was deleted.
+    The module can know of a transaction that the app has no record of, sent by another app or
+    before its record was lost. It isn't given up silently: for fifteen minutes the app refuses, then it
+    says so, and only a second press sends another one. Both have the same nonce, so only one goes
+    through, and the app says when it was the earlier one.
     The module's notes are a file in its own folder, one for each program and chain, so two apps on
     this device see the same. They name accounts and amounts, never a key or a phrase, and aren't
     encrypted. Whoever can read that folder learns which public accounts belong to one private position. The suite `stablecoin-module-private` goes through it

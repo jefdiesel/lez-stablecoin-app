@@ -17,6 +17,8 @@ const std::string PLAIN = "plain";
 // The nonces the owner had when its last step went out.
 const std::string PASSED = "passed";
 const Names ASSOCIATED { path::TILL, path::COINS, path::BACK, path::CHANGE };
+// How long a receipt may come after the state it belongs to.
+constexpr long long RECEIPT_MILLISECONDS = 180000;
 const Names OPERATIONS { "open", "deposit", "withdraw", "mint", "repay", "close", "hide", "claim" };
 // Only these tidy up. When there is nothing left to tidy they are left out.
 const Names CLEANING { "purse", "sweep", "refund" };
@@ -355,14 +357,18 @@ Json Actions::start(Json request)
         const auto out = settle(action);
         const auto state = text(out, "state");
         // Giving up on it is safe: the next one has the same nonce, so only one of them can go through.
-        if (state == "working" || ((state == "waiting" || state == "unknown") && !giveUp)) {
+        // So is starting anew when its place is taken: it can't arrive any more.
+        if (state == "working" || ((state == "waiting" || state == "unknown") && !giveUp && !flag(out, "placeTaken"))) {
             auto refusal = bad(state == "unknown" ? "operation_unresolved" : "operation_running");
             refusal["actionId"] = text(action.data(), "id");
             refusal["state"] = state;
             refusal["sentAt"] = text(at(action.data(), "sent"), "sentAt");
+            refusal["transactionId"] = text(at(action.data(), "sent"), "transactionId");
             return refusal;
         }
-        if (const auto passed = text(action.data(), PASSED); !passed.empty()) request[PASSED] = passed;
+        // What is read has to know of the last one, also when nobody knows which took its place.
+        const auto passed = flag(out, "placeTaken") ? text(at(action.data(), "sent"), "before") : text(action.data(), PASSED);
+        if (!passed.empty()) request[PASSED] = passed;
     }
     request["accounts"] = associated(action.note);
     if (const auto problem = ours(request); !problem.empty()) return bad(problem);
@@ -508,7 +514,22 @@ Json Actions::settle(Action& action)
             return bad("transaction_reverted");
         }
         included = outcome == "applied";
-        if (outcome == "pending") return described(action, "waiting");
+        if (outcome == "pending") {
+            auto waiting = described(action, "waiting");
+            const auto nonces = host_.call("accountNonces", {{"accountIds", {action.owner}}});
+            if (!isOk(nonces) || path::isZero(path::difference(text(at(nonces, "nonces"), action.owner), text(sent, "before"))))
+                return waiting;
+            // Its place is taken, by itself or by another transaction. The receipt of a transaction
+            // can come after its state, so it gets time to say that it failed.
+            auto since = text(sent, "passedAt");
+            if (since.empty()) {
+                data["sent"]["passedAt"] = since = std::to_string(host_.now());
+                if (const auto problem = save(action); !problem.empty()) return bad("records_busy");
+            }
+            waiting["placeTaken"] = true;
+            if (host_.now() - std::stoll(since) < RECEIPT_MILLISECONDS) return waiting;
+            included = true;
+        }
     }
     if (!included) {
         // A wallet that was started again hasn't read the newest blocks.

@@ -20,6 +20,7 @@ struct Bench {
     World world;
     std::string folder;
     int nonce = 0, ids = 0, sends = 0;
+    std::int64_t now = 1;
     std::string fee = FEE;
     // A proof that is being made, and what its caller was told of those that ended.
     struct Proof { std::string id; Step step; };
@@ -72,7 +73,7 @@ struct Bench {
         host.spell = [](const std::string& id) { return id; };
         host.notes = [this] { return book(); };
         host.newId = [this] { return "id" + std::to_string(++ids); };
-        host.now = [] { return std::int64_t(1); };
+        host.now = [this] { return now; };
         module = std::make_unique<actions::Actions>(std::move(host));
     }
     void arrive(const Step& step, const std::string& id)
@@ -257,6 +258,41 @@ LOGOS_TEST(a_restart_sends_nothing_twice)
         asked["giveUpLast"] = true;
         const auto second = bench.module->start(asked);
         LOGOS_ASSERT_EQ(bench.finish(word(second, "actionId")), std::string("done"));
+        LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("300"));
+    }
+}
+
+// Another transaction of the same account went first. The node goes on calling this one pending.
+LOGOS_TEST(one_whose_place_is_taken_is_not_waited_for)
+{
+    for (const bool anew : {true, false}) {
+        Bench bench;
+        const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+        bench.module->next({{"actionId", id}});
+        const auto proof = bench.proofs.front();
+        bench.proofs.clear();
+        bench.ended[proof.id] = {{"transactionId", "tx-late"}};
+        auto asked = bench.request("open", "300");
+        asked["agreedFee"] = bench.module->preview(asked);
+        const auto refusal = bench.module->start(asked);
+        LOGOS_ASSERT_EQ(word(refusal, "error"), std::string("operation_running"));
+        LOGOS_ASSERT_EQ(word(refusal, "transactionId"), std::string("tx-late"));
+        // The earlier one did the same step.
+        bench.arrive(proof.step, "earlier");
+        LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "state"), std::string("waiting"));
+        LOGOS_ASSERT_EQ(bench.sends, 1);
+        if (anew) {
+            asked["agreedFee"] = bench.module->preview(asked);
+            // A node that is behind isn't believed.
+            bench.behind = true;
+            LOGOS_ASSERT_EQ(word(bench.module->start(asked), "status"), std::string("error"));
+            bench.behind = false;
+            LOGOS_ASSERT_EQ(bench.finish(word(bench.module->start(asked), "actionId")), std::string("done"));
+        } else {
+            bench.now += 180000;
+            LOGOS_ASSERT_EQ(bench.finish(id), std::string("done"));
+        }
+        LOGOS_ASSERT_EQ(bench.sends, 4);
         LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("300"));
     }
 }

@@ -296,6 +296,8 @@ const QString PRIVATE = QStringLiteral("fromPrivate");
 const QString ACTION = QStringLiteral("privateAction");
 const QString PROOFS = QStringLiteral("proofs");
 const QString NAMES = QStringLiteral("stepNames");
+// The transaction that was given up for this one, empty if its ID isn't known.
+const QString GAVE_UP = QStringLiteral("gaveUp");
 const QString CLAIM = QStringLiteral("claim");
 // A module that isn't loaded is waited for that long, on every call.
 constexpr int PROBE_MILLISECONDS = 1500;
@@ -358,6 +360,11 @@ void StablecoinUiBackend::onContextReady()
         QVariantMap flow = m_flow->value();
         if (text(flow, "error") == QStringLiteral("not_recorded"))
             flow[QStringLiteral("reason")] = recordsFile();
+        // Another transaction had its nonce. Here the person knows of one.
+        if (text(flow, "error") == QStringLiteral("transaction_replaced") && m_gaveUp.contains(text(flow, "ownerId"))) {
+            flow[QStringLiteral("error")] = QStringLiteral("earlier_went_first");
+            flow[QStringLiteral("reason")] = m_gaveUp.value(text(flow, "ownerId"));
+        }
         setFlow(flow);
         if (text(flow, "state") == QStringLiteral("done")) {
             // The module learns that the last step went through, and puts its note away.
@@ -1493,6 +1500,9 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         // An opening in public also takes back what was left from trying the private way first.
         agreePublicUse(used, text(request, "operation") == QStringLiteral("open") ? owner : QString());
     }
+    m_gaveUp.clear();
+    if (request.contains(GAVE_UP))
+        m_gaveUp[owner] = text(request, "gaveUp");
     m_flow->start(text(request, "operation"), owner, steps, request);
     return okResult();
 }
@@ -1584,13 +1594,25 @@ QVariantMap StablecoinUiBackend::beginPrivately(QVariantMap& request, const QVar
     if (giveUpLast)
         asked[QStringLiteral("giveUpLast")] = true;
     QVariantMap begun = answered(module.startPrivate(asked, nullptr, timeout));
-    // The module knows of a transaction that this app has no record of any more. After the time the
-    // person would have had to wait it is given up: with the same nonce only one of them can go through.
-    if (const qint64 sent = text(begun, "sentAt").toLongLong(); !giveUpLast && sent > 0
-        && text(begun, "status") != QStringLiteral("ok") && text(begun, "state") != QStringLiteral("working")
-        && QDateTime::currentMSecsSinceEpoch() - sent > m_flow->patienceMilliseconds) {
+    request.remove(GAVE_UP);
+    // The module knows of a transaction that this app has no record of: another app sent it, or the
+    // record is gone. With the same nonce only one of the two can go through, and giving up on the
+    // first is the person's choice: they are told once it is as old as any other may get, and press again.
+    if (const QString sent = text(begun, "sentAt"); !giveUpLast && !sent.isEmpty()
+        && text(begun, "status") != QStringLiteral("ok") && text(begun, "state") != QStringLiteral("working")) {
+        const QString which = text(begun, "actionId") + sent;
+        if (QDateTime::currentMSecsSinceEpoch() - sent.toLongLong() <= m_flow->limitMilliseconds)
+            return errorResult(QStringLiteral("earlier_elsewhere"));
+        if (m_toldOf != which) {
+            m_toldOf = which;
+            return errorResult(QStringLiteral("earlier_give_up"));
+        }
+        const QString transaction = text(begun, "transactionId");
         asked[QStringLiteral("giveUpLast")] = true;
         begun = answered(module.startPrivate(asked, nullptr, timeout));
+        // For saying which of the two it was.
+        if (text(begun, "status") == QStringLiteral("ok"))
+            request[GAVE_UP] = transaction;
     }
     if (text(begun, "status") != QStringLiteral("ok"))
         return begun;

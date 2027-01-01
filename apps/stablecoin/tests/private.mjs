@@ -29,6 +29,12 @@ async function note(entry) {
 }
 const funds = (app) => backend(app, "backend.privateFunds");
 let previous = "";
+// What an earlier run of this file left on the screen isn't what comes next.
+async function enter(app) {
+  await openApp(app);
+  const now = await backend(app, "backend.flow");
+  if (now.state && now.state !== "running") previous = JSON.stringify(now);
+}
 async function done(app, kind) {
   // Refused before it starts, it says so at once and never begins.
   await app.waitFor(async () => {
@@ -104,7 +110,7 @@ async function hide(app, id, asset, amount) {
 // Trying a move out takes a private account to move to. It is made once, not at every look.
 test("private: ten looks at a move make at most one account", async (app) => {
   if (!parts.includes("looks")) return;
-  await openApp(app);
+  await enter(app);
   const before = await settled(app);
   const count = () => execFileSync(walletBin, ["account", "list"], {
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LEE_WALLET_HOME_DIR: walletHome, LEE_WALLET_PASSWORD: password },
@@ -134,7 +140,7 @@ test("private: ten looks at a move make at most one account", async (app) => {
 // One proof by itself, to see what it takes on this computer.
 test("private: a little of the network's token moves", async (app) => {
   if (!parts.includes("small")) return;
-  await openApp(app);
+  await enter(app);
   const before = await settled(app);
   const payer = before.exposed.slice().sort((a, b) => b.native.length - a.native.length || (b.native > a.native ? 1 : -1))[0];
   await hide(app, payer.id, "native", "50000000");
@@ -143,7 +149,7 @@ test("private: a little of the network's token moves", async (app) => {
 
 test("private: money moves to private accounts", async (app) => {
   if (!parts.includes("fund")) return;
-  await openApp(app);
+  await enter(app);
   const before = await settled(app);
   await note({ funds: before });
   const holder = before.exposed.find((row) => row.collateral !== "" && row.collateral !== "0");
@@ -163,7 +169,7 @@ test("private: money moves to private accounts", async (app) => {
 
 let first = "";
 async function open(app, name) {
-  await openApp(app);
+  await enter(app);
   await tab(app, "stablePositionsTab");
   // An opening that was cut short goes on from what the chain has.
   const before = await settled(app);
@@ -225,7 +231,7 @@ async function change(app, owner, operation, amount) {
 
 test("private: a position changes from private accounts", async (app) => {
   if (!parts.includes("change")) return;
-  await openApp(app);
+  await enter(app);
   const before = await settled(app);
   const other = before.exposed.find((row) => row.stablecoin !== "" && row.stablecoin !== "0");
   if (other) await hide(app, other.id, "stablecoin");
@@ -247,7 +253,7 @@ test("private: a position changes from private accounts", async (app) => {
 
 test("private: the position closes, and nothing stays public", async (app) => {
   if (!parts.includes("close")) return;
-  await openApp(app);
+  await enter(app);
   await tab(app, "stablePositionsTab");
   let before = await settled(app);
   const owner = first || before.owners[0];

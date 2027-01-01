@@ -1725,6 +1725,63 @@ private slots:
         QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
     }
 
+    // The module knows a transaction, and this app has no note of it. The person is told before it is
+    // given up, both have the same nonce, and whichever goes through is named.
+    void oneThatThisAppHasNoNoteOfIsGivenUpOnlyWhenAgreed_data()
+    {
+        QTest::addColumn<bool>("first");
+        QTest::newRow("the first one lands") << true;
+        QTest::newRow("the second one lands") << false;
+    }
+    void oneThatThisAppHasNoNoteOfIsGivenUpOnlyWhenAgreed()
+    {
+        QFETCH(bool, first);
+        const QString own = savings();
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+            QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+        }
+        QCOMPARE(chain().accepted.size(), 1);
+        const FakeChain::Sent earlier = chain().pending.takeFirst();
+        QVERIFY(QFile::remove(notesFile()));
+        App app(*logos);
+        auto* flow = app.backend->findChild<OperationFlow*>();
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("earlier_elsewhere"));
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("earlier_elsewhere"));
+        flow->limitMilliseconds = 1;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("earlier_give_up"));
+        QCOMPARE(chain().accepted.size(), 1);
+        flow->limitMilliseconds = 60000;
+        QTest::qWait(5);
+        flow->limitMilliseconds = 1;
+        const QVariantMap again = app.agreedPrivately("open", 300, 0, own);
+        QCOMPARE(app.start(again), QString());
+        flow->limitMilliseconds = 60000;
+        QTRY_COMPARE(chain().accepted.size(), 2);
+        // The same nonce, so only one of them can go through.
+        QCOMPARE(chain().accepted.at(1).nonce, earlier.nonce);
+        QCOMPARE(chain().accepted.at(1).owner, earlier.owner);
+        chain().includeAtOnce = true;
+        if (first) {
+            chain().pending.clear();
+            chain().apply(earlier);
+            QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 20000);
+            QCOMPARE(app.error(), QStringLiteral("earlier_went_first"));
+            QCOMPARE(app.backend->flow().value(QStringLiteral("reason")).toString(), earlier.id);
+            // What is left goes on from what the earlier one did, and its fees aren't given again.
+            QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        } else {
+            chain().includePending();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
+        int funded = 0;
+        for (const auto& [id, outcome] : chain().receipts.asKeyValueRange()) funded += id == earlier.id || id == chain().accepted.at(1).id ? outcome == QStringLiteral("applied") : 0;
+        QCOMPARE(funded, 1);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
+    }
+
     // The module's process was started again during the proof and has forgotten it: nobody knows,
     // and it isn't sent a second time.
     void aModuleThatForgotTheProofLeavesItOpen()

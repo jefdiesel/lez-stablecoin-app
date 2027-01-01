@@ -148,6 +148,13 @@ function explain(code, reason) {
         return qsTr("Something changed since you saw this: the position, the protocol's rules or the price. Nothing was sent. Look at the new numbers, then press the button again.")
     case "earlier_transaction":
         return qsTr("An earlier transaction you stopped waiting for has been settled since: it went through, or another one took its place. Nothing new was sent. Look at the position as it is now, then press the button again.")
+    case "earlier_elsewhere":
+        return qsTr("Something was sent for this position before and has no result yet. This app has no note of it, so another app sent it or the note is gone. Nothing was sent now. Try again when fifteen minutes have passed since it was sent.")
+    case "earlier_give_up":
+        return qsTr("Something was sent for this position more than fifteen minutes ago and has no result. This app has no note of it. It may still go through. Nothing was sent now. Press again to send this one anyway: the network takes only one of the two, and the app says if it was the earlier one.")
+    case "earlier_went_first":
+        return qsTr("The earlier transaction for this position most likely went through after all, so this one can no longer go through and did nothing.")
+            + (clean(reason) !== "" ? " " + qsTr("The earlier one is %1.").arg(breakable(clean(reason))) : "") + " " + qsTr("Check the position, then start what is left if you still want it.")
     case "earlier_settled":
         return qsTr("Nothing new was sent. A transaction you stopped waiting for isn't waiting any more. Read the notice about it first.")
     case "earlier_waiting":

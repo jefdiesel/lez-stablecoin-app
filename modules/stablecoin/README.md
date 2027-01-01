@@ -75,7 +75,7 @@ These do a whole operation from private accounts, so that an app needs no order 
 | `checkPublicUse({operation, ownerId, feePayerId, …})` | `use`: `fine`, `private`, `may_be_private` or `unknown`, with the accounts it is about. Ask it before a public operation. `unknown` is not a no. |
 | `agreePublicUse({accountIds})` | The person was asked and uses these in public. |
 
-An `unknown` transaction can be given up with `giveUpLast: true` in `startPrivate`. The new one has the same nonce of the position's account, so only one of the two can go through. What a private payer is charged has no hard limit once its proof has begun.
+An `unknown` transaction can be given up with `giveUpLast: true` in `startPrivate`. The new one has the same nonce of the position's account, so only one of the two can go through. `placeTaken` says that another transaction of that account has gone through, or this one has and its receipt is late: nothing is left to wait for, and `startPrivate` goes on from what the chain shows. What a private payer is charged has no hard limit once its proof has begun.
 
 The notes are one file per program and chain in the module's own folder. They name accounts and amounts, never a phrase, a key or a password. Without them a position is found all the same, and is called `may_be_private`.
 
