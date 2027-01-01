@@ -1302,6 +1302,7 @@ stablecoin_module::private_actions::Actions& StablecoinModuleImpl::privateAction
         {"accountNonces", &StablecoinModuleImpl::accountNonces},
         {"positionAccount", &StablecoinModuleImpl::positionAccount},
         {"accountFunds", &StablecoinModuleImpl::accountFunds},
+        {"positions", &StablecoinModuleImpl::positions},
         {"previewOperation", &StablecoinModuleImpl::previewOperation},
         {"transactionStatus", &StablecoinModuleImpl::transactionStatus},
         {"submissionState", &StablecoinModuleImpl::submissionState},
@@ -1362,6 +1363,30 @@ LogosMap StablecoinModuleImpl::previewPrivate(const LogosMap& request) {
 
 LogosMap StablecoinModuleImpl::startPrivate(const LogosMap& request) {
     return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().start(request); });
+}
+
+LogosMap StablecoinModuleImpl::unfinishedPrivate(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().overview(request); });
+}
+
+LogosMap StablecoinModuleImpl::resumePrivate(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().resume(request); });
+}
+
+LogosMap StablecoinModuleImpl::returnPrivate(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().giveBack(request); });
+}
+
+LogosMap StablecoinModuleImpl::dismissPrivate(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().dismiss(request); });
+}
+
+LogosMap StablecoinModuleImpl::checkPublicUse(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().checkPublicUse(request); });
+}
+
+LogosMap StablecoinModuleImpl::agreePublicUse(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().agreePublicUse(request); });
 }
 
 // These two also answer while the wallet proves.

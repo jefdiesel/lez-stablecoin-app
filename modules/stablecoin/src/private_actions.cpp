@@ -107,6 +107,26 @@ Json associated(const Json& note)
     return accounts;
 }
 
+// The public accounts of positions opened from private ones: their own, and those their
+// repayments go through. Also of those that are closed: everybody can still read who they were.
+Names privateSide(const notes::Notes::Read& read)
+{
+    Names found = read.former;
+    for (auto note = read.positions.begin(); note != read.positions.end(); ++note) {
+        if (flag(note.value(), PLAIN)) continue;
+        found.push_back(note.key());
+        if (const auto till = text(note.value(), path::TILL); !till.empty()) found.push_back(till);
+    }
+    return found;
+}
+
+bool isEmpty(const Json& row)
+{
+    return path::isZero(text(row, "native")) && path::isZero(text(row, "collateral")) && path::isZero(text(row, "stablecoin"));
+}
+
+bool takes(const Json& row, const std::string& asset) { return row.contains(asset) && !row.at(asset).is_null(); }
+
 std::string stepAt(const Json& action)
 {
     const auto steps = at(action, "steps", Json::array());
@@ -206,10 +226,8 @@ std::string Actions::prepareAccounts(Json& request, const path::Chain& chain)
     // An ordinary public account that something is moved from stays one.
     if (text(request, "operation") != "hide") {
         note.erase(PLAIN);
-    } else if (note.empty() && !chain.hasPosition && !contains(read.former, owner)) {
-        bool is_till = false;
-        for (const auto& other : read.positions) is_till = is_till || (!flag(other, PLAIN) && text(other, path::TILL) == owner);
-        if (!is_till) note[PLAIN] = true;
+    } else if (note.empty() && !chain.hasPosition && !contains(privateSide(read), owner)) {
+        note[PLAIN] = true;
     }
     for (const auto& which : path::accountsFor(request, chain)) {
         if (accounts.contains(which)) continue;
@@ -668,6 +686,257 @@ Json Actions::state(const Json& request)
     if (!out.is_null()) return out;
     if (const auto stopped = text(action->data(), "stopped"); !stopped.empty()) return bad(stopped);
     return described(*action, stepAt(action->data()).empty() ? "done" : "ready");
+}
+
+// ---- going on, and back ---------------------------------------------------------------------
+
+// What was begun last, with the numbers it was begun with. Without agreedFee it is only shown.
+Json Actions::resume(const Json& request)
+{
+    const auto owner = host_.spell(text(request, "ownerId"));
+    const auto read = host_.notes().read();
+    if (!read.error.empty()) return bad(read.error);
+    const auto note = at(read.positions, owner);
+    const auto goal = text(note, GOAL);
+    // Only these two can be read off the chain. A deposit that went through would be made again.
+    if (goal != "open" && goal != "close") return bad("nothing_begun");
+    auto asked = at(at(note, ACTION), "request");
+    if (text(asked, "operation") != goal) asked = Json::object();
+    asked["operation"] = goal;
+    asked["ownerId"] = owner;
+    for (const char* key : {"collateralAmount", "stablecoinAmount"}) asked[key] = text(note, key);
+    for (const char* key : {"maximumBurn", "warningMargin", "giveUpLast", "agreedFee"})
+        if (request.contains(key)) asked[key] = request.at(key);
+    return request.contains("agreedFee") ? start(asked) : preview(asked);
+}
+
+// What public accounts of a position still hold goes back to private ones.
+Json Actions::giveBack(Json request)
+{
+    if (!request.is_object()) return bad("bad_request");
+    request["operation"] = "hide";
+    return request.contains("agreedFee") ? start(request) : preview(request);
+}
+
+Json Actions::dismiss(const Json& request)
+{
+    if (busy_) return bad("operation_running");
+    const Busy busy(busy_);
+    const auto owner = host_.spell(text(request, "ownerId"));
+    const auto read = host_.notes().read();
+    if (!read.error.empty()) return bad(read.error);
+    Action action {owner, at(read.positions, owner)};
+    if (text(action.note, GOAL).empty()) return bad("nothing_begun");
+    if (!at(action.note, ACTION).empty()) {
+        settle(action);
+        if (!at(action.data(), "sent").empty()) return bad("operation_running");
+    }
+    action.note.erase(GOAL);
+    action.note.erase(ACTION);
+    return save(action).empty() ? good() : bad("records_busy");
+}
+
+// ---- private and public apart ---------------------------------------------------------------
+
+// The positions as the caller has just read them, or read now.
+Json Actions::positions(const Json& request)
+{
+    if (const auto given = request.find("positions"); given != request.end() && given->is_array())
+        return {{"status", "ok"}, {"positions", *given}};
+    return host_.call("positions", Json::object());
+}
+
+// What private accounts hold, what public ones hold that may belong there, and what was begun and
+// isn't finished.
+Json Actions::overview(const Json& request)
+{
+    if (!request.is_object()) return bad("bad_request");
+    const auto own = host_.accounts();
+    if (!own) return bad("account_read_failed");
+    const auto read = host_.notes().read();
+    if (!read.error.empty()) return bad(read.error);
+    const auto listed = positions(request);
+    if (!isOk(listed)) return bad(text(listed, "error"));
+    const auto saved = host_.call("accountFunds", Json::object());
+    const auto open = host_.call("accountFunds", {{"accountIds", own->open}});
+    for (const auto* answer : {&saved, &open})
+        if (!isOk(*answer)) return bad(text(*answer, "error").empty() ? "account_read_failed" : text(*answer, "error"));
+
+    auto shown = good();
+    shown["complete"] = at(saved, "unreadAccounts", Json::array()).empty() && at(open, "unreadAccounts", Json::array()).empty();
+    for (const char* asset : {"native", "collateral", "stablecoin"}) {
+        std::string total = "0";
+        for (const auto& row : at(saved, "accounts", Json::array())) total = path::sum(total, text(row, asset));
+        shown[asset] = total;
+    }
+    Names standing, indebted;
+    for (const auto& position : at(listed, "positions", Json::array())) {
+        standing.push_back(text(position, "ownerId"));
+        if (!path::isZero(text(at(position, "standing"), "normalizedDebtAmount"))) indebted.push_back(standing.back());
+    }
+    Json rows = Json::object();
+    for (const auto& row : at(open, "accounts", Json::array())) rows[text(row, "accountId")] = row;
+    // What was begun and still has something to it. The accounts of those aren't offered for
+    // anything else.
+    Names taken;
+    Json unfinished = Json::array(), waitingCoins = Json::object();
+    for (auto entry = read.positions.begin(); entry != read.positions.end(); ++entry) {
+        const auto& note = entry.value();
+        if (!own->open.count(entry.key())) continue;
+        const auto goal = text(note, GOAL), till = text(note, path::TILL);
+        const bool stands = contains(standing, entry.key());
+        if (stands) {
+            taken.push_back(till);
+            // Brought there for a repayment that didn't happen.
+            if (const auto coins = text(at(rows, till), "stablecoin"); !path::isZero(coins)) waitingCoins[entry.key()] = coins;
+        }
+        // Open, and nothing else was asked for or the debt is there.
+        if (stands && goal == "open" && (path::isZero(text(note, "stablecoinAmount")) || contains(indebted, entry.key()))) continue;
+        if ((goal != "open" && goal != "close")
+            || (!stands && isEmpty(at(rows, entry.key())) && isEmpty(at(rows, till)))) continue;
+        taken.push_back(entry.key());
+        taken.push_back(till);
+        Json begun = {{"ownerId", entry.key()}, {"operation", goal}, {"hasPosition", stands},
+                      {"collateralAmount", text(note, "collateralAmount")}, {"stablecoinAmount", text(note, "stablecoinAmount")}};
+        if (const auto action = at(note, ACTION); !action.empty()) begun["actionId"] = text(action, "id");
+        unfinished.push_back(begun);
+    }
+    // Private is what the notes say, or what was agreed to. An account for collateral on the owner
+    // is a sign, and other apps can have made one too.
+    const auto side = privateSide(read);
+    Names owners, unknown, unsure, reserved;
+    Json waiting = Json::object(), loose = Json::array();
+    for (auto entry = rows.begin(); entry != rows.end(); ++entry) {
+        const auto& row = entry.value();
+        const bool known = contains(read.opened, entry.key()), holds = takes(row, "collateral");
+        if (contains(standing, entry.key())) {
+            if (contains(side, entry.key())) owners.push_back(entry.key());
+            else if (holds && !known) unknown.push_back(entry.key());
+            if (holds && !known && !path::isZero(text(row, "collateral"))) waiting[entry.key()] = text(row, "collateral");
+        } else if (!contains(taken, entry.key()) && !isEmpty(row)) {
+            loose.push_back({{"id", entry.key()}, {"native", text(row, "native")}, {"collateral", text(row, "collateral")},
+                             {"stablecoin", text(row, "stablecoin")}});
+        }
+    }
+    for (const auto& id : standing) {
+        if (contains(owners, id)) continue;
+        if (contains(side, id)) owners.push_back(id);
+        else if (!rows.contains(id)) unsure.push_back(id);
+    }
+    for (const auto& id : own->open)
+        if (contains(side, id)) reserved.push_back(id);
+    shown["unsure"] = unsure;
+    shown["waitingCoins"] = waitingCoins;
+    shown["unknown"] = unknown;
+    shown["exposed"] = loose;
+    shown["owners"] = owners;
+    shown["waiting"] = waiting;
+    shown["unfinished"] = unfinished;
+    // Public accounts that are for no public use.
+    shown["reserved"] = reserved;
+    shown["notesLost"] = read.lost;
+    return shown;
+}
+
+// Whether the accounts of something the person wants to do in public have to do with a private
+// position. `use` is fine, private, may_be_private or unknown, for the accounts named.
+Json Actions::checkPublicUse(const Json& request)
+{
+    if (!request.is_object()) return bad("bad_request");
+    const auto answer = [](const char* use, const std::string& reason, const Names& accounts) {
+        auto result = good();
+        result["use"] = use;
+        result["reason"] = reason;
+        result["accounts"] = accounts;
+        return result;
+    };
+    const bool opens = text(request, "operation") == "open";
+    std::vector<std::pair<std::string, std::string>> parts;
+    Names all;
+    const auto add = [&](const char* key, const char* why) {
+        const auto given = text(request, key);
+        if (given.empty()) return true;
+        const auto id = host_.spell(given);
+        if (id.empty()) return false;
+        parts.emplace_back(id, why);
+        all.push_back(id);
+        return true;
+    };
+    if (!add("feePayerId", "fee_payer_private") || !add("userCollateralHoldingId", "holding_is_private")
+        || !add("userStablecoinHoldingId", "holding_is_private") || (!opens && !add("ownerId", "position_is_private")))
+        return bad("invalid_account_id");
+    const auto read = host_.notes().read();
+    // Notes that can't be read say nothing, and that isn't "no".
+    if (!read.error.empty()) return answer("unknown", read.error, all);
+    const auto apart = privateSide(read);
+    for (const auto& [id, why] : parts)
+        if (contains(apart, id)) return answer("private", why, {id});
+    // An opening that has had something from private accounts isn't finished from public ones.
+    const auto owner = host_.spell(text(request, "ownerId"));
+    if (opens && contains(apart, owner)) {
+        const auto funds = host_.call("accountFunds", {{"accountIds", Json::array({owner})}});
+        const auto found = at(funds, "accounts", Json::array());
+        const Json row = found.empty() ? Json::object() : found[0];
+        if (!isOk(funds) || text(row, "accountId") != owner) return answer("unknown", "account_read_failed", {owner});
+        if (!path::isZero(text(row, "native")) || !flag(row, "canHold")) return answer("private", "opening_is_private", {owner});
+    }
+    // That is all that is proven. Without notes, as after a restore, there are only signs: the
+    // private way always gives the owner an account for collateral, and after a closing that one and
+    // the till are empty. Other apps can have made the same. So the person is told and decides, once
+    // for each account.
+    Names known = read.opened, asked;
+    for (const auto& id : at(request, "agreed", Json::array()))
+        if (id.is_string()) known.push_back(host_.spell(id.get<std::string>()));
+    for (const auto& id : all)
+        if (!contains(known, id) && !contains(asked, id)) asked.push_back(id);
+    if (asked.empty()) return answer("fine", "", {});
+    const auto listed = positions(request);
+    const auto funds = host_.call("accountFunds", {{"accountIds", asked}});
+    if (!isOk(listed) || !isOk(funds) || !at(funds, "unreadAccounts", Json::array()).empty())
+        return answer("unknown", "account_read_failed", asked);
+    Names owners;
+    for (const auto& position : at(listed, "positions", Json::array())) owners.push_back(text(position, "ownerId"));
+    if (!opens) owners.push_back(owner);
+    // In a wallet made from its phrase, or where notes were lost, a missing note means nothing.
+    const bool restored = flag(request, "restored") || read.lost;
+    Names unsure;
+    for (const auto& row : at(funds, "accounts", Json::array())) {
+        const auto emptied = [&](const char* asset) { return takes(row, asset) && path::isZero(text(row, asset)); };
+        if (restored || emptied("collateral") || emptied("stablecoin")
+            || (contains(owners, text(row, "accountId")) && takes(row, "collateral")))
+            unsure.push_back(text(row, "accountId"));
+    }
+    return unsure.empty() ? answer("fine", "", {}) : answer("may_be_private", "may_be_private", unsure);
+}
+
+// The person uses these in public from here on, so they aren't asked about again. An account that
+// opens a position in public has no private note any more.
+Json Actions::agreePublicUse(const Json& request)
+{
+    if (busy_) return bad("operation_running");
+    const Busy busy(busy_);
+    const auto own = host_.accounts();
+    if (!own) return bad("account_read_failed");
+    Names ids;
+    for (const auto& entry : at(request, "accountIds", Json::array())) {
+        const auto id = entry.is_string() ? host_.spell(entry.get<std::string>()) : std::string();
+        if (id.empty()) return bad("invalid_account_id");
+        // Somebody else's isn't this wallet's to agree about.
+        if (own->open.count(id)) ids.push_back(id);
+    }
+    const auto owner = text(request, "operation") == "open" ? host_.spell(text(request, "ownerId")) : std::string();
+    bool running = false;
+    const auto problem = host_.notes().change([&](notes::Notes::Read& all) {
+        if (!owner.empty()) {
+            running = !at(at(at(all.positions, owner), ACTION), "sent").empty();
+            if (running) return;
+            all.positions.erase(owner);
+            all.former.erase(std::remove(all.former.begin(), all.former.end(), owner), all.former.end());
+        }
+        for (const auto& id : ids)
+            if (!contains(all.opened, id)) all.opened.push_back(id);
+    });
+    return running ? bad("operation_running") : problem.empty() ? good() : bad("records_busy");
 }
 
 }  // namespace stablecoin_module::private_actions

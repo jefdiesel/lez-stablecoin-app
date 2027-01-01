@@ -1,7 +1,10 @@
 #include "private_world.h"
 
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <unistd.h>
 
 #include "private_actions.h"
@@ -108,6 +111,12 @@ struct Bench {
             if (!r.contains("accountIds")) rows = world.chain.savings;
             else for (const auto& id : r["accountIds"]) rows.push_back(world.all.at(id.get<std::string>()));
             return with({{"accounts", rows}, {"unreadAccounts", Json::array()}});
+        }
+        if (method == "positions") {
+            Json listed = Json::array();
+            if (world.chain.hasPosition)
+                listed.push_back({{"ownerId", OWNER}, {"standing", {{"normalizedDebtAmount", world.chain.debt}}}});
+            return with({{"positions", listed}});
         }
         if (method == "previewOperation") return with({{"preview", {{"allowed", allowed}, {"violation", allowed ? "" : "undercollateralized"}}}});
         if (method == "transactionStatus") {
@@ -355,4 +364,86 @@ LOGOS_TEST(accounts_are_told_for_the_owners_asked_about_and_no_others)
     LOGOS_ASSERT_EQ(word(asked["positions"][OWNER], "coins"), std::string("private0"));
     LOGOS_ASSERT_EQ(bench.book().save("elsewhere", {{"back", "x"}}), std::string());
     LOGOS_ASSERT(bench.module->accounts({{"ownerIds", {"elsewhere"}}})["positions"].empty());
+}
+
+// Closed in the middle, and gone on with from the note and the chain.
+LOGOS_TEST(what_was_begun_is_shown_gone_on_with_or_brought_back)
+{
+    for (const bool goes_on : {true, false}) {
+        Bench bench;
+        const auto id = word(bench.begin(bench.request("open", "300", "100")), "actionId");
+        for (int step = 0; step < 3; ++step) {
+            bench.module->next({{"actionId", id}});
+            if (!bench.proofs.empty()) bench.prove();
+        }
+        bench.restart();
+        const auto seen = bench.module->overview(Json::object());
+        LOGOS_ASSERT_EQ(seen["unfinished"].size(), 1u);
+        LOGOS_ASSERT_EQ(word(seen["unfinished"][0], "operation"), std::string("open"));
+        LOGOS_ASSERT_EQ(seen["unfinished"][0]["hasPosition"], Json(false));
+        LOGOS_ASSERT_EQ(seen["reserved"], Json::array({OWNER}));
+        LOGOS_ASSERT(seen["exposed"].empty());
+        Json asked = {{"ownerId", OWNER}};
+        const auto call = [&] { return goes_on ? bench.module->resume(asked) : bench.module->giveBack(asked); };
+        const auto shown = call();
+        LOGOS_ASSERT_EQ(word(shown, "error"), std::string());
+        LOGOS_ASSERT(!shown.contains("actionId"));
+        asked["agreedFee"] = shown;
+        LOGOS_ASSERT_EQ(bench.finish(word(call(), "actionId")), std::string("done"));
+        LOGOS_ASSERT_EQ(bench.world.chain.hasPosition, goes_on);
+        LOGOS_ASSERT_EQ(bench.world.chain.debt, std::string(goes_on ? "100" : ""));
+        LOGOS_ASSERT(bench.module->overview(Json::object())["unfinished"].empty());
+        LOGOS_ASSERT_EQ(word(bench.module->resume({{"ownerId", OWNER}}), "error"), std::string("nothing_begun"));
+        if (!goes_on)
+            for (const auto& [name, row] : bench.world.all)
+                if (!in(bench.world.privates, name)) LOGOS_ASSERT(PrivatePath::isZero(word(row, "native")) && PrivatePath::isZero(word(row, "collateral")));
+    }
+}
+
+LOGOS_TEST(what_was_begun_can_be_dismissed_when_nothing_is_out)
+{
+    Bench bench;
+    const auto id = word(bench.begin(bench.request("open", "300", "100")), "actionId");
+    bench.module->next({{"actionId", id}});
+    LOGOS_ASSERT_EQ(word(bench.module->dismiss({{"ownerId", OWNER}}), "error"), std::string("operation_running"));
+    bench.prove();
+    LOGOS_ASSERT_EQ(word(bench.module->dismiss({{"ownerId", OWNER}}), "status"), std::string("ok"));
+    LOGOS_ASSERT_EQ(word(bench.note(), "coins"), std::string("private0"));
+    LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "error"), std::string("action_not_found"));
+}
+
+LOGOS_TEST(a_deposit_is_never_gone_on_with_from_the_chain)
+{
+    Bench bench;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+    bench.begin(bench.request("deposit", "50"));
+    LOGOS_ASSERT_EQ(word(bench.note(), "goal"), std::string("deposit"));
+    LOGOS_ASSERT_EQ(word(bench.module->resume({{"ownerId", OWNER}}), "error"), std::string("nothing_begun"));
+}
+
+LOGOS_TEST(public_use_is_told_apart_as_private_perhaps_fine_or_unknown)
+{
+    Bench bench;
+    bench.world.add("payer", false, "900", {}, {});
+    bench.world.add("emptied", false, "5", "0", {});
+    const auto use = [&](const std::string& payer, bool restored = false) {
+        return bench.module->checkPublicUse({{"operation", "deposit"}, {"feePayerId", payer}, {"restored", restored}});
+    };
+    LOGOS_ASSERT_EQ(word(use("payer"), "use"), std::string("fine"));
+    LOGOS_ASSERT_EQ(word(use("payer", true), "use"), std::string("may_be_private"));
+    LOGOS_ASSERT_EQ(word(use("emptied"), "use"), std::string("may_be_private"));
+    LOGOS_ASSERT_EQ(use("emptied")["accounts"], Json::array({"emptied"}));
+    LOGOS_ASSERT_EQ(word(bench.module->agreePublicUse({{"accountIds", Json::array({"emptied", "stranger"})}}), "status"), std::string("ok"));
+    LOGOS_ASSERT_EQ(word(use("emptied", true), "use"), std::string("fine"));
+    LOGOS_ASSERT_EQ(joined(bench.book().read().opened), std::string("emptied"));
+
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(word(use(OWNER), "reason"), std::string("fee_payer_private"));
+    const auto opening = bench.module->checkPublicUse({{"operation", "open"}, {"ownerId", OWNER}});
+    LOGOS_ASSERT_EQ(word(opening, "reason"), std::string("opening_is_private"));
+    // Notes that can't be read say nothing.
+    { std::ofstream(bench.book().path(), std::ios::trunc) << "{\"version\":99}"; }
+    LOGOS_ASSERT_EQ(word(use("payer"), "use"), std::string("unknown"));
+    { std::ofstream(bench.book().path(), std::ios::trunc) << "half a fi"; }
+    LOGOS_ASSERT_EQ(word(use("payer"), "use"), std::string("may_be_private"));
 }

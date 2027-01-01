@@ -183,6 +183,28 @@ public:
     /// Where an action stands, without sending anything.
     LogosMap privateAction(const LogosMap& request);
 
+    /// What private accounts hold (native, collateral, stablecoin), what was begun and isn't finished, and what public
+    /// accounts hold that may belong to a private position. positions, if the caller has just read them, saves a read.
+    LogosMap unfinishedPrivate(const LogosMap& request);
+
+    /// Go on with what was begun last for ownerId, from what the chain shows. Without agreedFee only the preview, with
+    /// it an actionId as from startPrivate.
+    LogosMap resumePrivate(const LogosMap& request);
+
+    /// Bring what public accounts of ownerId's position still hold to private accounts, all of it or the assets named.
+    /// Without agreedFee only the preview, with it an actionId.
+    LogosMap returnPrivate(const LogosMap& request);
+
+    /// Forget what was begun for ownerId and isn't wanted any more. Not while a transaction of it is out.
+    LogosMap dismissPrivate(const LogosMap& request);
+
+    /// Whether the accounts of a public operation (feePayerId, ownerId, holdings) have to do with a private position:
+    /// use is fine, private, may_be_private or unknown, with the accounts it is about. unknown is not a no.
+    LogosMap checkPublicUse(const LogosMap& request);
+
+    /// The person uses accountIds in public from now on, and isn't asked about them again.
+    LogosMap agreePublicUse(const LogosMap& request);
+
 private:
     using Operation = char* (*)(const char*);
     enum class Read {

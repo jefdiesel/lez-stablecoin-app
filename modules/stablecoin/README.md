@@ -57,6 +57,29 @@ These methods answer what an application would otherwise calculate itself. They 
 | `transactionStatus({transactionId})` | `transactionStatus` is `pending`, `applied` or `reverted`, with `feePaid`. It needs a sequencer endpoint. Without one it returns `receipt_unavailable`. |
 | `submissionState({submissionId})` | For a private transaction that was requested with a `submissionId` of your choice: `state` is `working` while the proof is being made, then `ended` with `result`, the answer the request got. Ask it when your app was closed in the middle. The module knows its last 32 until it is started again, else `submission_not_found`. A `submissionId` is good for one request. With `answerAtOnce: true` the request itself returns `state: working` as soon as the proof has begun. Until it ends, only this method answers, and every other says `wallet_busy` at once. If the wallet's process ends meanwhile, the state ends with `submission_unknown` the next time somebody asks: the transaction may have been sent. |
 
+**From private accounts**
+
+These do a whole operation from private accounts, so that an app needs no order of steps of its own. The position gets a public account of its own, and the money goes back only to private accounts of the open wallet.
+
+| Call | What it gives |
+|---|---|
+| `previewPrivate({operation, ownerId, …})` | `steps` (`name`, `proof`), `estimatedFee` for one transaction, `fees` for all, `setAside`, `leaves` and `stays`, or why it can't be done. `operation` is `open`, `deposit`, `withdraw`, `mint`, `repay`, `close`, `hide` or `claim`, with `collateralAmount`, `stablecoinAmount` and, for closing, `maximumBurn`. Nothing is sent. Only for `hide` in a wallet without any private account is one made. |
+| `startPrivate({…, agreedFee})` | Makes the accounts it needs, writes the action down and gives its `actionId`. Sends nothing. `agreedFee` is the preview: if it costs over a quarter more by now, `fee_rose`. |
+| `nextPrivateStep({actionId})` | Makes and sends one transaction. `state` is `working` while it is proven, `waiting` for its block, `unknown` if it may have been sent, and `done` at the end. Call it until then. While one transaction is out it makes no other, so it is safe to call twice and after a crash. With `askAgain` the node is behind: ask a little later. |
+| `privateAction({actionId})` | The same, without sending. Also answers during a proof. |
+| `unfinishedPrivate({})` | What was begun and isn't finished, what private accounts hold, and what public ones hold that may belong to a private position. |
+| `resumePrivate({ownerId, agreedFee})` | Goes on with an opening or a closing from what the chain shows. Without `agreedFee` the preview. |
+| `returnPrivate({ownerId, assets, agreedFee})` | Brings what the position's public accounts hold back to private ones. Without `agreedFee` the preview. |
+| `dismissPrivate({ownerId})` | Forgets what was begun. Not while a transaction of it is out. |
+| `privateAccounts({ownerIds})` | The accounts noted for these positions. |
+| `checkPublicUse({operation, ownerId, feePayerId, …})` | `use`: `fine`, `private`, `may_be_private` or `unknown`, with the accounts it is about. Ask it before a public operation. `unknown` is not a no. |
+| `agreePublicUse({accountIds})` | The person was asked and uses these in public. |
+
+An `unknown` transaction can be given up with `giveUpLast: true` in `startPrivate`. The new one has the same nonce of the position's account, so only one of the two can go through. What a private payer is charged has no hard limit once its proof has begun.
+
+The notes are one file per program and chain in the module's own folder. They name accounts and amounts, never a phrase, a key or a password. Without them a position is found all the same, and is called `may_be_private`.
+
+
 A position's debt comes as `debt` (fixed point, exact, what the program's collateral check uses), `debtText` (the same, rounded up to a millionth) and `debtAmount` (the whole units it costs to clear it). Show `debtText` beside the ratio: the ratio doesn't follow from `debtAmount`.
 
 `warningMargin` is fixed point: 10²⁵ is one percentage point above the minimum, and the default is 20 points. Two times keep an amount valid. A preview, asked with `allowanceMilliseconds` (fifteen minutes by default), must still hold that long from now, because the transaction waits for a block. Now is the later of the last block's time and this device's, because the chain's clock stands still while the network pauses; a device clock counts for at most a day ahead of the last block, and one that is behind doesn't count. An amount an overview or an opening preview offers holds twice as long from the moment it was offered, so that it still passes when it is previewed and sent some blocks later. The answer's own `allowanceMilliseconds` says how long: half an hour by default. Maximums come as `exact`, true at the snapshot, and `suggested`, still true at the end of that time. `withMargin` still leaves `warningMargin` above the minimum then, and `repay.fullWithAllowance` still clears the debt. Authorising that much costs nothing: the program burns only the debt at inclusion. Name `suggested` as the limit and suggest `withMargin`: at the limit the fee alone soon takes the position below the minimum. A preview that passes now but not after the allowance has `violationLater`: sending it can fail on arrival and still cost the fee.

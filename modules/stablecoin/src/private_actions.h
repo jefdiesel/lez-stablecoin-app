@@ -50,6 +50,12 @@ public:
     Json start(Json request);
     Json next(const Json& request);
     Json state(const Json& request);
+    Json resume(const Json& request);
+    Json giveBack(Json request);
+    Json dismiss(const Json& request);
+    Json overview(const Json& request);
+    Json checkPublicUse(const Json& request);
+    Json agreePublicUse(const Json& request);
 
 private:
     struct Action {
@@ -70,6 +76,7 @@ private:
     Json described(Action& action, const std::string& state) const;
     void finish(Action& action);
     Json meanwhile(const Json& request) const;
+    Json positions(const Json& request);
 
     Host host_;
     bool busy_ = false;
