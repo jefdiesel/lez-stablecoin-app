@@ -395,6 +395,19 @@ Item {
             compare(hintOf("stableAmount").indexOf("You have 0"), -1)
         }
 
+        function test_a_long_amount_never_hides_its_first_digits() {
+            fake.estimate = privatePlan
+            open(390)
+            press("stableOpenPosition")
+            const field = shown("stableOpenCollateral"), input = field.textInput
+            input.forceActiveFocus()
+            field.text = "600000000000000000000"
+            input.cursorPosition = field.text.length
+            shown("stableOpenMint").textInput.forceActiveFocus()
+            compare(field.text, "600,000,000,000,000,000,000")
+            verify(input.positionToRectangle(0).x >= 0, "the first digit is at " + input.positionToRectangle(0).x)
+            verify(input.contentWidth <= input.width, input.contentWidth + " in " + input.width)
+        }
         function test_unknown_programs_are_named_before_a_proof() {
             fake.estimate = privatePlan
             open(390)

@@ -18,15 +18,21 @@ LogosFormField {
     readonly property string amount: T.digitsOf(field.text)
     readonly property bool invalid: field.text.trim() !== "" && amount === ""
 
-    function set(value) { field.text = T.group(value) }
+    function set(value) {
+        field.text = T.group(value)
+        field.textInput.cursorPosition = 0
+    }
     function clear() { field.text = "" }
 
     Layout.fillWidth: true
     help: invalid ? "" : T.breakable(hint)
     error: invalid ? qsTr("Enter a whole number, like 1234567 or 1,234,567. There are no fractions of a unit.") : ""
 
-    RowLayout {
-        spacing: Theme.spacing.small
+    GridLayout {
+        // On a phone the button goes below, so that a long amount fits.
+        columns: root.width < 300 ? 1 : 2
+        columnSpacing: Theme.spacing.small
+        rowSpacing: Theme.spacing.small
 
         LogosTextField {
             id: field
@@ -34,8 +40,9 @@ LogosFormField {
             Layout.fillWidth: true
             placeholderText: "0"
             Accessible.name: root.label
-            // Separators are added when the field is left, never while typing in it.
-            textInput.onActiveFocusChanged: if (!textInput.activeFocus && root.amount !== "") text = T.group(root.amount)
+            // Separators are added when the field is left, never while typing in it. What doesn't fit
+            // is then cut off at the end: an amount without its first digits reads as another one.
+            textInput.onActiveFocusChanged: if (!textInput.activeFocus && root.amount !== "") root.set(root.amount)
             textInput.inputMethodHints: Qt.ImhDigitsOnly
         }
 
