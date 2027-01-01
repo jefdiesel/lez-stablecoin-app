@@ -14,14 +14,38 @@ account, so its debt could never be cleared. By default that account is made for
 alone, and paid into from private accounts and out to them. The Privacy page of the app says what
 others can see, and [`DECISIONS.md`](DECISIONS.md) (51 to 56) what that was read from.
 
+## From private accounts
+
+1. On the Privacy page, move collateral and some of the network's token to private. This step shows
+   the public account, the amount and the private account that receives it.
+2. Open a position. The app makes a public account for it alone, gives it money for fees from a
+   private account, and brings the collateral. What you mint goes to a new private account.
+3. Closing sends the collateral, unused stablecoins and unused fees back to private accounts.
+
+Before each action the app lists its transactions, the fee, how long this device has to work, and
+what each one shows. It asks again if the fee, or the number of transactions, goes up by the time
+you confirm.
+
+A private account that **pays** is not named in the transaction. One that **receives** is. The
+position, its collateral and debt, every amount and every time are public, and all transactions of
+one position belong together for anybody to see. An account that is emptied shows by the amount what
+it held. Matching amounts or times can give away who it is.
+
+## Finding positions again
+
+In a Basecamp without a wallet, "I have a recovery phrase" takes the phrase and a new password. The wallet finds
+its accounts on the chain, and the app finds the positions on them. The app's notes aren't
+restored: old repayment accounts then show under your public accounts on the Privacy page, if
+anything is left on them. A wallet that is already there is never replaced.
+
 ## What it keeps on the device
 
 In plain text, in the folder `Logos` of the user's configuration folder (on macOS in
 `Library/Preferences`):
 
 - in the settings `StablecoinUI`, the warning margin and the shared wallet settings;
-- in `StablecoinUI.transactions`, for each combination of wallet file, program and network, named by a hash of the three, a
-  note about the transaction that isn't settled yet and about those the user stopped waiting
+- in `StablecoinUI.transactions`, for each combination of wallet file, program and network, named by a
+  hash of the three, a note about the transaction that isn't settled yet and about those the user stopped waiting
   for: which action, the position's account, the fee payer, the token accounts and amounts,
   the transaction id, the signers' nonces and the time it was sent;
 - in the settings `StablecoinUI`, for a position opened from private accounts, which private
@@ -50,11 +74,14 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
   app doesn't guess.
 - **"If nothing changes" can be some minutes older than the rest of the page.** It is worked
   out again when the position or the protocol changes, and names its own time.
-
 - **The private way is slow.** The device proves each step that touches a private account. The app
-  has to stay open for an action, and goes on with it after a restart.
+  has to stay open for an action. Closed in the middle, it sends nothing more by itself: it shows
+  what is left and goes on when you say so.
 - **The private way stops when a program is upgraded,** until this app knows the new version.
+- **One private account has to hold a whole fee.** The wallet can't add up several for it.
 - **A restore reads the whole chain, and starts over if it is interrupted.**
+- **After a restore, an old repayment account looks like any other public account.** The app can't
+  tell that it belonged to a position, so it can be offered for public actions.
 
 ## Layout
 

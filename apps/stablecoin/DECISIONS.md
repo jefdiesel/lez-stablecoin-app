@@ -336,6 +336,8 @@ Newest last. Each entry is what was decided and why.
     A private account that pays is in none of them. One that receives is in all of them, so several
     withdrawals to *back* show as one receiver. Times and amounts are public, and with few private
     transactions on the network they can be enough to guess who it is. The Privacy page says so.
+    An account that is emptied shows by the amount what it held: with Max, and for all but the last
+    account when one isn't enough. Nobody sees that this is so, but they can guess it.
 54. **A private account pays for the last step.** When the owner pays for sending its own rest, the
     part of the fee that the network set aside and didn't use stays on it: 3,254,139 in the
     measured closing, where sending that privately costs about 5,160,000. A public transfer costs
@@ -363,15 +365,21 @@ Newest last. Each entry is what was decided and why.
     isn't on the chain in words, so after a restore these three are made anew. Nothing is lost by
     it: an opening that was cut off shows as money on a public account that can be taken back, and
     so do stablecoins left on an old till.
-59. **The wallet asks for 7 blocks at a time.** The sequencer refuses an answer above 10 MiB, which
-    100 blocks with proofs exceed (LEZ#1059), and a single refusal ends a restore. A block has at
-    most 1 MiB and travels as base64, so 7 always fit. The app lowers the number in the wallet's
-    settings before it opens it, and changes nothing else there.
+59. **A wallet made or restored here asks for 7 blocks at a time.** The sequencer refuses an answer
+    above 10 MiB, which 100 blocks with proofs exceed (LEZ#1059), and a single refusal ends a
+    restore. A block has at most 1 MiB and travels as base64, so 7 always fit. The setting is in the
+    wallet's own file, which the command line wallet and other apps share, so the app leaves the
+    file of a wallet that exists as it is. Such a wallet can still be refused if it has a long
+    stretch of full blocks to read; that is for LEZ to solve. What the small number costs, measured
+    on the public testnet while another restore was reading too, 180 seconds each: 1,914 blocks at
+    7 a request, 2,127 at 20 and 2,461 at 100. The chain makes about 1,200 blocks a day, so catching
+    up on a day takes about 1 minute 50 at 7 and 1 minute 30 at 100.
 60. **A restore can't go on where it stopped.** `lez_core` searches in one call and starts at the
     first block each time. The app shows how many blocks are read, marks a wallet whose restore
     didn't finish, and doesn't open such a wallet as if it were whole. What an unfinished one left
     is renamed, not deleted. A restore never replaces a wallet.
-61. **The phrase is kept as short as possible.** It is checked against the word list and its
+61. **The phrase is kept as short as possible.** A phrase pasted into the field stays on the
+    clipboard: the app doesn't empty what other programs put there. It is checked against the word list and its
     checksum before anything is made. The field hides it unless asked, and is emptied when the
     search starts, on a refusal and on closing. It is never written to a file, a setting or the
     log, and a message names a wrong word by its place only. The backend overwrites its copy when
@@ -387,3 +395,22 @@ Newest last. Each entry is what was decided and why.
     receipt, only that the account has moved on. Nothing is sent until the user says "I have seen
     this, go on". If another transaction was sent in between, the notice says that it can't tell
     which of the two went through. It holds for every action, public and private.
+63. **The accounts of a private position stay out of everything public.** They aren't offered as fee
+    payer or token account, and a public action is checked for them against the chain at the click.
+    A position whose owner couldn't be read isn't offered the public way until it could. One thing
+    can't be known: after a restore, an old till without the app's note looks like any other public
+    account with stablecoins.
+64. **What was agreed is what is sent.** The fee, the money for later fees and the number of
+    transactions are worked out again at the click. Above a quarter more, or with one transaction
+    more, nothing is sent and the new numbers are shown. The module has the wallet try every private
+    step out before it is proven, because afterwards a fee that couldn't be paid looks the same as a
+    transaction that got lost. A public payer must also hold the highest fee that gets signed: the
+    price can rise during the minutes of a proof, and the trial doesn't check that.
+65. **Collateral that somebody sends to a position's account during its closing is left there.**
+    Moving it would cost a proof, for any amount. It shows afterwards and can be moved then.
+66. **A proof can outlive the app, and that is waited out.** Closing Basecamp ends the wallet and the
+    proof with it, and nothing was sent. If only the app is closed, the wallet may go on and send.
+    The note written before the proof tells the next start, which watches the owner's nonce and
+    sends nothing meanwhile. `OperationFlow` can also ask whoever makes the proof (`resume`), as the
+    liquidation app does; `stablecoin_module` doesn't keep such a list yet, so here the wait
+    can't say "still proving".
