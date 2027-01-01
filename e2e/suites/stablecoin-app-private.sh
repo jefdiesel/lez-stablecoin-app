@@ -3,7 +3,7 @@
 # private accounts, a position is opened, changed and closed from them, and nothing stays on a
 # public account. apps/stablecoin/tests/private.mjs clicks through it and compares each result with
 # the chain. Then a second Basecamp that knows nothing restores the wallet from its recovery phrase
-# in the app and must find the same position, and nothing it wrote may hold two neighbouring words
+# in the app and must find the same position and close it, and nothing it wrote may hold two neighbouring words
 # of the phrase. The phrase is a published test vector of BIP-39. The proofs are stand-ins
 # (RISC0_DEV_MODE=1): this tests the steps, not the proving.
 # How to run it, and its settings: stablecoin-app.sh.
@@ -45,6 +45,8 @@ stop_basecamp
 if grep -rlaF "/logos-restore-" "$fresh"; then echo "the files above name the address of the restore" >&2; exit 1; fi
 start_basecamp "$fresh" "$fresh/wallet"
 RESTORE_PART=reopen journey restore.mjs "$fresh/wallet"
+# The phrase gives back control, not only the view: the position closes from here.
+PRIVATE_PART=close journey private.mjs "$fresh/wallet"
 stop_basecamp
 # Basecamp's own log is in $output; what a crash would leave is under the folder's home.
 node "$repo_root/apps/stablecoin/tests/leaks.mjs" "$fresh" "$output"

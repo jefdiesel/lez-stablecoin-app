@@ -268,7 +268,7 @@ part("change", "a position changes from private accounts", async (app) => {
   const other = before.exposed.find((row) => row.stablecoin !== "" && row.stablecoin !== "0");
   if (other) await hide(app, other.id, "stablecoin");
   await tab(app, "stablePositionsTab");
-  const owner = first || before.owners[0];
+  const owner = first || before.owners[0] || (before.unknown || [])[0]; // The last one: after a restore the notes are gone.
   const was = chainPosition(owner);
   const tenth = BigInt(COLLATERAL) / 10n;
   await change(app, owner, "deposit", String(tenth));
@@ -287,7 +287,7 @@ part("close", "the position closes, and nothing stays public", async (app) => {
   await enter(app);
   await tab(app, "stablePositionsTab");
   let before = await settled(app);
-  const owner = first || before.owners[0];
+  const owner = first || before.owners[0] || (before.unknown || [])[0]; // The last one: after a restore the notes are gone.
   // Closing costs more stablecoins than were minted. On a new chain nobody else has any, so a
   // second position brings the difference.
   const cost = BigInt((await backend(app, "backend.positions")).find((row) => row.ownerId === owner).standing.debtAmount);
