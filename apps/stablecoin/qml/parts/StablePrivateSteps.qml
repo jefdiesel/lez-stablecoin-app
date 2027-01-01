@@ -39,6 +39,7 @@ ColumnLayout {
         font.weight: Theme.typography.weightBold
         text: root.proofs === 0
             ? T.plural(root.steps.length, qsTr("%1 transaction.").arg(root.steps.length), qsTr("%1 transactions, one after the other.").arg(root.steps.length))
+            : root.steps.length === 1 ? qsTr("1 transaction. This computer has to prove it: %1, plus the block.").arg(T.proofTime(1, root.proofSeconds))
             : qsTr("%1 transactions. This computer has to prove %2 of them: %3 in all, plus the blocks.")
                 .arg(root.steps.length).arg(root.proofs).arg(T.proofTime(root.proofs, root.proofSeconds))
     }

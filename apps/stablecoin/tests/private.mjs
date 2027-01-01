@@ -1,6 +1,6 @@
 // The private way through the app, against a local chain: money goes to private accounts, a
 // position is opened and closed from them, and everything is private again in the end.
-// Environment as for positions.mjs. PRIVATE_PART picks one part: looks, fund, open, change or close.
+// Environment as for positions.mjs. PRIVATE_PART picks one part: looks, small, fund, open, change or close.
 // PRIVATE_MARGIN is how many thousandths more than the debt there must be to close at once.
 //
 // Every transaction and what the accounts held before and after are written to
@@ -129,6 +129,16 @@ test("private: ten looks at a move make at most one account", async (app) => {
   const has = count();
   await note({ looks: 10, privateBefore: had, privateAfter: has });
   equal(has, had || 1, "private accounts after ten looks");
+});
+
+// One proof by itself, to see what it takes on this computer.
+test("private: a little of the network's token moves", async (app) => {
+  if (!parts.includes("small")) return;
+  await openApp(app);
+  const before = await settled(app);
+  const payer = before.exposed.slice().sort((a, b) => b.native.length - a.native.length || (b.native > a.native ? 1 : -1))[0];
+  await hide(app, payer.id, "native", "50000000");
+  equal((await settled(app)).native, String(BigInt(before.native) + 50000000n), "the private balance");
 });
 
 test("private: money moves to private accounts", async (app) => {
