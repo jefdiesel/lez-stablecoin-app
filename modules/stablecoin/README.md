@@ -67,7 +67,7 @@ These do a whole operation from private accounts, so that an app needs no order 
 | `startPrivate({…, agreedFee})` | Makes the accounts it needs, writes the action down and gives its `actionId`. Sends nothing. `agreedFee` is the preview: if it costs over a quarter more by now, `fee_rose`. |
 | `nextPrivateStep({actionId})` | Makes and sends one transaction. `state` is `working` while it is proven, `waiting` for its block, `unknown` if it may have been sent, and `done` at the end. Call it until then. While one transaction is out it makes no other, so it is safe to call twice and after a crash. `onlyCheck` looks whether the next one still holds and sends nothing, `submissionId` names the submission, and with `step` only that one is sent. With `askAgain` the node is behind: ask a little later. |
 | `privateAction({actionId})` | The same, without sending. Also answers during a proof. |
-| `unfinishedPrivate({})` | What was begun and isn't finished, what private accounts hold, and what public ones hold that may belong to a private position. |
+| `unfinishedPrivate({})` | What was begun and isn't finished, what private accounts hold, and what public ones hold that may belong to a private position. Private accounts are as the wallet last read them: call `syncPrivateAccounts` first. |
 | `resumePrivate({ownerId, agreedFee})` | Goes on with an opening or a closing from what the chain shows. Without `agreedFee` the preview. |
 | `returnPrivate({ownerId, assets, agreedFee})` | Brings what the position's public accounts hold back to private ones. Without `agreedFee` the preview. |
 | `dismissPrivate({ownerId})` | Forgets what was begun. Not while a transaction of it is out. |

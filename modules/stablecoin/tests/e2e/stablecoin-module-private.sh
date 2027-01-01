@@ -109,7 +109,9 @@ begin "$(jq -cn --arg id "$CAROL_USDC" '{operation: "hide", ownerId: $id, assets
 go_on "the collateral is on a private account"
 begin "$(jq -cn --arg id "$CAROL_STABLE" '{operation: "hide", ownerId: $id, assets: ["stablecoin"]}')"
 go_on "the stablecoins are on a private account"
-held() { ask unfinishedPrivate '{}' | jq -r '"\(.collateral) \(.stablecoin) \(.complete)"'; }
+# Private accounts are as the wallet last read them, so it catches up first.
+unfinished() { module_call syncPrivateAccounts | jq -e '.result.status == "ok"' >/dev/null && ask unfinishedPrivate '{}'; }
+held() { unfinished | jq -r '"\(.collateral) \(.stablecoin) \(.complete)"'; }
 eventually "private accounts hold" "9900000 20000 true" held
 
 echo "# Open, and everything ends while a proof is made"
@@ -157,11 +159,11 @@ till="$(ask privateAccounts '{ownerIds: [$id]}' --arg id "$OWNER" | jq -r --arg 
 go_on "the position is closed"
 gone() { ask positionAccount '{ownerId: $id}' --arg id "$OWNER" | jq -r '.status + .error'; }
 eventually "no position any more" errornot_found gone
-all_back() { ask unfinishedPrivate '{}' | jq -r '"\(.collateral) \(.stablecoin | tonumber | . > 19000 and . <= 20000) \(.unfinished | length)"'; }
+all_back() { unfinished | jq -r '"\(.collateral) \(.stablecoin | tonumber | . > 19000 and . <= 20000) \(.unfinished | length)"'; }
 eventually "all collateral is back, and it cost no more than the debt and its fee" "9900000 true 0" all_back
 public_rest() {
   ask accountFunds '{accountIds: $ids}' --argjson ids "$(jq -cn '$ARGS.positional | map(select(. != ""))' --args "$OWNER" "$till")" \
-    | jq -r '[.accounts[] | .native, .collateral, .stablecoin | tonumber] | add'
+    | jq -r '[.accounts[] | .native, .collateral, .stablecoin | if . == "" then 0 else tonumber end] | add'
 }
 eventually "nothing is left on its public accounts" 0 public_rest
 

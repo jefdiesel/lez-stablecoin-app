@@ -185,6 +185,7 @@ public:
 
     /// What private accounts hold (native, collateral, stablecoin), what was begun and isn't finished, and what public
     /// accounts hold that may belong to a private position. positions, if the caller has just read them, saves a read.
+    /// Private accounts are as the wallet last synced them: syncPrivateAccounts first.
     LogosMap unfinishedPrivate(const LogosMap& request);
 
     /// Go on with what was begun last for ownerId, from what the chain shows. Without agreedFee only the preview, with
