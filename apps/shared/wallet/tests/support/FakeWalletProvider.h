@@ -59,6 +59,16 @@ public:
         return createWalletResult;
     }
 
+    QString restoredPhrase;
+    RestoreCallback pendingRestore;
+    void restoreWalletAsync(const WalletPaths& paths, const QString&, const QString& mnemonic,
+                            RestoreCallback callback, ProgressCallback = {}) override
+    {
+        lastPaths = paths;
+        restoredPhrase = mnemonic;
+        pendingRestore = std::move(callback);
+    }
+
     WalletSnapshot snapshot(bool forceRefresh) override
     {
         ++snapshotCalls;

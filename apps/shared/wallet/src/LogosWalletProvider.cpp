@@ -2,8 +2,10 @@
 
 #include <utility>
 
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -11,10 +13,12 @@
 #include <QJsonParseError>
 #include <QObject>
 #include <QPointer>
+#include <QSaveFile>
 #include <QThread>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QtEndian>
 
 #include "logos_sdk.h"
 
@@ -34,6 +38,84 @@ constexpr int CAPABILITY_WARMUP_MAX_ATTEMPTS = 100;
 // fresh wallet on a live network.
 constexpr int WALLET_CREATE_TIMEOUT_MS = 120000;
 constexpr quint64 SNAPSHOT_SYNC_CHUNK_BLOCKS = 512;
+// A restore reads the whole chain in one call.
+constexpr int WALLET_RESTORE_PROGRESS_MS = 2000;
+constexpr int WALLET_RESTORE_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+constexpr int WALLET_FFI_INVALID_PHRASE = 17;
+// How many layers of the wallet's account tree are searched: 255 accounts of each kind, then
+// twice as many for as long as the last layer turns out to be used.
+constexpr unsigned RESTORE_DEPTH = 9;
+constexpr unsigned RESTORE_MAX_DEPTH = 13;
+// The wallet asks for 100 blocks at once. The sequencer refuses an answer above 10 MiB, which
+// a stretch of private transactions reaches (LEZ#1059), and the wallet then never catches up.
+// It can't ask for fewer after a refusal, and one refusal ends a restore. A block is 1 MiB at
+// most and travels as base64, so 7 always fit.
+constexpr int BLOCKS_PER_REQUEST = 7;
+const QString BLOCKS_PER_REQUEST_KEY = QStringLiteral("seq_block_poll_max_amount");
+
+// Lowers the wallet's own setting, or writes the settings it would write itself with that one
+// lowered. Anything unexpected in the file is left for the wallet to judge.
+void limitBlocksPerRequest(const QString& path)
+{
+    QJsonObject config {
+        { QStringLiteral("sequencer"), QJsonObject { { QStringLiteral("sequencer_addr"),
+                                                       QStringLiteral("https://testnet.lez.logos.co/") } } },
+        { QStringLiteral("seq_poll_timeout"), QStringLiteral("12s") },
+        { QStringLiteral("seq_tx_poll_max_blocks"), 5 },
+        { QStringLiteral("seq_poll_max_retries"), 5 },
+    };
+    QFile file(path);
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly))
+            return;
+        config = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        if (config.value(BLOCKS_PER_REQUEST_KEY).toInt() <= BLOCKS_PER_REQUEST)
+            return;
+    }
+    config[BLOCKS_PER_REQUEST_KEY] = BLOCKS_PER_REQUEST;
+    QSaveFile changed(path);
+    if (changed.open(QIODevice::WriteOnly)) {
+        changed.write(QJsonDocument(config).toJson());
+        changed.commit();
+    }
+}
+
+QString nullifierPath(const QString& storage)
+{
+    const QFileInfo info(storage);
+    return info.path() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(".nullifiers");
+}
+
+// How many blocks the wallet has read, from the file it adds each block's spent notes to: how
+// many, in 4 bytes, and 32 bytes for each. Only to show how far a restore is, in which the
+// wallet answers nothing.
+quint64 blocksRead(const QString& storage)
+{
+    QFile file(nullifierPath(storage));
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+    quint64 blocks = 0;
+    for (;;) {
+        const QByteArray count = file.read(4);
+        if (count.size() != 4)
+            return blocks;
+        const qint64 next = file.pos() + qint64(qFromLittleEndian<quint32>(count.constData())) * 32;
+        if (next > file.size() || !file.seek(next))
+            return blocks;
+        ++blocks;
+    }
+}
+
+// What an unfinished restore left is kept under another name rather than deleted.
+bool setAsideUnfinishedRestore(const QString& storage)
+{
+    const QString ending = QStringLiteral(".unfinished-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    for (const QString& path : { storage, nullifierPath(storage) })
+        if (QFileInfo::exists(path) && !QFile::rename(path, path + ending))
+            return false;
+    return true;
+}
 
 WalletFailure walletOpenFailure(int result)
 {
@@ -203,6 +285,8 @@ struct LogosWalletProvider::Impl {
     std::unique_ptr<QObject> callbackContext = std::make_unique<QObject>();
     std::unique_ptr<LogosModules> ownedLogos;
     LogosModules* logos = nullptr;
+    // The password of the wallet an unfinished restore left open.
+    QString restorePassword;
 };
 
 LogosWalletProvider::LogosWalletProvider(LogosAPI* api)
@@ -236,6 +320,8 @@ WalletSession LogosWalletProvider::connect(const WalletPaths& paths)
     } else {
         if (!QFileInfo::exists(paths.storage))
             return failedSession(WalletFailure::WalletMissing);
+        if (QFileInfo::exists(paths.config))
+            limitBlocksPerRequest(paths.config);
         const auto result = m_impl->logos->lez_core.open(
             paths.config, paths.storage, paths.password, USE_RPC_SEQUENCER);
         const WalletFailure failure = walletOpenFailure(result);
@@ -340,6 +426,8 @@ void LogosWalletProvider::openAfterCapabilityAsync(
             (*finishOpen)(false, WalletFailure::WalletMissing);
             return;
         }
+        if (QFileInfo::exists(paths.config))
+            limitBlocksPerRequest(paths.config);
         m_impl->logos->lez_core.openAsync(
             paths.config, paths.storage, paths.password, USE_RPC_SEQUENCER,
             [this, alive, generation, finishOpen](int result) {
@@ -389,6 +477,12 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
         || !QDir().mkpath(storageInfo.absolutePath())) {
         return failedCreation(WalletFailure::CreateFailed);
     }
+    if (QFileInfo::exists(unfinishedRestorePath(paths.storage))) {
+        if (!setAsideUnfinishedRestore(paths.storage)
+            || !QFile::remove(unfinishedRestorePath(paths.storage)))
+            return failedCreation(WalletFailure::CreateFailed);
+    }
+    limitBlocksPerRequest(paths.config);
 
     struct CreationState {
         QString mnemonic;
@@ -425,6 +519,109 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     }
 
     return creation;
+}
+
+void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QString& password,
+                                             const QString& mnemonic, RestoreCallback callback,
+                                             ProgressCallback progress)
+{
+    if (!recoveryPhraseProblem(mnemonic).isEmpty())
+        return callback(WalletFailure::InvalidPhrase);
+    if (!m_impl->logos)
+        return callback(WalletFailure::WalletUnavailable);
+
+    clearSnapshot();
+    const quint64 generation = ++m_generation;
+    const QPointer<QObject> alive(m_impl->callbackContext.get());
+    const QString marker = unfinishedRestorePath(paths.storage);
+    auto* watch = new QTimer(m_impl->callbackContext.get());
+    const auto finish = std::make_shared<RestoreCallback>(
+        [callback = std::move(callback), watch](WalletFailure failure) {
+            delete watch;
+            callback(failure);
+        });
+
+    // Searches to a depth, and one deeper if that wasn't deep enough.
+    const auto startWatch = [this, alive, storage = paths.storage, progress, watch] {
+        m_impl->logos->lez_core.get_current_block_heightAsync(
+            [alive, storage, progress, watch = QPointer<QTimer>(watch)](int height) {
+                if (!alive || !watch || height <= 0)
+                    return;
+                QObject::connect(watch, &QTimer::timeout, watch, [storage, progress, height] {
+                    reportSyncProgress(progress, blocksRead(storage), quint64(height));
+                });
+                watch->start(WALLET_RESTORE_PROGRESS_MS);
+            });
+    };
+    // Gone with the last of the functions below: when the search ends, fails or is stopped.
+    struct Phrase {
+        QString text;
+        explicit Phrase(QString value) : text(std::move(value)) { }
+        Q_DISABLE_COPY_MOVE(Phrase)
+        ~Phrase() { wipe(text); }
+    };
+    const auto phrase = std::make_shared<Phrase>(tidyPhrase(mnemonic));
+    const auto search = std::make_shared<std::function<void(unsigned)>>();
+    const std::weak_ptr<std::function<void(unsigned)>> again = search;
+    *search = [this, alive, generation, phrase, marker, finish, again](unsigned depth) {
+        const auto keep = again.lock();
+        m_impl->logos->lez_core.restore_storageAsync(phrase->text, depth,
+            [this, alive, generation, marker, finish, keep, depth](int result) {
+                if (!alive || generation != m_generation)
+                    return;
+                if (result != WALLET_FFI_SUCCESS)
+                    return (*finish)(result == WALLET_FFI_INVALID_PHRASE
+                                         ? WalletFailure::InvalidPhrase : WalletFailure::RestoreFailed);
+                // A call that got no answer also gives 0. A wallet that was searched is synced.
+                if (m_impl->logos->lez_core.get_last_synced_block() <= 0)
+                    return (*finish)(WalletFailure::RestoreFailed);
+                int used[2] = { 0, 0 };
+                const QVariantList accounts = m_impl->logos->lez_core.list_accounts();
+                for (const QVariant& account : accounts)
+                    ++used[account.toMap().value(QStringLiteral("is_public")).toBool() ? 1 : 0];
+                // The wallet drops unused accounts from the last one back to the first used one,
+                // so more than the layers before it hold means that the last layer is in use.
+                if (qMax(used[0], used[1]) >= 1 << (depth - 2) && depth < RESTORE_MAX_DEPTH)
+                    return (*keep)(depth + 1);
+                if (!save() || !QFile::remove(marker))
+                    return (*finish)(WalletFailure::SaveFailed);
+                m_impl->restorePassword.clear();
+                m_connected = true;
+                (*finish)(WalletFailure::None);
+            }, Timeout(WALLET_RESTORE_TIMEOUT_MS));
+    };
+
+    const bool unfinished = QFileInfo::exists(marker);
+    if (sharedWalletIsOpen()) {
+        if (!unfinished)
+            return (*finish)(WalletFailure::WalletExists);
+        if (m_impl->restorePassword.isEmpty() || password != m_impl->restorePassword)
+            return (*finish)(WalletFailure::RestartNeeded);
+        startWatch();
+        return (*search)(RESTORE_DEPTH);
+    }
+    if (QFileInfo::exists(paths.storage) && !unfinished)
+        return (*finish)(WalletFailure::WalletExists);
+    QFile mark(marker);
+    if (!QDir().mkpath(QFileInfo(paths.config).absolutePath())
+        || !QDir().mkpath(QFileInfo(paths.storage).absolutePath())
+        || !setAsideUnfinishedRestore(paths.storage) || !mark.open(QIODevice::WriteOnly))
+        return (*finish)(WalletFailure::CreateFailed);
+    mark.close();
+    limitBlocksPerRequest(paths.config);
+
+    // The wallet can only restore into one that is open. The phrase of this one is never used.
+    m_impl->logos->lez_core.create_newAsync(
+        paths.config, paths.storage, password, USE_RPC_SEQUENCER,
+        [this, alive, generation, password, finish, search, startWatch](QString unused) {
+            if (!alive || generation != m_generation)
+                return;
+            if (unused.isEmpty())
+                return (*finish)(WalletFailure::CreateFailed);
+            m_impl->restorePassword = password;
+            startWatch();
+            (*search)(RESTORE_DEPTH);
+        }, Timeout(WALLET_CREATE_TIMEOUT_MS));
 }
 
 WalletSnapshot LogosWalletProvider::snapshot(bool forceRefresh)

@@ -19,6 +19,9 @@ public:
                       ProgressCallback progress = {}) override;
     WalletCreation createWallet(const WalletPaths& paths,
                                 const QString& password) override;
+    void restoreWalletAsync(const WalletPaths& paths, const QString& password,
+                            const QString& mnemonic, RestoreCallback callback,
+                            ProgressCallback progress = {}) override;
     WalletSnapshot snapshot(bool forceRefresh = false) override;
     void snapshotAsync(bool forceRefresh,
                        SnapshotCallback callback,

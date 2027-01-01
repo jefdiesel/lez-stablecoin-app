@@ -7,7 +7,8 @@ import Logos.Controls
 import Logos.Layouts
 
 // Creates a wallet, then shows its recovery phrase until the user says it is
-// backed up. Nothing closes it while it works or while the phrase shows.
+// backed up. Or makes the wallet of a phrase the user has. Nothing closes it
+// while it works or while the phrase shows.
 LogosDialog {
     id: root
 
@@ -25,27 +26,69 @@ LogosDialog {
     property int syncRemainingBlocks: 0
     property string syncError: ""
 
+    // Whether the app can restore a wallet, and why it last couldn't.
+    property bool canRestore: false
+    property string restoreError: ""
+    property bool restoreMode: false
+    property bool restoring: false
+    property string phraseError: ""
+
     readonly property bool showingPhrase: root.mnemonic.length > 0
 
     signal createRequested(string password)
+    signal restoreRequested(string password, string phrase)
     signal copyRequested(string text)
     signal cancelSyncRequested()
 
     function tryCreate() {
         root.errorText = ""
+        root.phraseError = root.restoreMode && phraseField.text.trim() === "" ? qsTr("Enter your recovery phrase.") : ""
         root.passwordError = passwordField.text.length === 0 ? qsTr("Password cannot be empty.") : ""
         root.confirmError = root.passwordError.length === 0 && passwordField.text !== confirmField.text
             ? qsTr("Passwords do not match.") : ""
-        if (root.passwordError.length > 0 || root.confirmError.length > 0)
+        if (root.passwordError.length > 0 || root.confirmError.length > 0 || root.phraseError.length > 0)
             return
-        root.createRequested(passwordField.text)
+        if (root.restoreMode)
+            root.restoreRequested(passwordField.text, phraseField.text)
+        else
+            root.createRequested(passwordField.text)
     }
 
+    // The phrase isn't kept longer than it is used.
+    function forgetPhrase() {
+        phraseField.text = ""
+        phraseShown.checked = false
+    }
+
+    function explainRestore(code) {
+        if (code.startsWith("phrase_word:"))
+            return qsTr("Word %1 isn't a recovery word. Check its spelling.").arg(code.slice(12))
+        switch (code) {
+        case "phrase_length": return qsTr("A recovery phrase has 12, 15, 18, 21 or 24 words, with a space between them.")
+        case "phrase_checksum":
+        case "": return ""
+        case "restore_unfinished": return qsTr("The last restore didn't get to the end. Enter your phrase to start again.")
+        case "invalid_phrase": return qsTr("This isn't a valid recovery phrase. Check the words and their order.")
+        case "wallet_exists": return qsTr("There is a wallet here already, so nothing was changed.")
+        case "restart_needed": return qsTr("Quit Basecamp, open it again and enter your phrase once more.")
+        case "restore_failed": return qsTr("The search for your accounts stopped. Nothing is lost: check your connection and start again.")
+        case "capability_unavailable": return qsTr("This app can't restore a wallet.")
+        default: return qsTr("The wallet could not be restored.")
+        }
+    }
+    function restoreRefused() {
+        root.forgetPhrase()
+        root.errorText = root.explainRestore(root.restoreError)
+    }
+    onRestoreErrorChanged: if (root.opened && root.restoreMode && root.restoreError !== "") root.restoreRefused()
+    onRestoringChanged: if (root.restoring) root.forgetPhrase()
+
     parent: Overlay.overlay
-    title: root.showingPhrase ? qsTr("Back up recovery phrase") : qsTr("Create wallet")
+    title: root.showingPhrase ? qsTr("Back up recovery phrase")
+         : root.restoreMode ? qsTr("Restore wallet") : qsTr("Create wallet")
     preferredWidth: 420
     fullPage: true
-    closePolicy: root.busy || root.showingPhrase
+    closePolicy: root.busy || root.restoring || root.showingPhrase
         ? Popup.NoAutoClose
         : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -53,11 +96,15 @@ LogosDialog {
         passwordField.text = ""
         confirmField.text = ""
         acknowledgement.checked = false
-        root.errorText = ""
+        root.forgetPhrase()
+        root.phraseError = ""
         root.passwordError = ""
         root.confirmError = ""
         root.mnemonic = ""
+        root.restoreMode = root.canRestore && root.restoreError === "restore_unfinished"
+        root.errorText = root.restoreMode ? root.explainRestore(root.restoreError) : ""
     }
+    onClosed: root.forgetPhrase()
     onOpened: passwordField.forceActiveFocus()
 
     body: ColumnLayout {
@@ -66,11 +113,13 @@ LogosDialog {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Theme.spacing.large
-            visible: !root.showingPhrase
+            visible: !root.showingPhrase && !root.restoring
 
             LogosText {
                 Layout.fillWidth: true
-                text: root.walletHome.length > 0
+                text: root.restoreMode
+                    ? qsTr("Restoring reads the whole chain, which takes long. If it is cut off, it starts over.")
+                    : root.walletHome.length > 0
                     ? qsTr("Wallet will be stored at %1").arg(root.walletHome)
                     : qsTr("Wallet will use default storage")
                 color: Theme.palette.textSecondary
@@ -79,7 +128,34 @@ LogosDialog {
 
             LogosFormField {
                 Layout.fillWidth: true
-                label: qsTr("Password")
+                visible: root.restoreMode
+                label: qsTr("Recovery phrase")
+                error: root.phraseError
+
+                LogosTextField {
+                    id: phraseField
+                    objectName: "walletPhraseField"
+                    textInput.Accessible.name: phraseField.Accessible.name
+                    textInput.Accessible.description: phraseField.Accessible.description
+                    textInput.inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                    placeholderText: qsTr("Your words, in order")
+                    // Hidden, it can't be copied from the field either.
+                    echoMode: phraseShown.checked ? TextInput.Normal : TextInput.Password
+                    enabled: !root.busy
+                }
+            }
+
+            LogosCheckbox {
+                id: phraseShown
+                objectName: "walletPhraseShown"
+                Layout.fillWidth: true
+                visible: root.restoreMode
+                text: qsTr("Show the words")
+            }
+
+            LogosFormField {
+                Layout.fillWidth: true
+                label: root.restoreMode ? qsTr("New password") : qsTr("Password")
                 error: root.passwordError
 
                 LogosTextField {
@@ -118,6 +194,32 @@ LogosDialog {
                 severity: LogosNotice.Error
                 message: root.errorText
             }
+
+            LogosButton {
+                objectName: "walletRestoreModeButton"
+                Layout.fillWidth: true
+                visible: root.canRestore
+                enabled: !root.busy
+                text: root.restoreMode ? qsTr("Create a new wallet instead") : qsTr("I have a recovery phrase")
+                onClicked: {
+                    root.restoreMode = !root.restoreMode
+                    root.forgetPhrase()
+                    root.errorText = ""
+                    root.phraseError = ""
+                }
+            }
+        }
+
+        LogosNotice {
+            objectName: "walletRestoring"
+            Layout.fillWidth: true
+            shown: root.restoring
+            severity: LogosNotice.Info
+            title: qsTr("Searching for your accounts")
+            message: (root.syncProgressKnown
+                ? qsTr("%1 of %2 blocks read.").arg(root.syncCurrentBlock).arg(root.syncTargetBlock)
+                : qsTr("Starting.")) + " "
+                + qsTr("The wallet reads the whole chain. Keep Basecamp open: if this is cut off, it starts over.")
         }
 
         ColumnLayout {
@@ -189,7 +291,7 @@ LogosDialog {
 
     leftActions: [
         LogosButton {
-            visible: !root.showingPhrase
+            visible: !root.showingPhrase && !root.restoring
             text: qsTr("Cancel")
             enabled: !root.busy
             onClicked: root.close()
@@ -202,8 +304,9 @@ LogosDialog {
             objectName: "createWalletButton"
             visible: !root.showingPhrase
             variant: LogosButton.Variant.Primary
-            text: root.busy ? qsTr("Creating...") : qsTr("Create wallet")
-            enabled: !root.busy
+            text: root.restoring ? qsTr("Restoring...") : root.busy ? qsTr("Creating...")
+                : root.restoreMode ? qsTr("Restore wallet") : qsTr("Create wallet")
+            enabled: !root.busy && !root.restoring
             onClicked: root.tryCreate()
         },
         LogosButton {

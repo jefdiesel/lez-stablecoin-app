@@ -27,6 +27,7 @@ Item {
     readonly property bool synchronizing: root.wallet !== null
         && root.wallet.initialSync === true
         && (root.wallet.syncStatus === "opening" || root.wallet.syncStatus === "syncing")
+    readonly property bool restoring: root.wallet !== null && root.wallet.syncStatus === "restoring"
     readonly property bool syncFailed: root.wallet !== null
         && root.wallet.syncStatus === "error"
     readonly property bool syncProgressKnown: root.wallet !== null
@@ -226,6 +227,9 @@ Item {
             if (root.wallet.syncStatus !== "closed")
                 unlockWalletDialog.close()  // the wallet opened, or is opening, without it
             if (root.wallet.syncStatus === "ready") {
+                // A new wallet's dialog stays for its phrase; a restored one has nothing to show.
+                if (createWalletDialog.restoreMode)
+                    createWalletDialog.close()
                 root.waitingForWallet = false
                 root.busy = false
                 root.cancellationRequested = false
@@ -330,10 +334,10 @@ Item {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: !root.connected && !root.synchronizing && !root.syncFailed
-        enabled: root.wallet !== null && !root.busy
+        enabled: root.wallet !== null && !root.busy && !root.restoring
         compact: true
         variant: LogosButton.Variant.Primary
-        text: root.busy ? qsTr("Connecting...") : qsTr("Connect")
+        text: root.restoring ? qsTr("Restoring...") : root.busy ? qsTr("Connecting...") : qsTr("Connect")
         Accessible.name: qsTr("Connect wallet")
 
         onClicked: {
@@ -830,6 +834,22 @@ Item {
         syncTargetBlock: root.wallet ? root.wallet.syncTargetBlock || 0 : 0
         syncRemainingBlocks: root.wallet ? root.wallet.syncRemainingBlocks || 0 : 0
         syncError: root.wallet ? root.wallet.syncError || "" : ""
+        canRestore: root.wallet !== null && typeof root.wallet.restoreWallet === "function"
+        restoreError: root.wallet ? root.wallet.syncError || "" : ""
+        restoring: root.restoring
+
+        onRestoreRequested: function(password, phrase) {
+            if (!root.wallet || root.busy || root.restoring)
+                return
+            createWalletDialog.errorText = ""
+            root.watchResult(root.wallet.restoreWallet(password, phrase), function(started) {
+                if (!started)
+                    createWalletDialog.restoreRefused()
+            }, function(error) {
+                createWalletDialog.forgetPhrase()
+                createWalletDialog.errorText = qsTr("The wallet could not be restored: %1").arg(error)
+            })
+        }
 
         onCreateRequested: function(password) {
             if (!root.wallet || root.busy)

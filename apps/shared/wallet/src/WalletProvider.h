@@ -16,6 +16,13 @@ enum class WalletFailure {
     SaveFailed,
     ReadFailed,
     CapabilityUnavailable,
+    // There is a wallet already. A restore never replaces one.
+    WalletExists,
+    InvalidPhrase,
+    // The phrase was read, but the chain couldn't be searched to the end.
+    RestoreFailed,
+    // An earlier try left the wallet open with another password; only a new start closes it.
+    RestartNeeded,
 };
 
 QString walletFailureCode(WalletFailure failure);
@@ -51,6 +58,20 @@ inline constexpr char MIN_FEE_RESERVE[] = "16000008";
 
 // Compares u128 decimal strings without narrowing them.
 bool balanceLess(QString left, QString right);
+
+// Marks a storage whose restore didn't get to the end. It isn't the user's wallet yet.
+QString unfinishedRestorePath(const QString& storage);
+
+// Overwrites a text that must not stay in memory, for everybody who shares its storage, and
+// empties it. Only for the last user of a text that isn't built into the program.
+void wipe(QString& secret);
+
+// The phrase in small letters with one space between words, in storage of its own.
+QString tidyPhrase(const QString& phrase);
+
+// What is wrong with a recovery phrase: phrase_length, phrase_word:<which one, from 1>,
+// phrase_checksum, or nothing. The phrase itself is never in the answer.
+QString recoveryPhraseProblem(const QString& phrase);
 
 // A public account whose balance covers the fee-payer selection floor.
 bool canPayFees(const WalletAccount& account, const QString& minimumBalance);
@@ -104,6 +125,7 @@ public:
     using SnapshotCallback = std::function<void(WalletSnapshot)>;
     using HeightCallback = std::function<void(qint64)>;
     using ProgressCallback = std::function<void(WalletSyncProgress)>;
+    using RestoreCallback = std::function<void(WalletFailure)>;
 
     virtual ~WalletProvider() = default;
 
@@ -113,6 +135,15 @@ public:
                               ProgressCallback progress = {}) = 0;
     virtual WalletCreation createWallet(const WalletPaths& paths,
                                         const QString& password) = 0;
+    // Makes the wallet of a recovery phrase and finds its accounts on the chain, which reads
+    // every block: many minutes, in which the wallet answers nothing else. lez_core can't go on
+    // with a search that stopped, so that one starts at the first block again.
+    virtual void restoreWalletAsync(const WalletPaths&, const QString& /*password*/,
+                                    const QString& /*mnemonic*/, RestoreCallback callback,
+                                    ProgressCallback = {})
+    {
+        callback(WalletFailure::CapabilityUnavailable);
+    }
     virtual WalletSnapshot snapshot(bool forceRefresh = false) = 0;
     virtual void snapshotAsync(bool forceRefresh,
                                 SnapshotCallback callback,

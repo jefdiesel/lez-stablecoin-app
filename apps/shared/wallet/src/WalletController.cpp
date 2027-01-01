@@ -55,7 +55,11 @@ WalletController::WalletController(WalletProvider& wallet,
       m_snapshotPollTimer(new QTimer(this))
 {
     m_state.walletHome = defaultWalletHome();
-    m_state.walletExists = QFileInfo::exists(defaultStoragePath());
+    // Half a restored wallet isn't opened: accounts would seem to be missing.
+    const bool unfinished = QFileInfo::exists(unfinishedRestorePath(defaultStoragePath()));
+    m_state.walletExists = !unfinished && QFileInfo::exists(defaultStoragePath());
+    if (unfinished)
+        m_state.syncError = QStringLiteral("restore_unfinished");
 
     m_reachabilityTimer->setObjectName(QStringLiteral("walletReachabilityTimer"));
     m_reachabilityTimer->setInterval(10000);
@@ -106,6 +110,8 @@ void WalletController::openOnStartup()
 
     const QString config = defaultConfigPath();
     const QString storage = defaultStoragePath();
+    if (QFileInfo::exists(unfinishedRestorePath(storage)))
+        return;
     beginOpen(config, storage, {}, true);
 }
 
@@ -115,7 +121,8 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
 {
     if (m_state.isWalletOpen
         || m_state.syncStatus == QStringLiteral("opening")
-        || m_state.syncStatus == QStringLiteral("syncing")) {
+        || m_state.syncStatus == QStringLiteral("syncing")
+        || m_state.syncStatus == QStringLiteral("restoring")) {
     return false;
     }
 
@@ -209,6 +216,12 @@ QString WalletController::createWallet(const QString& configPath,
         return creation.mnemonic;
     }
 
+    syncNewWallet();
+    return creation.mnemonic;
+}
+
+void WalletController::syncNewWallet()
+{
     const quint64 generation = ++m_operationGeneration;
     m_snapshotPollTimer->stop();
     m_refreshInFlight = false;
@@ -242,7 +255,52 @@ QString WalletController::createWallet(const QString& configPath,
                 return;
             applySyncProgress(progress);
         });
-    return creation.mnemonic;
+}
+
+bool WalletController::restoreWallet(const QString& password, const QString& mnemonic)
+{
+    if (m_state.isWalletOpen || password.isEmpty()
+        || m_state.syncStatus == QStringLiteral("opening")
+        || m_state.syncStatus == QStringLiteral("syncing")
+        || m_state.syncStatus == QStringLiteral("restoring"))
+        return false;
+    const QString problem = recoveryPhraseProblem(mnemonic);
+    if (!problem.isEmpty()) {
+        m_state.syncError = problem;
+        emit stateChanged();
+        return false;
+    }
+
+    const QString config = defaultConfigPath();
+    const QString storage = defaultStoragePath();
+    const quint64 generation = ++m_operationGeneration;
+    m_state.syncStatus = QStringLiteral("restoring");
+    m_state.syncError.clear();
+    m_state.syncProgressKnown = false;
+    m_state.syncCurrentBlock = 0;
+    m_state.syncTargetBlock = 0;
+    m_state.syncRemainingBlocks = 0;
+    emit stateChanged();
+    m_wallet.restoreWalletAsync({ config, storage }, password, mnemonic,
+        [this, generation, config, storage](WalletFailure failure) {
+            if (generation != m_operationGeneration)
+                return;
+            if (failure != WalletFailure::None) {
+                m_state.syncStatus = QStringLiteral("closed");
+                m_state.syncError = walletFailureCode(failure);
+                emit stateChanged();
+                return;
+            }
+            m_state.configPath = config;
+            m_state.storagePath = storage;
+            m_state.walletExists = true;
+            QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, false);
+            syncNewWallet();
+        }, [this, generation](WalletSyncProgress progress) {
+            if (generation == m_operationGeneration)
+                applySyncProgress(progress);
+        });
+    return true;
 }
 
 bool WalletController::open(const QString& password, bool requirePasswordCheck)

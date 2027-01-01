@@ -120,6 +120,26 @@ public:
         });
     }
 
+    // What restores answer, one after another, and the accounts each leaves.
+    std::vector<std::pair<int, int>> restores;
+    std::vector<unsigned> restoredDepths;
+    QString restoredPhrase;
+    // Shares its storage with what was sent, so it shows whether that was wiped.
+    QString sentPhrase;
+    void restore_storageAsync(const QString& phrase, unsigned depth, std::function<void(int)> callback,
+                              Timeout = Timeout())
+    {
+        restoredPhrase = QString(phrase.constData(), phrase.size());
+        sentPhrase = phrase;
+        const auto [result, found] = restores.at(restoredDepths.size());
+        restoredDepths.push_back(depth);
+        accounts.clear();
+        for (int index = 0; index < found; ++index)
+            accounts << QVariantMap { { QStringLiteral("account_id"), QString::number(index) },
+                                      { QStringLiteral("is_public"), false } };
+        deliver(QStringLiteral("restore_storage"), std::move(callback), int(result));
+    }
+
     int save()
     {
         ++saveCalls;

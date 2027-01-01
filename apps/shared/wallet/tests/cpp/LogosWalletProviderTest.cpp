@@ -1,4 +1,5 @@
 #include <QByteArray>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -13,6 +14,8 @@
 #include <QUrl>
 #include <QtTest>
 
+#include <memory>
+#include <optional>
 #include <utility>
 
 #include "FakeWalletProvider.h"
@@ -71,6 +74,15 @@ private slots:
     void releasesAsyncSyncProgress();
     void opensConfiguredWalletWhenNoSharedSessionExists();
     void createsAndPersistsWallet();
+    void restoresWallet();
+    void checksRecoveryPhrase_data();
+    void checksRecoveryPhrase();
+    void wipesThePhrase();
+    void restoreTellsItsProgress();
+    void restoreNeverReplacesWallet();
+    void restoreStartsAgain();
+    void limitsBlocksPerRequest();
+    void controllerRestoresWallet();
     void cancelsWalletCreationOnDestruction_data();
     void cancelsWalletCreationOnDestruction();
     void cancelsControllerCreationOnDestruction();
@@ -378,6 +390,251 @@ void LogosWalletProviderTest::createsAndPersistsWallet()
     const WalletCreation unsaved = unsavedProvider.createWallet(paths, QStringLiteral("secret"));
     QCOMPARE(unsaved.failure, WalletFailure::SaveFailed);
     QCOMPARE(unsaved.mnemonic, unsavedModules.lez_core.mnemonic);
+}
+
+namespace {
+// Published with BIP-39 as a test: entropy of zeros.
+const QString PHRASE = QStringLiteral("abandon abandon abandon abandon abandon abandon abandon abandon "
+                                      "abandon abandon abandon about");
+
+struct RestoreCase {
+    QTemporaryDir directory;
+    WalletPaths paths { directory.filePath(QStringLiteral("wallet/wallet_config.json")),
+                        directory.filePath(QStringLiteral("wallet/storage.json")) };
+    LogosModules modules;
+    std::unique_ptr<LogosWalletProvider> provider = std::make_unique<LogosWalletProvider>(&modules);
+
+    bool write(const QString& path)
+    {
+        QFile file(path);
+        return QDir().mkpath(QFileInfo(path).path()) && file.open(QIODevice::WriteOnly) && file.write("x") == 1;
+    }
+    WalletFailure run(const QString& phrase = PHRASE, const QString& password = QStringLiteral("secret"))
+    {
+        auto failure = std::make_shared<std::optional<WalletFailure>>();
+        provider->restoreWalletAsync(paths, password, phrase,
+                                     [failure](WalletFailure value) { *failure = value; });
+        [&] { QTRY_VERIFY(failure->has_value()); }();
+        return failure->value_or(WalletFailure::ReadFailed);
+    }
+    bool unfinished() const { return QFileInfo::exists(unfinishedRestorePath(paths.storage)); }
+};
+}
+
+void LogosWalletProviderTest::restoresWallet()
+{
+    RestoreCase test;
+    auto& core = test.modules.lez_core;
+    core.lastSyncedBlock = 90;
+    // The last of 9 layers is only reached by the 128th account.
+    core.restores = { { 0, 127 } };
+    QCOMPARE(test.run(QStringLiteral(" Abandon abandon\n") + PHRASE.section(QLatin1Char(' '), 2) + QStringLiteral("  ")), WalletFailure::None);
+    QCOMPARE(core.restoredPhrase, PHRASE);
+    QCOMPARE(core.restoredDepths, std::vector<unsigned>({ 9 }));
+    QCOMPARE(core.createdPassword, QStringLiteral("secret"));
+    QVERIFY(core.saveCalls > 0);
+    QVERIFY(!test.unfinished());
+
+    RestoreCase deep;
+    deep.modules.lez_core.lastSyncedBlock = 90;
+    deep.modules.lez_core.restores = { { 0, 128 }, { 0, 300 }, { 0, 300 } };
+    QCOMPARE(deep.run(), WalletFailure::None);
+    QCOMPARE(deep.modules.lez_core.restoredDepths, std::vector<unsigned>({ 9, 10, 11 }));
+
+    for (const char* phrase : { "", "abandon abandon about", "zebra zebra zebra zebra zebra zebra zebra zebra zebra zebra zebra zebra" }) {
+        RestoreCase wrong;
+        QCOMPARE(wrong.run(QString::fromLatin1(phrase)), WalletFailure::InvalidPhrase);
+        QCOMPARE(wrong.modules.lez_core.createAsyncCalls, 0);
+    }
+}
+
+// All from the published BIP-39 test vectors, or those with a mistake in them.
+void LogosWalletProviderTest::checksRecoveryPhrase_data()
+{
+    QTest::addColumn<QString>("phrase");
+    QTest::addColumn<QString>("problem");
+    const QString none;
+    QTest::newRow("12 words") << PHRASE << none;
+    QTest::newRow("18 words") << QStringLiteral("legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will") << none;
+    QTest::newRow("24 words") << QStringLiteral("zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote") << none;
+    QTest::newRow("capitals and lines") << PHRASE.toUpper().replace(QLatin1Char(' '), QStringLiteral(" \n")) << none;
+    QTest::newRow("empty") << QString() << QStringLiteral("phrase_length");
+    QTest::newRow("13 words") << PHRASE + QStringLiteral(" about") << QStringLiteral("phrase_length");
+    QTest::newRow("27 words") << QStringLiteral("zoo ").repeated(27) << QStringLiteral("phrase_length");
+    QTest::newRow("unknown word") << QString(PHRASE).replace(QStringLiteral("about"), QStringLiteral("abuot")) << QStringLiteral("phrase_word:12");
+    QTest::newRow("beyond the last word") << QString(PHRASE).replace(QStringLiteral("about"), QStringLiteral("zzz")) << QStringLiteral("phrase_word:12");
+    QTest::newRow("wrong last word") << QString(PHRASE).replace(QStringLiteral("about"), QStringLiteral("ability")) << QStringLiteral("phrase_checksum");
+    QTest::newRow("two words swapped") << QStringLiteral("winner legal thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will") << QStringLiteral("phrase_checksum");
+}
+
+void LogosWalletProviderTest::checksRecoveryPhrase()
+{
+    QFETCH(QString, phrase);
+    QTEST(recoveryPhraseProblem(phrase), "problem");
+}
+
+void LogosWalletProviderTest::wipesThePhrase()
+{
+    QString secret(PHRASE.constData(), PHRASE.size());
+    const QString shared = secret;
+    wipe(secret);
+    QVERIFY(secret.isEmpty());
+    QCOMPARE(shared, QString(PHRASE.size(), QChar(0)));
+    QString builtIn = QStringLiteral("part of the program");
+    wipe(builtIn);
+    QVERIFY(builtIn.isEmpty());
+
+    const QString gone(PHRASE.size(), QChar(0));
+    // Found, refused by the wallet, and given up in the middle.
+    for (const int result : { 0, 11 }) {
+        RestoreCase test;
+        test.modules.lez_core.lastSyncedBlock = 90;
+        test.modules.lez_core.restores = { { result, 3 } };
+        test.run();
+        QCOMPARE(test.modules.lez_core.restoredPhrase, PHRASE);
+        QTRY_COMPARE(test.modules.lez_core.sentPhrase, gone);
+    }
+    RestoreCase stopped;
+    auto& core = stopped.modules.lez_core;
+    core.restores = { { 0, 3 } };
+    core.deferredMethod = QStringLiteral("restore_storage");
+    bool answered = false;
+    stopped.provider->restoreWalletAsync(stopped.paths, QStringLiteral("secret"), PHRASE,
+                                         [&answered](WalletFailure) { answered = true; });
+    QTRY_COMPARE(core.pendingReplies.size(), size_t(1));
+    stopped.provider.reset();
+    core.completePendingReplies();
+    QVERIFY(!answered);
+    QCOMPARE(core.sentPhrase, gone);
+}
+
+void LogosWalletProviderTest::restoreTellsItsProgress()
+{
+    RestoreCase test;
+    auto& core = test.modules.lez_core;
+    core.currentBlockHeight = 200;
+    core.lastSyncedBlock = 200;
+    core.restores = { { 0, 3 } };
+    core.deferredMethod = QStringLiteral("restore_storage");
+    WalletSyncProgress last;
+    bool done = false;
+    test.provider->restoreWalletAsync(test.paths, QStringLiteral("secret"), PHRASE,
+        [&done](WalletFailure) { done = true; }, [&last](WalletSyncProgress now) { last = now; });
+    QTRY_COMPARE(core.pendingReplies.size(), size_t(1));
+    // Three blocks: with no spent note, with two, and one that is only half written.
+    QByteArray records(4, 0);
+    records += QByteArray("\x02\0\0\0", 4) + QByteArray(64, 'n') + QByteArray("\x01\0\0\0", 4) + QByteArray(8, 'n');
+    QFile file(QFileInfo(test.paths.storage).path() + QStringLiteral("/storage.nullifiers"));
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.write(records) == records.size());
+    file.close();
+    QTRY_VERIFY(last.known);
+    QCOMPARE(last.currentBlock, quint64(2));
+    QCOMPARE(last.targetBlock, quint64(200));
+    core.completePendingReplies();
+    QTRY_VERIFY(done);
+}
+
+void LogosWalletProviderTest::restoreNeverReplacesWallet()
+{
+    RestoreCase stored;
+    QVERIFY(stored.write(stored.paths.storage));
+    QCOMPARE(stored.run(), WalletFailure::WalletExists);
+    QCOMPARE(stored.modules.lez_core.createAsyncCalls, 0);
+
+    RestoreCase open;
+    open.modules.lez_core.sequencerAddress = QStringLiteral("http://node");
+    QCOMPARE(open.run(), WalletFailure::WalletExists);
+    QVERIFY(open.modules.lez_core.restoredDepths.empty());
+}
+
+void LogosWalletProviderTest::restoreStartsAgain()
+{
+    RestoreCase test;
+    auto& core = test.modules.lez_core;
+    // Refused, then no answer at all, which looks like success but for the block, then found.
+    core.restores = { { 17, 0 }, { 11, 0 }, { 0, 3 }, { 0, 3 } };
+    QCOMPARE(test.run(), WalletFailure::InvalidPhrase);
+    QVERIFY(test.unfinished());
+    core.sequencerAddress = QStringLiteral("http://node");
+    QCOMPARE(test.run(), WalletFailure::RestoreFailed);
+    QCOMPARE(test.run(), WalletFailure::RestoreFailed);
+    QVERIFY(test.unfinished());
+    // The wallet left open has the first password.
+    QCOMPARE(test.run(PHRASE, QStringLiteral("other")), WalletFailure::RestartNeeded);
+    core.lastSyncedBlock = 90;
+    QCOMPARE(test.run(), WalletFailure::None);
+    QCOMPARE(core.createAsyncCalls, 1);
+    QVERIFY(!test.unfinished());
+
+    // After a new start what the last try left is kept beside the new wallet.
+    RestoreCase later;
+    later.modules.lez_core.lastSyncedBlock = 90;
+    later.modules.lez_core.restores = { { 0, 3 } };
+    QVERIFY(later.write(later.paths.storage));
+    QVERIFY(later.write(unfinishedRestorePath(later.paths.storage)));
+    QCOMPARE(later.run(), WalletFailure::None);
+    QCOMPARE(QFileInfo(later.paths.storage).dir().entryList({ QStringLiteral("storage.json.unfinished-*") }).size(), 1);
+    QVERIFY(!later.unfinished());
+}
+
+void LogosWalletProviderTest::limitsBlocksPerRequest()
+{
+    const auto blocks = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly)
+            ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+    };
+    RestoreCase test;
+    QVERIFY(test.provider->createWallet(test.paths, QStringLiteral("secret")).ok());
+    const QJsonObject written = blocks(test.paths.config);
+    QCOMPARE(written.value(QStringLiteral("seq_block_poll_max_amount")).toInt(), 7);
+    QVERIFY(written.value(QStringLiteral("sequencer")).toObject().contains(QStringLiteral("sequencer_addr")));
+
+    RestoreCase existing;
+    QVERIFY(existing.write(existing.paths.storage));
+    QFile file(existing.paths.config);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(R"({"sequencer":{"sequencer_addr":"http://mine"},"seq_block_poll_max_amount":100,"extra":1})");
+    file.close();
+    existing.provider->connect(existing.paths);
+    const QJsonObject lowered = blocks(existing.paths.config);
+    QCOMPARE(lowered.value(QStringLiteral("seq_block_poll_max_amount")).toInt(), 7);
+    QCOMPARE(lowered.value(QStringLiteral("extra")).toInt(), 1);
+    QCOMPARE(lowered.value(QStringLiteral("sequencer")).toObject().value(QStringLiteral("sequencer_addr")).toString(),
+             QStringLiteral("http://mine"));
+}
+
+void LogosWalletProviderTest::controllerRestoresWallet()
+{
+    const QString settingsApplication = QStringLiteral("WalletRestoreTest");
+    QSettings settings(QStringLiteral("Logos"), settingsApplication);
+    settings.clear();
+    FakeWalletProvider provider;
+    provider.deferAsync = true;
+    WalletController controller(provider, settingsApplication);
+    QVERIFY(!controller.restoreWallet({}, PHRASE));
+    QVERIFY(!controller.restoreWallet(QStringLiteral("secret"), QStringLiteral("made up words")));
+    QCOMPARE(controller.state().syncError, QStringLiteral("phrase_length"));
+    QVERIFY(provider.restoredPhrase.isEmpty());
+    QVERIFY(controller.restoreWallet(QStringLiteral("secret"), PHRASE));
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("restoring"));
+    // Neither a second one nor an opening gets in between.
+    QVERIFY(!controller.restoreWallet(QStringLiteral("secret"), PHRASE));
+    QVERIFY(!controller.open());
+    provider.pendingRestore(WalletFailure::RestoreFailed);
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("closed"));
+    QCOMPARE(controller.state().syncError, QStringLiteral("restore_failed"));
+    QVERIFY(!controller.state().isWalletOpen);
+
+    QVERIFY(controller.restoreWallet(QStringLiteral("secret"), PHRASE));
+    QVERIFY(controller.state().syncError.isEmpty());
+    provider.pendingRestore(WalletFailure::None);
+    QVERIFY(controller.state().isWalletOpen);
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("syncing"));
+    provider.finishSnapshot();
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("ready"));
+    controller.disconnect();
+    settings.clear();
 }
 
 void LogosWalletProviderTest::cancelsWalletCreationOnDestruction_data()
