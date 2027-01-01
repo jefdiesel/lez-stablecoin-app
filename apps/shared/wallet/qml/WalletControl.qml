@@ -251,12 +251,18 @@ Item {
                             root.showError(createWalletDialog.explainRestore("reopen_needed"))
                         else
                             root.showError(root.wallet.syncError
-                                ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
+                                ? root.explainSync(root.wallet.syncError)
                                 : qsTr("Wallet could not be opened."))
                     }
                 }
             }
         }
+    }
+
+    function explainSync(code) {
+        return code === "read_failed"
+            ? qsTr("The wallet couldn't read the newest blocks from the network, also not a few at a time. Nothing is lost. Check your connection and try again.")
+            : qsTr("Wallet synchronization failed: %1").arg(code)
     }
 
     onConnectedChanged: {
@@ -284,7 +290,7 @@ Item {
         leadingIcon.size: Theme.size.iconSmall
         Accessible.name: qsTr("Retry wallet synchronization")
         ToolTip.text: root.wallet && root.wallet.syncError
-            ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
+            ? root.explainSync(root.wallet.syncError)
             : Accessible.name
         ToolTip.visible: hovered
 

@@ -765,6 +765,14 @@ LOGOS_TEST(private_accounts_are_read_after_catching_up) {
     PrivateFixture f;
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("block"), json("12"));
     LOGOS_ASSERT_EQ(f.modules.lez_core.synced, 12);
+    f.modules.lez_core.synced = 0;
+    f.modules.lez_core.most_blocks = 7;
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("block"), json("12"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.synced, 12);
+    f.modules.lez_core.synced = 0;
+    f.modules.lez_core.most_blocks = 3;
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("account_read_failed"));
+    f.modules.lez_core.most_blocks = 0;
     f.modules.lez_core.sync_result = 8;
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("account_read_failed"));
 }

@@ -41,6 +41,9 @@ struct TestLezCore {
     std::map<std::string, std::string> private_accounts;
     std::int64_t height = 12;
     std::int64_t synced = 0;
+    // The node refuses an answer with more blocks than this. 0: it never does.
+    std::int64_t most_blocks = 0;
+    std::int64_t get_last_synced_block(logos::CallError*) { return synced; }
     std::int64_t sync_result = 0;
     // What the wallet learns by catching up, and not before.
     std::function<void()> on_sync;
@@ -89,7 +92,8 @@ struct TestLezCore {
     }
     std::int64_t get_current_block_height(logos::CallError*) { return height; }
     std::int64_t sync_to_block(std::int64_t block, logos::CallError*, int = 0) {
-        synced = block;
+        if (most_blocks > 0 && block - synced > most_blocks) return 16;
+        if (sync_result == 0) synced = block;
         if (sync_result == 0 && on_sync) std::exchange(on_sync, nullptr)();
         return sync_result;
     }

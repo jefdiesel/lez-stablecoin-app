@@ -77,6 +77,7 @@ private slots:
     void retriesCapabilityWarmupBeforeReadingWallet();
     void boundsPersistentCapabilityWarmupFailure();
     void reportsProgressDuringAsyncSync();
+    void catchesUpInSmallStepsAfterARefusal();
     void releasesAsyncSyncProgress_data();
     void releasesAsyncSyncProgress();
     void opensConfiguredWalletWhenNoSharedSessionExists();
@@ -267,6 +268,38 @@ void LogosWalletProviderTest::reportsProgressDuringAsyncSync()
         QVERIFY(progress.at(index - 1).currentBlock < progress.at(index).currentBlock);
 }
 
+// A wallet somebody already has asks for 100 blocks at once, which the node can refuse for ever.
+void LogosWalletProviderTest::catchesUpInSmallStepsAfterARefusal()
+{
+    for (const bool waits : { false, true }) {
+        LogosModules modules;
+        modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
+        modules.lez_core.currentBlockHeight = 1500;
+        modules.lez_core.lastSyncedBlock = 1400;
+        modules.lez_core.mostBlocks = 7;
+        LogosWalletProvider provider(&modules);
+        WalletSession session;
+        bool completed = !waits;
+        if (waits)
+            provider.connectAsync({}, [&](WalletSession value) { completed = true; session = value; });
+        else
+            session = provider.connect({});
+        QTRY_VERIFY_WITH_TIMEOUT(completed, 2000);
+        QVERIFY(session.ok());
+        QCOMPARE(modules.lez_core.lastSyncedBlock, 1500);
+        // One refusal, then 15 steps.
+        QCOMPARE(modules.lez_core.syncCalls, 16);
+    }
+    // Not even that few: said, and not tried for ever.
+    LogosModules modules;
+    modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
+    modules.lez_core.currentBlockHeight = 1500;
+    modules.lez_core.mostBlocks = 1;
+    LogosWalletProvider provider(&modules);
+    QCOMPARE(provider.connect({}).failure, WalletFailure::ReadFailed);
+    QCOMPARE(modules.lez_core.syncCalls, 2);
+}
+
 void LogosWalletProviderTest::releasesAsyncSyncProgress_data()
 {
     QTest::addColumn<bool>("deferred");
@@ -315,7 +348,8 @@ void LogosWalletProviderTest::releasesAsyncSyncProgress()
             if (cancelled)
                 provider.disconnect();
             modules.lez_core.finishSync();
-            if (!fails && !cancelled) {
+            // After a failure once more, with fewer blocks.
+            if (!cancelled) {
                 QCOMPARE(completed, 0);
                 QCOMPARE(modules.lez_core.syncCalls, 2);
                 QVERIFY(!lifetime.expired());
@@ -324,7 +358,7 @@ void LogosWalletProviderTest::releasesAsyncSyncProgress()
         }
 
         QCOMPARE(completed, cancelled ? 0 : 1);
-        QCOMPARE(modules.lez_core.syncCalls, fails || cancelled ? 1 : 2);
+        QCOMPARE(modules.lez_core.syncCalls, cancelled ? 1 : 2);
         QCOMPARE(progress.size(), fails || cancelled ? 1 : 3);
         if (!cancelled)
             QCOMPARE(result.failure, fails ? WalletFailure::ReadFailed : WalletFailure::None);

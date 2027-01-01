@@ -330,6 +330,16 @@ struct LogosWalletProvider::Impl {
     // What a restore found, until this app is gone: how deep it looked, and a mark of its phrase,
     // so that a deeper search can't turn the wallet into another one.
     unsigned foundDepth = 0;
+    // How far the wallet reads in one call. It never asks the node for more blocks than that at
+    // once, whatever its settings say, so after a refusal a small step gets any wallet through
+    // without touching settings that other programs share.
+    quint64 blocksAtOnce = SNAPSHOT_SYNC_CHUNK_BLOCKS;
+    bool askForLess()
+    {
+        const bool less = blocksAtOnce > BLOCKS_PER_REQUEST;
+        blocksAtOnce = BLOCKS_PER_REQUEST;
+        return less;
+    }
     QByteArray foundSalt, foundPhrase;
     QByteArray markOf(const QString& phrase) const
     {
@@ -901,11 +911,16 @@ WalletSnapshot LogosWalletProvider::loadSnapshot()
     WalletSnapshot result;
     result.currentBlockHeight = static_cast<quint64>(
         qMax(0, m_impl->logos->lez_core.get_current_block_height()));
-    if (result.currentBlockHeight > 0
-        && m_impl->logos->lez_core.sync_to_block(result.currentBlockHeight)
-            != WALLET_FFI_SUCCESS) {
-        result.failure = WalletFailure::ReadFailed;
-        return result;
+    quint64 synced = qMin(result.currentBlockHeight,
+                          static_cast<quint64>(qMax(0, m_impl->logos->lez_core.get_last_synced_block())));
+    while (synced < result.currentBlockHeight) {
+        const quint64 next = qMin(result.currentBlockHeight, synced + m_impl->blocksAtOnce);
+        if (m_impl->logos->lez_core.sync_to_block(static_cast<int>(next)) == WALLET_FFI_SUCCESS) {
+            synced = next;
+        } else if (!m_impl->askForLess()) {
+            result.failure = WalletFailure::ReadFailed;
+            return result;
+        }
     }
     result.lastSyncedBlock = static_cast<quint64>(
         qMax(0, m_impl->logos->lez_core.get_last_synced_block()));
@@ -1121,15 +1136,17 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                             return;
                         }
 
-                        const quint64 next = qMin(target, current + SNAPSHOT_SYNC_CHUNK_BLOCKS);
+                        const quint64 next = qMin(target, current + m_impl->blocksAtOnce);
                         // Keep recursion alive only while the SDK owns a pending callback.
                         m_impl->logos->lez_core.sync_to_blockAsync(
                             static_cast<int>(next),
-                            [this, alive, generation, target, next, failed,
+                            [this, alive, generation, target, current, next, failed,
                              progressCallback, syncNext = weakSyncNext.lock()](int result) {
                                 if (!alive || generation != m_generation)
                                     return;
                                 if (result != WALLET_FFI_SUCCESS) {
+                                    if (m_impl->askForLess())
+                                        return (*syncNext)(current);
                                     (*failed)(WalletFailure::ReadFailed);
                                     return;
                                 }

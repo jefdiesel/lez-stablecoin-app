@@ -40,6 +40,8 @@ constexpr int SEND_TIMEOUT_MILLISECONDS = 120000;
 // Proving takes minutes, and on a slow device much longer.
 constexpr int PROOF_TIMEOUT_MILLISECONDS = 3600000;
 // A wallet that was closed for long has many blocks to read.
+// A block has at most 1 MiB and travels as base64, so this many always fit in an answer.
+constexpr std::int64_t BLOCKS_PER_REQUEST = 7;
 constexpr int SYNC_TIMEOUT_MILLISECONDS = 1200000;
 const std::string NATIVE_PROGRAM(64, '0');
 // A submission whose reads took longer than this is not sent. Its caller may have given
@@ -781,8 +783,21 @@ LogosMap StablecoinModuleImpl::syncPrivateAccounts() {
         logos::CallError call_error;
         const auto height = modules().lez_core.get_current_block_height(&call_error);
         if (!call_error.ok() || height <= 0) return publicError("account_read_failed");
-        const auto failed = modules().lez_core.sync_to_block(height, &call_error, SYNC_TIMEOUT_MILLISECONDS);
-        if (!call_error.ok() || failed != 0) return publicError("account_read_failed");
+        const auto sync = [&](std::int64_t block) {
+            return modules().lez_core.sync_to_block(block, &call_error, SYNC_TIMEOUT_MILLISECONDS) == 0 && call_error.ok();
+        };
+        if (!sync(height)) {
+            // The node refuses an answer above 10 MiB, which the wallet's 100 blocks at once can be.
+            // It never asks for more than are missing, so small steps get it through.
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(SYNC_TIMEOUT_MILLISECONDS);
+            if (!call_error.ok()) return publicError("account_read_failed");
+            auto block = modules().lez_core.get_last_synced_block(&call_error);
+            if (!call_error.ok()) return publicError("account_read_failed");
+            while (block < height) {
+                block = std::min<std::int64_t>(height, block + BLOCKS_PER_REQUEST);
+                if (std::chrono::steady_clock::now() > until || !sync(block)) return publicError("account_read_failed");
+            }
+        }
         auto result = publicOk();
         result["block"] = std::to_string(height);
         return result;

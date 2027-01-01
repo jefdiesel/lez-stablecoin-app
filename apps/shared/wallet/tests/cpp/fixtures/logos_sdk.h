@@ -180,9 +180,16 @@ public:
         deliver(QStringLiteral("get_current_block_height"), std::move(callback), get_current_block_height());
     }
 
-    int sync_to_block(int)
+    // The node refuses an answer with more blocks than this. 0: it never does.
+    int mostBlocks = 0;
+    int sync_to_block(int block)
     {
         ++syncCalls;
+        if (mostBlocks > 0) {
+            if (block - lastSyncedBlock > mostBlocks)
+                return 16;
+            lastSyncedBlock = qMax(lastSyncedBlock, block);
+        }
         return syncResult;
     }
 
