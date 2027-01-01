@@ -221,8 +221,17 @@ LOGOS_TEST(while_a_proof_is_made_nobody_starts_a_second_one)
     bench.prove();
     Json meanwhile;
     bench.meanwhile = [&] { meanwhile = bench.module->next({{"actionId", id}}); };
+    LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}, {"step", "elsewhere"}}), "error"), std::string("position_changed"));
+    LOGOS_ASSERT_EQ(bench.sends, 1);
+    LOGOS_ASSERT_EQ(word(meanwhile, "state"), std::string("working"));
+    bench.meanwhile = [&] { meanwhile = bench.module->next({{"actionId", id}}); };
     bench.module->next({{"actionId", id}});
     LOGOS_ASSERT_EQ(word(meanwhile, "state"), std::string("working"));
+    LOGOS_ASSERT_EQ(bench.sends, 2);
+    // Busy with a preview isn't busy with this.
+    bench.meanwhile = [&] { meanwhile = bench.module->next({{"actionId", id}}); };
+    bench.module->preview(bench.request("deposit", "1"));
+    LOGOS_ASSERT_EQ(word(meanwhile, "error"), std::string("operation_running"));
     LOGOS_ASSERT_EQ(bench.sends, 2);
 }
 

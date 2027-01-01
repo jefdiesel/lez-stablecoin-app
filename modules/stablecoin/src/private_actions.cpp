@@ -114,6 +114,8 @@ Names privateSide(const notes::Notes::Read& read)
     Names found = read.former;
     for (auto note = read.positions.begin(); note != read.positions.end(); ++note) {
         if (flag(note.value(), PLAIN)) continue;
+        // A claim alone only brings it the fee.
+        if (associated(note.value()).empty() && text(note.value(), GOAL).empty()) continue;
         found.push_back(note.key());
         if (const auto till = text(note.value(), path::TILL); !till.empty()) found.push_back(till);
     }
@@ -353,6 +355,8 @@ Json Actions::start(Json request)
         if (state == "working" || ((state == "waiting" || state == "unknown") && !giveUp)) {
             auto refusal = bad(state == "unknown" ? "operation_unresolved" : "operation_running");
             refusal["actionId"] = text(action.data(), "id");
+            refusal["state"] = state;
+            refusal["sentAt"] = text(at(action.data(), "sent"), "sentAt");
             return refusal;
         }
         if (const auto passed = text(action.data(), PASSED); !passed.empty()) request[PASSED] = passed;
@@ -631,9 +635,11 @@ Json Actions::next(const Json& request)
 {
     if (busy_) return meanwhile(request);
     const Busy busy(busy_);
+    const Busy with(stepping_);
     std::string error;
     auto action = find(text(request, "actionId"), error);
     if (!action) return bad(error);
+    stepped_ = text(action->data(), "id");
     if (const auto out = settle(*action); !out.is_null()) return out;
     const auto id = text(action->data(), "id");
     if (const auto stopped = text(action->data(), "stopped"); !stopped.empty()) return bad(stopped);
@@ -662,6 +668,8 @@ Json Actions::next(const Json& request)
             checked_[id] = step;
         }
         if (flag(request, "onlyCheck")) return described(*action, "ready");
+        // Who counts the steps along gets the one that was named, or none.
+        if (const auto expected = text(request, "step"); !expected.empty() && expected != step) return bad("position_changed");
         checked_.erase(id);
         const auto given = text(request, "submissionId");
         return submit(*action, step, given.empty() ? host_.newId() : given);
@@ -670,6 +678,8 @@ Json Actions::next(const Json& request)
 
 Json Actions::meanwhile(const Json& request) const
 {
+    // Busy with something else: of this nothing was sent.
+    if (!stepping_ || text(request, "actionId") != stepped_) return again(bad("operation_running"));
     std::string error;
     auto action = find(text(request, "actionId"), error);
     return action ? described(*action, "working") : bad(error);

@@ -80,6 +80,9 @@ private:
 
     Host host_;
     bool busy_ = false;
+    // Busy with a step, and of which action.
+    bool stepping_ = false;
+    std::string stepped_;
     // The step that was checked just now, by action: then sending it doesn't check again.
     std::map<std::string, std::string> checked_;
 };
