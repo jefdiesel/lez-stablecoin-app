@@ -45,6 +45,8 @@ else
 fi
 # Copies out of the nix store are read-only.
 chmod -R u+w "$user"
+# As it was tested, for STABLECOIN_APP_MODULES.
+tar -C "$user" -czf "$output/app.tgz" .
 
 echo "# The protocol"
 token="$(program_address token)"
