@@ -138,6 +138,8 @@ public:
 
     /// Send amount of the asset (native, collateral or stablecoin) from fromId to toId. If either is private the
     /// transaction is proven here, which takes minutes. A private sender isn't named; a private recipient is.
+    /// With maximumFee, here as in every call that is proven: refused with fee_rose before the proof if the network
+    /// sets aside more.
     LogosMap transferFunds(const LogosMap& request);
 
     /// Catch up with the chain, so that private accounts are read as they are now.
