@@ -79,6 +79,10 @@ struct TestLezCore {
         ++looks;
         looked_for = std::move(callback);
     }
+    std::string account_id_to_base58(const std::string& id) { return id; }
+    std::string create_account_public() { return {}; }
+    std::string create_account_private() { return {}; }
+    std::int64_t save() { return 0; }
     std::string get_balance(const std::string&, bool is_public, logos::CallError*) {
         return is_public ? balance : "";
     }

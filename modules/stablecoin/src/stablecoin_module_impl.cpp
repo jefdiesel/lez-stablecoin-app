@@ -11,6 +11,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -45,6 +46,8 @@ constexpr int WALLET_CHECK_MILLISECONDS = 2000;
 constexpr std::int64_t BLOCKS_PER_REQUEST = 7;
 // A wallet that was closed for long has many blocks to read.
 constexpr int SYNC_TIMEOUT_MILLISECONDS = 1200000;
+// Notes are kept per chain, and a node doesn't change its chain while a person looks on.
+constexpr std::chrono::seconds CHAIN_KNOWN_FOR{60};
 const std::string NATIVE_PROGRAM(64, '0');
 // A submission whose reads took longer than this is not sent. Its caller may have given
 // up on it, and must not learn later that it went out after all.
@@ -1268,4 +1271,104 @@ LogosMap StablecoinModuleImpl::transactionStatus(const LogosMap& request) {
         result.update(receipt.value);
         return result;
     });
+}
+
+// ---- operations from private accounts -------------------------------------------------------
+
+stablecoin_module::private_notes::Notes StablecoinModuleImpl::privateNotes() {
+    std::string error;
+    const json info = stablecoinProgramInfo(error);
+    const auto node = sequencerEndpoint();
+    const auto now = std::chrono::steady_clock::now();
+    if (!node.empty() && (node != chain_.node || chain_.id.empty() || now > chain_.until)) {
+        const auto read = callStablecoin(stablecoin_read_chain, {{"sequencer", node}});
+        chain_ = {node, read.ok ? jsonString(read.value, "chainId") : std::string(), now + CHAIN_KNOWN_FOR};
+    }
+    return {instancePersistencePath(), info.is_object() ? jsonString(info, "programIdHex") : std::string(),
+            node.empty() ? std::string() : chain_.id};
+}
+
+stablecoin_module::private_actions::Actions& StablecoinModuleImpl::privateActions() {
+    if (private_actions_) return *private_actions_;
+    const auto spell = [this](const std::string& id) {
+        const auto hex = normalizeAccountId(id);
+        if (hex.empty()) return std::string();
+        auto& known = spelled_[hex];
+        if (known.empty()) known = modules().lez_core.account_id_to_base58(hex);
+        return known;
+    };
+    using Method = LogosMap (StablecoinModuleImpl::*)(const LogosMap&);
+    static const std::map<std::string, Method> METHODS{
+        {"accountNonces", &StablecoinModuleImpl::accountNonces},
+        {"positionAccount", &StablecoinModuleImpl::positionAccount},
+        {"accountFunds", &StablecoinModuleImpl::accountFunds},
+        {"previewOperation", &StablecoinModuleImpl::previewOperation},
+        {"transactionStatus", &StablecoinModuleImpl::transactionStatus},
+        {"submissionState", &StablecoinModuleImpl::submissionState},
+        {"transferFunds", &StablecoinModuleImpl::transferFunds},
+        {"prepareHolding", &StablecoinModuleImpl::prepareHolding},
+        {"openPosition", &StablecoinModuleImpl::openPosition},
+        {"depositCollateral", &StablecoinModuleImpl::depositCollateral},
+        {"generateDebt", &StablecoinModuleImpl::generateDebt},
+        {"repayDebt", &StablecoinModuleImpl::repayDebt},
+        {"withdrawCollateral", &StablecoinModuleImpl::withdrawCollateral},
+        {"repayAndCloseStep", &StablecoinModuleImpl::repayAndCloseStep},
+    };
+    stablecoin_module::private_actions::Host host;
+    host.call = [this](const std::string& method, const json& request) -> json {
+        if (method == "syncPrivateAccounts") return syncPrivateAccounts();
+        return (this->*METHODS.at(method))(request);
+    };
+    host.spell = spell;
+    host.accounts = [this, spell]() -> std::optional<stablecoin_module::private_actions::Host::Accounts> {
+        logos::CallError call_error;
+        const json listed = modules().lez_core.list_accounts(&call_error);
+        if (!call_error.ok() || !listed.is_array()) return std::nullopt;
+        stablecoin_module::private_actions::Host::Accounts found;
+        for (const auto& account : listed) {
+            const auto is_public = account.is_object() ? account.value("is_public", json()) : json();
+            const auto id = is_public.is_boolean() ? spell(jsonString(account, "account_id")) : std::string();
+            if (!id.empty()) (is_public.get<bool>() ? found.open : found.hidden).insert(id);
+        }
+        return found;
+    };
+    host.makeAccount = [this, spell](bool is_public) {
+        const auto made = is_public ? modules().lez_core.create_account_public() : modules().lez_core.create_account_private();
+        // An account the wallet doesn't keep must not be paid into.
+        return spell(made).empty() || modules().lez_core.save() != 0 ? std::string() : spell(made);
+    };
+    host.notes = [this] { return privateNotes(); };
+    host.newId = [] {
+        std::random_device random;
+        std::uint8_t bytes[16];
+        for (auto& byte : bytes) byte = static_cast<std::uint8_t>(random());
+        return bytesToHex(bytes, sizeof bytes);
+    };
+    host.now = [] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    };
+    private_actions_ = std::make_unique<stablecoin_module::private_actions::Actions>(std::move(host));
+    return *private_actions_;
+}
+
+LogosMap StablecoinModuleImpl::privateAccounts(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().accounts(request); });
+}
+
+LogosMap StablecoinModuleImpl::previewPrivate(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().preview(request); });
+}
+
+LogosMap StablecoinModuleImpl::startPrivate(const LogosMap& request) {
+    return guarded(walletBusy(), [&]() -> LogosMap { return privateActions().start(request); });
+}
+
+// These two also answer while the wallet proves.
+LogosMap StablecoinModuleImpl::nextPrivateStep(const LogosMap& request) {
+    return guarded(false, [&]() -> LogosMap { return privateActions().next(request); });
+}
+
+LogosMap StablecoinModuleImpl::privateAction(const LogosMap& request) {
+    return guarded(false, [&]() -> LogosMap { return privateActions().state(request); });
 }

@@ -14,6 +14,8 @@
 #include <logos_json.h>
 #include <logos_module_context.h>
 
+#include "private_actions.h"
+
 // Universal Logos core module for the LEZ Stablecoin Program. Rust
 // stablecoin_ffi owns typed codecs, PDA derivation, validation, and message
 // serialization. This Qt-free adapter owns live reads and wallet submission.
@@ -159,6 +161,28 @@ public:
     /// answers, and every other says wallet_busy at once.
     LogosMap submissionState(const LogosMap& request);
 
+    /// Which accounts this device noted for the private positions of ownerIds, by owner: till, coins, back and change,
+    /// what was begun last (goal) and an actionId that isn't finished. Owners without a note are left out, and with
+    /// notesLost that says nothing about them.
+    LogosMap privateAccounts(const LogosMap& request);
+
+    /// What an operation from private accounts takes, before anything is made or sent: its steps, the fee (estimatedFee
+    /// for one, fees for all), what is set aside, what leaves private accounts and what then stays. operation is open,
+    /// deposit, withdraw, mint, repay, close, hide or claim, with ownerId and the amounts as for the public calls.
+    LogosMap previewPrivate(const LogosMap& request);
+
+    /// Note an operation from private accounts and the accounts it uses, and return its actionId. Sends nothing.
+    /// agreedFee has estimatedFee, setAside and transactions as the preview gave them: fee_rose if it is more by now.
+    LogosMap startPrivate(const LogosMap& request);
+
+    /// Make and send the next transaction of an action, or say why not. It returns when the proof has begun: state is
+    /// working, waiting (for a block), unknown (it may have been sent), or done. Safe to call again at any time: while
+    /// one transaction is out no other is made, and the answer is about that one. askAgain means that the node is behind.
+    LogosMap nextPrivateStep(const LogosMap& request);
+
+    /// Where an action stands, without sending anything.
+    LogosMap privateAction(const LogosMap& request);
+
 private:
     using Operation = char* (*)(const char*);
     enum class Read {
@@ -209,5 +233,12 @@ private:
     bool walletBusy() noexcept;
     std::shared_ptr<bool> wallet_looked_for_ = std::make_shared<bool>(false);
     std::vector<std::string> submission_order_;
+
+    stablecoin_module::private_actions::Actions& privateActions();
+    stablecoin_module::private_notes::Notes privateNotes();
+    std::unique_ptr<stablecoin_module::private_actions::Actions> private_actions_;
+    // Hex to base58, and the chain a node was on when it was last asked.
+    std::map<std::string, std::string> spelled_;
+    struct { std::string node, id; std::chrono::steady_clock::time_point until; } chain_;
     std::string programInfoJson_;
 };

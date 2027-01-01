@@ -1,0 +1,358 @@
+#include "private_world.h"
+
+#include <filesystem>
+#include <functional>
+#include <unistd.h>
+
+#include "private_actions.h"
+
+// The actions against the small chain, with a wallet that takes its time and can go away.
+namespace {
+
+namespace actions = stablecoin_module::private_actions;
+namespace notes = stablecoin_module::private_notes;
+namespace files = std::filesystem;
+
+struct Bench {
+    World world;
+    std::string folder;
+    int nonce = 0, ids = 0, sends = 0;
+    std::string fee = FEE;
+    // A proof that is being made, and what its caller was told of those that ended.
+    struct Proof { std::string id; Step step; };
+    std::vector<Proof> proofs;
+    std::map<std::string, Json> ended;
+    std::map<std::string, std::string> receipts;
+    Names sent;
+    // What the next send answers instead, and whether it goes through all the same.
+    Json answer;
+    bool arrives = false, allowed = true, behind = false;
+    std::function<void()> meanwhile;
+    std::set<std::string> made;
+    std::unique_ptr<actions::Actions> module;
+
+    Bench()
+    {
+        std::string name = (files::temp_directory_path() / "private-actions-XXXXXX").string();
+        folder = ::mkdtemp(name.data());
+        // Made by the module when it needs them.
+        for (const char* id : {"till", "coins", "back", "change"}) world.all.erase(id);
+        world.privates.clear();
+        world.add("savings", true, "1000", "500", {});
+        world.add("bought", true, "0", {}, "50");
+        restart();
+    }
+    ~Bench()
+    {
+        std::error_code ignored;
+        files::remove_all(folder, ignored);
+    }
+    notes::Notes book() const { return notes::Notes(folder, "program", "chain"); }
+    Json note() const { return book().read().positions.value(OWNER, Json::object()); }
+    // A module that was started again knows nothing but the notes.
+    void restart()
+    {
+        ended.clear();
+        actions::Host host;
+        host.call = [this](const std::string& method, const Json& request) { return call(method, request); };
+        host.accounts = [this]() -> std::optional<actions::Host::Accounts> {
+            actions::Host::Accounts found;
+            for (const auto& [id, row] : world.all) (in(world.privates, id) ? found.hidden : found.open).insert(id);
+            return found;
+        };
+        host.makeAccount = [this](bool is_public) {
+            const std::string id = (is_public ? "public" : "private") + std::to_string(made.size());
+            made.insert(id);
+            world.add(id, !is_public);
+            return id;
+        };
+        host.spell = [](const std::string& id) { return id; };
+        host.notes = [this] { return book(); };
+        host.newId = [this] { return "id" + std::to_string(++ids); };
+        host.now = [] { return std::int64_t(1); };
+        module = std::make_unique<actions::Actions>(std::move(host));
+    }
+    void arrive(const Step& step, const std::string& id)
+    {
+        // The step as the small chain knows it. Repaying all takes what is owed then.
+        world.apply(step);
+        ++nonce;
+        receipts["tx-" + id] = "applied";
+    }
+    void prove()
+    {
+        const auto proof = proofs.front();
+        proofs.erase(proofs.begin());
+        arrive(proof.step, proof.id);
+        ended[proof.id] = {{"transactionId", "tx-" + proof.id}};
+    }
+    Json call(const std::string& method, const Json& r)
+    {
+        const Json ok = {{"status", "ok"}, {"error", ""}};
+        const auto with = [&](const Json& more) { Json all = ok; all.update(more); return all; };
+        if (method == "submissionState") {
+            const auto id = word(r, "submissionId");
+            for (const auto& proof : proofs) if (proof.id == id) return with({{"state", "working"}});
+            return ended.count(id) ? with({{"state", "ended"}, {"result", ended[id]}}) : Json{{"status", "error"}, {"error", "submission_not_found"}};
+        }
+        if (meanwhile) std::exchange(meanwhile, nullptr)();
+        if (!proofs.empty()) return {{"status", "error"}, {"error", "wallet_busy"}};
+        if (method == "syncPrivateAccounts") return ok;
+        if (method == "accountNonces") return with({{"nonces", {{OWNER, std::to_string(nonce - (behind ? 1 : 0))}}}});
+        if (method == "positionAccount")
+            return world.chain.hasPosition
+                ? with({{"position", {{"collateralAmount", world.chain.collateral}, {"normalizedDebtAmount", world.chain.debt}}}})
+                : Json{{"status", "error"}, {"error", "not_found"}};
+        if (method == "accountFunds") {
+            Json rows = Json::array();
+            if (!r.contains("accountIds")) rows = world.chain.savings;
+            else for (const auto& id : r["accountIds"]) rows.push_back(world.all.at(id.get<std::string>()));
+            return with({{"accounts", rows}, {"unreadAccounts", Json::array()}});
+        }
+        if (method == "previewOperation") return with({{"preview", {{"allowed", allowed}, {"violation", allowed ? "" : "undercollateralized"}}}});
+        if (method == "transactionStatus") {
+            const auto id = word(r, "transactionId");
+            return with({{"transactionStatus", receipts.count(id) ? receipts[id] : "pending"}});
+        }
+        if (r.value("dryRun", false)) {
+            const auto needs = PrivatePath::isZero(PrivatePath::difference(fee, word(world.all.at(word(r, "feePayerId")), "native")));
+            return needs ? with({{"setAside", fee}, {"estimatedFee", "3"}}) : Json{{"status", "error"}, {"error", "fee_payer_short"}};
+        }
+        ++sends;
+        const auto id = word(r, "submissionId");
+        LOGOS_ASSERT(!id.empty());
+        // It is written down before it is sent.
+        LOGOS_ASSERT_EQ(word(note()["action"]["sent"], "submissionId"), id);
+        const Step step {method, method, r, false, {}};
+        sent.push_back(method);
+        if (!answer.is_null()) {
+            if (arrives) arrive(step, id);
+            return std::exchange(answer, Json());
+        }
+        if (r.value("answerAtOnce", false)) {
+            proofs.push_back({id, step});
+            return with({{"state", "working"}});
+        }
+        arrive(step, id);
+        return with({{"transactionId", "tx-" + id}});
+    }
+    Json request(const char* operation, const char* collateral = "0", const char* stablecoins = "0")
+    {
+        auto asked = ask(operation, collateral, stablecoins);
+        asked.erase("feeEach");
+        return asked;
+    }
+    Json begin(Json asked)
+    {
+        const auto shown = module->preview(asked);
+        LOGOS_ASSERT_EQ(word(shown, "error"), std::string());
+        asked["agreedFee"] = shown;
+        return module->start(asked);
+    }
+    // To the end, as a client without an app would.
+    std::string finish(const std::string& id)
+    {
+        for (int turns = 0; turns < 100; ++turns) {
+            const auto now = module->next({{"actionId", id}});
+            if (word(now, "status") != "ok") return word(now, "error");
+            if (word(now, "state") == "done") return "done";
+            if (word(now, "state") == "unknown") return "unknown";
+            if (word(now, "state") == "working") prove();
+        }
+        return "endless";
+    }
+};
+
+}  // namespace
+
+LOGOS_TEST(an_action_opens_and_closes_through_its_calls_alone)
+{
+    Bench bench;
+    const auto shown = bench.module->preview(bench.request("open", "300", "100"));
+    LOGOS_ASSERT_EQ(word(shown, "transactions"), std::string("6"));
+    LOGOS_ASSERT_EQ(word(shown, "proofs"), std::string("4"));
+    LOGOS_ASSERT(bench.made.empty() && bench.note().empty());
+    const auto begun = bench.begin(bench.request("open", "300", "100"));
+    LOGOS_ASSERT_EQ(word(begun, "state"), std::string("ready"));
+    LOGOS_ASSERT_EQ(bench.sends, 0);
+    LOGOS_ASSERT_EQ(bench.finish(word(begun, "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(bench.sends, 6);
+    LOGOS_ASSERT_EQ(bench.world.chain.debt, std::string("100"));
+    LOGOS_ASSERT(!bench.note().contains("action") && !bench.note().contains("goal"));
+    LOGOS_ASSERT_EQ(word(bench.note(), "coins"), std::string("private0"));
+    bench.world.chain.debt = "105";
+    const auto closing = bench.begin(bench.request("close", "0", "110"));
+    LOGOS_ASSERT_EQ(bench.finish(word(closing, "actionId")), std::string("done"));
+    LOGOS_ASSERT(!bench.world.chain.hasPosition);
+    for (const auto& [id, row] : bench.world.all)
+        if (!in(bench.world.privates, id))
+            for (const char* asset : {"native", "collateral", "stablecoin"}) LOGOS_ASSERT(PrivatePath::isZero(word(row, asset)));
+    // The note goes, and who they were stays known.
+    LOGOS_ASSERT(bench.note().empty());
+    LOGOS_ASSERT_EQ(joined(bench.book().read().former), std::string("owner public2"));
+    LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", word(closing, "actionId")}}), "error"), std::string("action_not_found"));
+}
+
+LOGOS_TEST(while_a_proof_is_made_nobody_starts_a_second_one)
+{
+    Bench bench;
+    const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+    const auto first = bench.module->next({{"actionId", id}});
+    LOGOS_ASSERT_EQ(word(first, "state"), std::string("working"));
+    LOGOS_ASSERT_EQ(word(first, "step"), std::string("fund"));
+    for (const auto& answer : {bench.module->next({{"actionId", id}}), bench.module->state({{"actionId", id}})}) {
+        LOGOS_ASSERT_EQ(word(answer, "state"), std::string("working"));
+        LOGOS_ASSERT_EQ(word(answer, "submissionId"), word(first, "submissionId"));
+    }
+    auto other = bench.request("open", "200");
+    other["agreedFee"] = {{"transactions", "9"}, {"estimatedFee", "99"}, {"setAside", "999"}};
+    LOGOS_ASSERT_EQ(word(bench.module->start(other), "error"), std::string("operation_running"));
+    LOGOS_ASSERT_EQ(bench.sends, 1);
+    // Somebody asks while this call waits for the wallet.
+    bench.prove();
+    Json meanwhile;
+    bench.meanwhile = [&] { meanwhile = bench.module->next({{"actionId", id}}); };
+    bench.module->next({{"actionId", id}});
+    LOGOS_ASSERT_EQ(word(meanwhile, "state"), std::string("working"));
+    LOGOS_ASSERT_EQ(bench.sends, 2);
+}
+
+// The module is started again while a step is out. What it finds out it gets from the chain.
+LOGOS_TEST(a_restart_sends_nothing_twice)
+{
+    for (const bool arrived : {true, false}) {
+        Bench bench;
+        const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+        bench.module->next({{"actionId", id}});
+        const auto proof = bench.proofs.front();
+        bench.proofs.clear();
+        if (arrived) bench.arrive(proof.step, proof.id);
+        bench.restart();
+        LOGOS_ASSERT_EQ(word(bench.module->state({{"actionId", id}}), "state"), std::string(arrived ? "ready" : "unknown"));
+        LOGOS_ASSERT_EQ(bench.finish(id), std::string(arrived ? "done" : "unknown"));
+        LOGOS_ASSERT_EQ(bench.sends, arrived ? 4 : 1);
+        if (arrived) continue;
+        auto asked = bench.request("open", "300");
+        asked["agreedFee"] = bench.module->preview(asked);
+        LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("operation_unresolved"));
+        // The person gives up on it. The first one can still arrive, and then the second can't.
+        asked["giveUpLast"] = true;
+        const auto second = bench.module->start(asked);
+        LOGOS_ASSERT_EQ(bench.finish(word(second, "actionId")), std::string("done"));
+        LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("300"));
+    }
+}
+
+LOGOS_TEST(a_lost_answer_is_not_a_refusal_and_a_refusal_is_not_lost)
+{
+    Bench bench;
+    const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+    bench.module->next({{"actionId", id}});
+    bench.prove();
+    // `keep` is public and answers itself. Its answer is lost, and it went through.
+    bench.answer = Json::object();
+    bench.arrives = true;
+    LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "state"), std::string("unknown"));
+    const auto sends = bench.sends;
+    // The next one is refused before its proof, and can be asked for again.
+    bench.arrives = false;
+    bench.answer = {{"status", "error"}, {"error", "fee_rose"}};
+    LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "error"), std::string("fees_went_up"));
+    LOGOS_ASSERT_EQ(bench.sends, sends + 1);
+    LOGOS_ASSERT_EQ(bench.finish(id), std::string("done"));
+    LOGOS_ASSERT_EQ(joined(bench.sent), std::string("transferFunds prepareHolding transferFunds transferFunds openPosition"));
+}
+
+LOGOS_TEST(nobody_pays_more_than_was_agreed)
+{
+    Bench bench;
+    auto asked = bench.request("open", "300");
+    LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("fee_rose"));
+    asked["agreedFee"] = bench.module->preview(asked);
+    bench.fee = "13";
+    LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("fee_rose"));
+    LOGOS_ASSERT(!bench.note().contains("action"));
+    for (const char* fee : {"0", "1000000000000000000000000000000"}) {
+        bench.fee = fee;
+        bench.world.add("savings", true, "100000000000000000000000000000000", "500", {});
+        LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("private_estimate_failed"));
+    }
+    LOGOS_ASSERT_EQ(bench.sends, 0);
+}
+
+LOGOS_TEST(money_goes_back_only_to_private_accounts_of_this_wallet)
+{
+    Bench bench;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+    for (const char* id : {"stranger", "owner"}) {
+        auto note = bench.note();
+        note["back"] = id;
+        LOGOS_ASSERT_EQ(bench.book().save(OWNER, note), std::string());
+        LOGOS_ASSERT_EQ(word(bench.module->preview(bench.request("withdraw", "10")), "error"), std::string("account_not_in_wallet"));
+        LOGOS_ASSERT_EQ(word(bench.module->start(bench.request("withdraw", "10")), "error"), std::string("account_not_in_wallet"));
+    }
+    auto asked = bench.request("open", "1");
+    asked["ownerId"] = "stranger";
+    LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("account_not_in_wallet"));
+}
+
+LOGOS_TEST(what_the_program_refused_is_not_tried_again_by_itself)
+{
+    Bench bench;
+    const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+    bench.module->next({{"actionId", id}});
+    const auto sent = bench.proofs.front().id;
+    bench.proofs.clear();
+    ++bench.nonce;
+    bench.ended[sent] = {{"transactionId", "tx-" + sent}};
+    bench.receipts["tx-" + sent] = "reverted";
+    for (int turn = 0; turn < 3; ++turn)
+        LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", id}}), "error"), std::string("transaction_reverted"));
+    LOGOS_ASSERT_EQ(bench.sends, 1);
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300")), "actionId")), std::string("done"));
+}
+
+LOGOS_TEST(a_node_that_is_behind_is_asked_again_and_limits_are_looked_at_before_a_mint)
+{
+    Bench bench;
+    const auto id = word(bench.begin(bench.request("open", "300", "100")), "actionId");
+    bench.module->next({{"actionId", id}});
+    bench.prove();
+    bench.behind = true;
+    auto late = bench.module->next({{"actionId", id}});
+    LOGOS_ASSERT_EQ(word(late, "error"), std::string("check_unanswered"));
+    LOGOS_ASSERT_EQ(late.value("askAgain", false), true);
+    LOGOS_ASSERT_EQ(bench.sends, 1);
+    bench.behind = false;
+    bench.allowed = false;
+    LOGOS_ASSERT_EQ(bench.finish(id), std::string("undercollateralized"));
+    LOGOS_ASSERT(bench.world.chain.hasPosition);
+    LOGOS_ASSERT_EQ(bench.world.chain.debt, std::string("0"));
+    bench.allowed = true;
+    LOGOS_ASSERT_EQ(bench.finish(id), std::string("done"));
+}
+
+LOGOS_TEST(a_claim_gets_its_fee_and_leaves_the_note_as_it_was)
+{
+    Bench bench;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300", "100")), "actionId")), std::string("done"));
+    bench.world.add(OWNER, false, "0", "0", {});
+    const auto before = bench.note();
+    const auto shown = bench.module->preview(bench.request("claim"));
+    LOGOS_ASSERT_EQ(word(shown, "setAside"), FEE);
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("claim")), "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(word(bench.world.all[OWNER], "native"), FEE);
+    LOGOS_ASSERT_EQ(bench.note(), before);
+}
+
+LOGOS_TEST(accounts_are_told_for_the_owners_asked_about_and_no_others)
+{
+    Bench bench;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300", "100")), "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(word(bench.module->accounts(Json::object()), "error"), std::string("bad_request"));
+    const auto asked = bench.module->accounts({{"ownerIds", {OWNER, "savings"}}});
+    LOGOS_ASSERT_EQ(asked["positions"].size(), 1u);
+    LOGOS_ASSERT_EQ(word(asked["positions"][OWNER], "coins"), std::string("private0"));
+    LOGOS_ASSERT_EQ(bench.book().save("elsewhere", {{"back", "x"}}), std::string());
+    LOGOS_ASSERT(bench.module->accounts({{"ownerIds", {"elsewhere"}}})["positions"].empty());
+}
