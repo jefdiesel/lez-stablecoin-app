@@ -186,9 +186,9 @@ test("private: the position closes, and nothing stays public", async (app) => {
   const owner = first || before.owners[0];
   // Closing costs more stablecoins than were minted. On a new chain nobody else has any, so a
   // second position brings the difference.
-  const debt = chainPosition(owner).normalizedDebt;
-  if (BigInt(before.stablecoin) * 1000n < debt * 1050n) {
-    if (BigInt(before.stablecoin) <= debt) {
+  const cost = BigInt((await backend(app, "backend.positions")).find((row) => row.ownerId === owner).standing.debtAmount);
+  if (BigInt(before.stablecoin) * 1000n < cost * 1050n) {
+    if (BigInt(before.stablecoin) < cost) {
       // Whoever closes with exactly what was minted is told why not, and how much is missing.
       await evaluate(app, await waitShown(app, "stablecoinApp"), `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
       await click(app, "stableAction_close");
