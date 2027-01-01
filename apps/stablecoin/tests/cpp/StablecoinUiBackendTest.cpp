@@ -1168,6 +1168,26 @@ private slots:
         QCOMPARE(payer(app), QStringLiteral("payer"));
     }
 
+    // Trying a move out takes a private account to move to. Without one it is made once.
+    void tenLooksAtAMoveMakeOneAccount()
+    {
+        chain().funds[QStringLiteral("payer")] = { false, 500, 300, -1 };
+        // The wallet lists an account it has just made with nothing on it.
+        chain().beforeFunds = [this] {
+            for (int made = 1; made <= walletAccountsCreated; ++made)
+                chain().funds[QStringLiteral("fresh%1").arg(made)].hidden = true;
+        };
+        App app(*logos);
+        const int accounts = walletAccountsCreated;
+        for (int look = 0; look < 10; ++look) {
+            const QVariantMap answer = app.backend->estimateFee({ { QStringLiteral("operation"), QStringLiteral("hide") },
+                { QStringLiteral("ownerId"), QStringLiteral("payer") }, { QStringLiteral("assets"), QStringList { QStringLiteral("collateral") } },
+                { QStringLiteral("fromPrivate"), true } });
+            QCOMPARE(answer.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+        }
+        QCOMPARE(walletAccountsCreated, accounts + 1);
+    }
+
     // It has had money from private accounts. Public collateral would tie the two together.
     void anOpeningFromPrivateAccountsIsNotFinishedFromPublicOnes()
     {
