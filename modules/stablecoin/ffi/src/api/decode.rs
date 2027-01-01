@@ -173,12 +173,23 @@ mod tests {
         let account = stored(bytes.clone());
         assert_eq!(engine(PROGRAM, &account).unwrap(), some_engine());
         let found = liquidation(PROGRAM, &account).unwrap().unwrap();
-        assert_eq!((found.account, found.program, found.ratio), (id(31), id(32), 33));
+        assert_eq!(
+            (found.account, found.program, found.ratio),
+            (id(31), id(32), 33)
+        );
         // Without liquidation nothing of the kind is claimed.
-        assert!(liquidation(PROGRAM, &stored(plain.clone())).unwrap().is_none());
+        assert!(liquidation(PROGRAM, &stored(plain.clone()))
+            .unwrap()
+            .is_none());
         // Cut short, or with something after it, it isn't read at all.
         let longer = [bytes.as_slice(), &[0]].concat();
-        for wrong in [&bytes[..bytes.len() - 1], &bytes[..40], &longer[..], &[2], &[3]] {
+        for wrong in [
+            &bytes[..bytes.len() - 1],
+            &bytes[..40],
+            &longer[..],
+            &[2],
+            &[3],
+        ] {
             assert!(engine(PROGRAM, &stored(wrong.to_vec())).is_err());
         }
     }
