@@ -904,6 +904,18 @@ Item {
             verify(shown("stablePreviewFee"))
         }
 
+        // What a liquidation leaves: no debt and nothing locked.
+        function test_an_empty_position_isnt_said_to_hold_collateral() {
+            const row = fake.position("healthyOwner", "no_debt", undefined)
+            fake.positions = [row]
+            open()
+            verify(shown("stableMargin").text.indexOf("this collateral is not at risk") > 0)
+            const empty = fake.position("healthyOwner", "no_debt", undefined)
+            empty.standing.collateralAmount = "0"
+            fake.positions = [empty]
+            tryVerify(function() { return shown("stableMargin").text === "Nothing is owed, and no collateral is locked." })
+        }
+
         // Finding 2: anything the ratio depends on, not only the position's own numbers.
         function test_the_projection_follows_the_protocol() {
             open()

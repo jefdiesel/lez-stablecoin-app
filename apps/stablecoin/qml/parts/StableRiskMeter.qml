@@ -64,7 +64,9 @@ ColumnLayout {
         color: Theme.palette.textSecondary
         font.pixelSize: Theme.typography.primaryText
         text: !root.hasDebt
-            ? qsTr("Nothing is owed, so this collateral is not at risk.")
+            ? (String(root.standing.collateralAmount) === "0"
+                ? qsTr("Nothing is owed, and no collateral is locked.")
+                : qsTr("Nothing is owed, so this collateral is not at risk."))
             : root.status === "below_minimum"
                 ? qsTr("Minimum %1. This position is %2 points below it.")
                     .arg(T.percent(root.standing.minimumRatioPercent)).arg(T.group(root.standing.marginPercent).replace("-", ""))
