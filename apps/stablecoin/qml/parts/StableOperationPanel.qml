@@ -255,7 +255,7 @@ StableCard {
         objectName: "stablePreview"
         visible: previewer.preview !== null
         preview: previewer.preview
-        request: previewer.answered || previewer.request
+        request: previewer.request
         backend: root.backend
         fee: previewer.fee
         feeNote: previewer.feeNote

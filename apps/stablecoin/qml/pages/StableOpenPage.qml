@@ -165,9 +165,9 @@ ColumnLayout {
                 id: collateral
                 fieldName: "stableOpenCollateral"
                 label: qsTr("Collateral to lock, in units")
-                hint: root.hidden ? (root.available === "" ? qsTr("Reading your private accounts.")
-                        : T.isZero(root.available) ? qsTr("Your private accounts hold no collateral. The Privacy page moves some there from a public account.")
-                        : qsTr("Your private accounts hold %1.").arg(T.amount(root.available)))
+                hint: root.hidden && root.available === "" ? qsTr("Reading your private accounts.")
+                    : root.hidden && !T.isZero(root.available) ? qsTr("Your private accounts hold %1.").arg(T.amount(root.available))
+                    : root.hidden && root.collateralHolding ? qsTr("Your private accounts hold no collateral. The Privacy page moves some there from a public account.")
                     : root.collateralHolding ? qsTr("You have %1.").arg(T.amount(root.collateralHolding.balance))
                     : root.backend && T.clean(root.backend.holdingsError) !== ""
                         ? qsTr("Some of your token accounts couldn't be read, so the app doesn't know what you have. It keeps trying.")
@@ -210,7 +210,7 @@ ColumnLayout {
                 objectName: "stablePreview"
                 visible: previewer.preview !== null
                 preview: previewer.preview
-                request: previewer.answered || previewer.request
+                request: previewer.request
                 backend: root.backend
                 fee: previewer.fee
                 feeNote: previewer.feeNote
