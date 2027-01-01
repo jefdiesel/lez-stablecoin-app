@@ -293,7 +293,7 @@ LogosDialog {
             objectName: "walletSearchedTo"
             Layout.fillWidth: true
             visible: root.restored && !root.restoring && !root.deeper
-            text: qsTr("The search stopped where %1 accounts in a row were never used, for public and private accounts apart. An account after such a gap isn't found. Every valid phrase opens a wallet, so if yours seems empty after the restart, check the phrase.")
+            text: qsTr("The search stopped where %1 accounts in a row were never used, for public and private accounts apart, or after 4,095 of each. An account after such a gap isn't found. Every valid phrase opens a wallet, so if yours seems empty after the restart, check the phrase.")
                 .arg(root.unusedInARow[root.searches])
             color: Theme.palette.textSecondary
             wrapMode: Text.WordWrap

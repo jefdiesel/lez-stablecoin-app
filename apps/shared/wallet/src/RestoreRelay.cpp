@@ -76,6 +76,12 @@ struct RestoreRelay::Ahead {
 RestoreRelay::RestoreRelay(QUrl node, QObject* parent)
     : QObject(parent), m_node(std::move(node))
 {
+    // The wallet would make the header from the address, and here it gets another address.
+    if (!m_node.userInfo().isEmpty()) {
+        m_login = "Basic " + (m_node.userName(QUrl::FullyDecoded) + QLatin1Char(':')
+                              + m_node.password(QUrl::FullyDecoded)).toUtf8().toBase64();
+        m_node.setUserInfo({});
+    }
     QByteArray random(16, 0);
     QRandomGenerator::system()->generate(random.begin(), random.end());
     m_path = PATH_START.toLatin1() + random.toHex();
@@ -268,8 +274,8 @@ QNetworkReply* RestoreRelay::post(const QByteArray& body, const QByteArray& auth
     question.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
     question.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     question.setTransferTimeout(timeout);
-    if (!authorization.isEmpty())
-        question.setRawHeader("Authorization", authorization);
+    if (const QByteArray& login = authorization.isEmpty() ? m_login : authorization; !login.isEmpty())
+        question.setRawHeader("Authorization", login);
     QNetworkReply* const reply = m_network->post(question, body);
     connect(reply, &QNetworkReply::downloadProgress, reply, [reply, largest](qint64 received) {
         if (received > largest)

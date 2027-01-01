@@ -58,6 +58,7 @@ private:
     static void answer(QTcpSocket* socket, int status, const QByteArray& body);
 
     QUrl m_node;
+    QByteArray m_login;
     QByteArray m_path;
     quint16 m_port = 0;
     std::unique_ptr<QTcpServer> m_server;

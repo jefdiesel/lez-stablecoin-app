@@ -83,7 +83,9 @@ void limitBlocksPerRequest(const QString& path)
             return;
         config = QJsonDocument::fromJson(file.readAll()).object();
         file.close();
-        if (config.value(BLOCKS_PER_REQUEST_KEY).toInt() <= BLOCKS_PER_REQUEST)
+        // Without the setting the wallet takes its own, which is 100.
+        if (config.isEmpty() || (config.contains(BLOCKS_PER_REQUEST_KEY)
+                && config.value(BLOCKS_PER_REQUEST_KEY).toInt() <= BLOCKS_PER_REQUEST))
             return;
     }
     config[BLOCKS_PER_REQUEST_KEY] = BLOCKS_PER_REQUEST;

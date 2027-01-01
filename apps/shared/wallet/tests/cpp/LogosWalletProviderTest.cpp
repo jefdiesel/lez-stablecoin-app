@@ -688,12 +688,14 @@ struct FakeNode : QTcpServer {
 };
 
 // Status and body of one question to an address.
-std::pair<int, QByteArray> question(const QString& address, const QByteArray& body, const QByteArray& method = "POST")
+std::pair<int, QByteArray> question(const QString& address, const QByteArray& body, const QByteArray& method = "POST",
+                                    const QByteArray& login = "Basic abc")
 {
     QNetworkAccessManager network;
     QNetworkRequest request { QUrl(address) };
     request.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
-    request.setRawHeader("Authorization", "Basic abc");
+    if (!login.isEmpty())
+        request.setRawHeader("Authorization", login);
     QNetworkReply* const reply = network.sendCustomRequest(request, method, body);
     QSignalSpy finished(reply, &QNetworkReply::finished);
     finished.wait(5000);
@@ -718,6 +720,16 @@ void LogosWalletProviderTest::relayAsksAgain()
     QVERIFY(node.asked.last().startsWith("POST /node "));
     QVERIFY(node.asked.last().toLower().contains("authorization: basic abc"));
     QVERIFY(node.asked.last().endsWith(READ));
+
+    // A name and password in the node's own address reach the node, and nobody else's do.
+    FakeNode locked;
+    QUrl withLogin = locked.address();
+    withLogin.setUserInfo(QStringLiteral("me:p%40ss"));
+    RestoreRelay guarded(withLogin);
+    QVERIFY(guarded.start());
+    QCOMPARE(question(guarded.address(), READ, "POST", {}).first, 200);
+    QVERIFY(locked.asked.last().contains("Basic " + QByteArray("me:p@ss").toBase64()));
+    QVERIFY(!guarded.address().contains(QStringLiteral("me")));
 
     // Not for ever: the wallet waits a minute.
     node.statuses = QList<int>(50, 503);
@@ -1013,6 +1025,14 @@ void LogosWalletProviderTest::limitsBlocksPerRequest()
     const QJsonObject lowered = blocks(restored.paths.config);
     QCOMPARE(lowered.value(QStringLiteral("seq_block_poll_max_amount")).toInt(), 7);
     QCOMPARE(lowered.value(QStringLiteral("extra")).toInt(), 1);
+    // Settings of another app, without the number: the wallet then takes its own, which is 100.
+    RestoreCase silent;
+    const QByteArray without = R"({"sequencer":{"sequencer_addr":"http://mine"}})";
+    QVERIFY(silent.write(silent.paths.config, without));
+    silent.modules.lez_core.lastSyncedBlock = 90;
+    silent.modules.lez_core.restores = { { 0, 1 } };
+    QCOMPARE(silent.run(), WalletFailure::ReopenNeeded);
+    QCOMPARE(blocks(silent.paths.config).value(QStringLiteral("seq_block_poll_max_amount")).toInt(), 7);
     QCOMPARE(lowered.value(QStringLiteral("sequencer")).toObject().value(QStringLiteral("sequencer_addr")).toString(),
              QStringLiteral("http://mine"));
 }
