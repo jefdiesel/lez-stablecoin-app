@@ -128,7 +128,8 @@ Item {
         // Here as well as beside every button that sends: the first thing seen after a start.
         StableEarlier {
             Layout.fillWidth: true
-            shown: bar.currentIndex === 0 && root.view === "list"
+            // Moving money to private sends as well, and is refused until the notice is read.
+            shown: (bar.currentIndex === 0 && root.view === "list") || bar.currentIndex === 1
             backend: root.backend
         }
         StablePositionsPage {

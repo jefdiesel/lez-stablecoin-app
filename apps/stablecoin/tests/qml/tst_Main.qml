@@ -1070,6 +1070,17 @@ Item {
             compare(shown("stableEarlierSeen"), null)
         }
 
+        // Moving money to private is refused until it is read, so it must be there to read.
+        function test_the_notice_to_read_first_is_on_the_privacy_page_too() {
+            fake.earlierTransactions = [{ kind: "hide", ownerId: "oldPayer", transactionId: "", recordId: "late", settled: "moved", followed: true, mayBeIncluded: false }]
+            open()
+            shown("stablePrivacyTab").click()
+            wait(50)
+            verify(shown("stableEarlierNotice") !== null)
+            press("stableEarlierSeen")
+            compare(fake.seen, "late")
+        }
+
         function test_an_earlier_transaction_is_named_beside_the_button() {
             open()
             press("stableManage")
