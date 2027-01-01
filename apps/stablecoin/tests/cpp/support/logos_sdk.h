@@ -205,6 +205,8 @@ struct FakeChain {
         for (const Sent& sent : block)
             apply(sent);
     }
+    // The nonce that the next one must have.
+    QVariantMap expected;
     QVariantMap send(const QString& step, const QString& owner, int amount, logos::CallError* error, Timeout timeout,
                      const std::function<bool()>& moves = {})
     {
@@ -221,6 +223,10 @@ struct FakeChain {
         }
         if (beforeSend)
             beforeSend();
+        const QVariantMap must = std::exchange(expected, {});
+        if (!must.isEmpty() && must.value(QStringLiteral("nonce")).toString()
+                != QString::number(nonces.value(must.value(QStringLiteral("accountId")).toString())))
+            return refuse(QStringLiteral("nonce_moved"));
         if (!refuseNext.isEmpty()) {
             const QString code = refuseNext;
             refuseNext.clear();
@@ -439,6 +445,9 @@ struct FakeStablecoinModule {
         // What was said of an earlier one isn't about this one.
         if (!chain->submissionId.isEmpty() && word(request, "submissionId") != chain->submissionId) chain->submission.clear();
         chain->submissionIds << (chain->submissionId = word(request, "submissionId"));
+        const QVariantMap must = request.value(QStringLiteral("expected")).toMap();
+        if (!must.isEmpty() && word(must, "nonce") != QString::number(chain->nonces.value(word(must, "accountId"))))
+            return failed(QStringLiteral("nonce_moved"));
         if (hidden) {
             ++chain->proofs;
             if (chain->duringProof) std::exchange(chain->duringProof, nullptr)();
@@ -561,6 +570,7 @@ struct FakeStablecoinModule {
             result[QStringLiteral("wouldRevert")] = chain->cannotSign || chain->trialReverts;
             return result;
         }
+        chain->expected = request.value(QStringLiteral("expected")).toMap();
         return chain->send(QLatin1String(step), owner(request), number(request, amount), error, timeout);
     }
     QVariantMap openPosition(const QVariantMap& r, logos::CallError* e = nullptr, Timeout t = Timeout()) { return send("open", r, "initialCollateralAmount", e, t); }

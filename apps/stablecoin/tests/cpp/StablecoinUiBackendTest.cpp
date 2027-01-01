@@ -451,6 +451,43 @@ private slots:
         QCOMPARE(chain().positions[ME].debt, 150);
     }
 
+    // It lands between the last look at it and the next send. That one would mint the same again.
+    void oneThatLandsRightBeforeTheNextSendIsNotRepeated()
+    {
+        chain().includeAtOnce = false;
+        App app(*logos);
+        app.start(app.agreed("mint", 0, 50));
+        QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.backend.get(), "stopWaiting"));
+        chain().beforeSend = [this] { chain().includePending(); };
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 5000);
+        chain().beforeSend = nullptr;
+        QCOMPARE(app.error(), QStringLiteral("earlier_went_first"));
+        QCOMPARE(chain().accepted.size(), 1);
+        QCOMPARE(chain().positions[ME].debt, 150);
+    }
+
+    // Waiting no longer for one position says nothing about what is out for another.
+    void goingOnWithOnePositionDoesNotGiveUpWhatIsOutForAnother()
+    {
+        const QString own = savings();
+        chain().includeAtOnce = false;
+        {
+            App app(*logos);
+            QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+            QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+        }
+        QVERIFY(QFile::remove(notesFile()));
+        App app(*logos);
+        app.start(app.agreed("mint", 0, 50));
+        QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.backend.get(), "stopWaiting"));
+        QCOMPARE(app.earlier(), 1);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QStringLiteral("earlier_elsewhere"));
+        QCOMPARE(chain().accepted.size(), 2);
+    }
+
     void aTransactionThatWasOvertakenIsReportedAsReplaced()
     {
         chain().includeAtOnce = false;
@@ -2026,7 +2063,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!(till = app.note(own).value(QStringLiteral("till")).toString()).isEmpty() || app.state() == QStringLiteral("done"), 40000);
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 60000);
         QVERIFY(!till.isEmpty());
-        QVERIFY(app.note(own).isEmpty());
+        // The app says done first, and the module puts its note away right after.
+        QTRY_VERIFY(app.note(own).isEmpty());
         // The till is the wallet's only account for stablecoins now.
         chain().hasStablecoin = false;
         chain().emptyStablecoin = { till };
