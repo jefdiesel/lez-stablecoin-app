@@ -573,3 +573,9 @@ Newest last. Each entry is what was decided and why.
     this device see the same. They name accounts and amounts, never a key or a phrase, and aren't
     encrypted. Whoever can read that folder learns which public accounts belong to one private position. The suite `stablecoin-module-private` goes through it
     without any app, and ends the module in the middle of a proof.
+80. **The fee shown is for every transaction of an operation.** Only the first one can be tried out:
+    the later ones need what it changes. They are worked out from its fee and the gas each step took
+    on the public testnet, where all of them were paid at one price (TESTNET.md). The module's
+    `prepareHolding` tries out the account for the stablecoins, which `token_module` can't. It is an
+    estimate: the price can move between two transactions, and another version of the program can take
+    more gas. The journey compares what was shown before closing with what was paid.

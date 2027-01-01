@@ -639,6 +639,21 @@ Item {
             verify(!shown("stableOperationSubmit").enabled)
         }
 
+        function test_the_fee_is_for_all_transactions_or_says_for_which() {
+            fake.estimate = { status: "ok", estimatedFee: "1234", fees: "8430", transactions: "2", wouldRevert: false }
+            open()
+            press("stableManage")
+            press("stableAction_mint")
+            shown("stableAmount").text = "100"
+            tryVerify(function() { const card = shown("stablePreview"); return card !== null && card.fee === "8430" })
+            verify(shown("stablePreview").feeNote.indexOf("for all 2 transactions") > 0)
+            // Without a sum it never passes for one.
+            fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "2", wouldRevert: false }
+            shown("stableAmount").text = "101"
+            tryVerify(function() { const card = shown("stablePreview"); return card !== null && card.fee === "1234" })
+            verify(shown("stablePreview").feeNote.indexOf("for the first of 2") > 0)
+        }
+
         function test_a_finished_result_goes_when_the_user_moves_on() {
             open()
             fake.flow = { state: "done", kind: "mint", ownerId: "healthyOwner", steps: [] }

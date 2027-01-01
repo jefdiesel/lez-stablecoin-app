@@ -148,9 +148,7 @@ QtObject {
                 return
             }
             if (result.status !== "ok") {
-                root.feeNote = result.error === "estimate_unavailable"
-                    ? qsTr("The first transaction gives your account a stablecoin balance. Its fee can't be estimated.")
-                    : T.explain(result.error, result.reason)
+                root.feeNote = T.explain(result.error, result.reason)
                 return
             }
             // The wallet tried it out. Sending it would cost the fee and change nothing.
@@ -160,9 +158,11 @@ QtObject {
                 root.answered = null
                 return
             }
-            root.fee = String(result.estimatedFee || "")
+            root.fee = String(result.fees || result.estimatedFee || "")
             if (root.fee !== "" && result.transactions !== "1")
-                root.feeNote = qsTr("The fee is for the first of %1 transactions; the others have fees of their own.").arg(result.transactions)
+                root.feeNote = (result.fees
+                    ? qsTr("The fee is for all %1 transactions together. The first was tried out, the others are estimated from it.")
+                    : qsTr("The fee is for the first of %1 transactions; the others have fees of their own.")).arg(result.transactions)
         }, function() {
             if (serial !== root.serial)
                 return

@@ -296,6 +296,14 @@ const QString PRIVATE = QStringLiteral("fromPrivate");
 const QString ACTION = QStringLiteral("privateAction");
 const QString PROOFS = QStringLiteral("proofs");
 const QString NAMES = QStringLiteral("stepNames");
+// What one step of an operation with several took on the public testnet on 29 December 2026: the fees
+// of TESTNET.md by the price of that time, 8. Withdrawing is the one without a debt, when closing.
+const QMap<QString, quint64> GAS {
+    { QStringLiteral("holding"), 42465 }, { QStringLiteral("open"), 164035 }, { QStringLiteral("mint"), 247660 },
+    { QStringLiteral("repay"), 274161 }, { QStringLiteral("withdraw"), 103757 }, { QStringLiteral("close"), 18632 },
+};
+// Far above any fee, and low enough to multiply by those.
+constexpr quint64 MOST_FEE = 1'000'000'000'000;
 // The transaction that was given up for this one, empty if its ID isn't known.
 const QString GAVE_UP = QStringLiteral("gaveUp");
 const QString CLAIM = QStringLiteral("claim");
@@ -1262,14 +1270,21 @@ QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
     const QStringList steps = stepsFor(request);
     if (steps.isEmpty())
         return errorResult(QStringLiteral("bad_request"));
-    // token_module has no dry run, so the holding's own fee can't be estimated.
-    if (steps.first() == QStringLiteral("holding"))
-        return errorResult(walletCannotSign(text(request, "ownerId")) ? QStringLiteral("wallet_cannot_sign")
-                                                                      : QStringLiteral("estimate_unavailable"));
     QVariantMap trial = withSettings(request);
     trial[QStringLiteral("feePayerId")] = feePayer();
     trial[QStringLiteral("dryRun")] = true;
-    QVariantMap result = submitStep(steps.first(), trial);
+    QVariantMap result;
+    if (steps.first() == QStringLiteral("holding")) {
+        // token_module has no trial. This is the same transaction.
+        logos::CallError error;
+        result = m_logos->stablecoin_module.prepareHolding(
+            { { QStringLiteral("accountId"), text(request, "ownerId") }, { QStringLiteral("asset"), QStringLiteral("stablecoin") },
+              { QStringLiteral("feePayerId"), m_logos->lez_core.account_id_to_base58(feePayer()) }, { QStringLiteral("dryRun"), true } },
+            &error, Timeout(SUBMIT_TIMEOUT_MILLISECONDS));
+        result = submissionResult(result, error);
+    } else {
+        result = submitStep(steps.first(), trial);
+    }
     // A trial sends nothing, so without an answer there is nothing to be unsure about.
     if (text(result, "status").isEmpty() || text(result, "error") == QStringLiteral("submission_unknown"))
         return errorResult(QStringLiteral("account_read_failed"));
@@ -1277,6 +1292,19 @@ QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
     if (cannotSign(result) && walletCannotSign(text(request, "ownerId")))
         return errorResult(QStringLiteral("wallet_cannot_sign"));
     result[QStringLiteral("transactions")] = QString::number(steps.size());
+    // The later steps can't be tried out before the first is on the chain. They are worked out
+    // from its fee, by what each of them took.
+    const QString first = text(result, "estimatedFee");
+    bool known = false;
+    const quint64 fee = first.toULongLong(&known);
+    quint64 all = 0;
+    for (const QString& step : steps) {
+        known = known && GAS.contains(step) && fee < MOST_FEE;
+        if (known)
+            all += step == steps.first() ? fee : (fee * GAS.value(step) + GAS.value(steps.first()) - 1) / GAS.value(steps.first());
+    }
+    if (known && steps.size() > 1)
+        result[QStringLiteral("fees")] = QString::number(all);
     return result;
 }
 

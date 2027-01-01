@@ -110,11 +110,15 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   await click(app, "stableAction_close");
   await waitShown(app, "stablePreview", 60000);
   await shot(app, "close-preview");
+  const promised = Number((await evaluate(app, await waitShown(app, "stablePreview"), "fee")) || 0);
   await click(app, "stableOperationSubmit", 60000);
   await waitShown(app, "stableFlow");
   await shot(app, "closing");
   const flow = await finish(app, "close");
   equal(flow.steps.map((step) => step.name).join(), "repay,withdraw,close", "app: steps");
+  const paid = flow.steps.reduce((sum, step) => sum + Number(step.feePaid), 0);
+  console.log(`fee: ${promised} shown, ${paid} paid`);
+  if (!(Math.abs(promised - paid) < paid / 4)) throw new Error(`the fee shown was ${promised}, paid ${paid}`);
   await pageAgrees(app, first);
   await shot(app, "closed");
 

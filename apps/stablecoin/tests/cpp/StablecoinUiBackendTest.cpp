@@ -1134,6 +1134,29 @@ private slots:
         QVERIFY(made() != other);
     }
 
+    // The first step is tried out, also the account for the stablecoins, and the others follow from it.
+    void aPublicFeeIsForEveryTransaction()
+    {
+        chain().funds[QStringLiteral("payer")] = { false, 500, -1, -1 };
+        App app(*logos);
+        const auto fees = [&](const QVariantMap& request) {
+            const QVariantMap answer = app.backend->estimateFee(request);
+            return QStringList { answer.value(QStringLiteral("error")).toString(), answer.value(QStringLiteral("transactions")).toString(),
+                                 answer.value(QStringLiteral("estimatedFee")).toString(), answer.value(QStringLiteral("fees")).toString() };
+        };
+        QCOMPARE(fees(app.question("deposit", 10, 0)), (QStringList { {}, QStringLiteral("1"), QStringLiteral("5"), {} }));
+        // 5 for repaying, 1.9 for the collateral and 0.3 for closing, each rounded up.
+        QCOMPARE(fees(app.agreedClose(100)), (QStringList { {}, QStringLiteral("3"), QStringLiteral("5"), QStringLiteral("8") }));
+        QVariantMap first = app.question("mint", 0, 10);
+        first.remove(QStringLiteral("userStablecoinHoldingId"));
+        const QStringList both = fees(first);
+        QCOMPARE(both.at(0), QString());
+        QCOMPARE(both.at(1), QStringLiteral("2"));
+        QVERIFY(both.at(2).toInt() > 0);
+        QCOMPARE(both.at(3).toInt(), both.at(2).toInt() + (both.at(2).toInt() * 247660 + 42464) / 42465);
+        QCOMPARE(chain().accepted.size(), 0);
+    }
+
     // The lez_core that Logos published signs nothing. Said at the estimate, before any proof.
     void aWalletModuleThatCannotSignIsSaidAtTheEstimate()
     {

@@ -577,7 +577,7 @@ struct FakeStablecoinModule {
             : position.collateral != 0 ? QStringLiteral("withdraw") : QStringLiteral("close");
         const QString expected = request.value(QStringLiteral("expectedStep")).toString();
         if (!expected.isEmpty()
-            && (expected != step || step == QStringLiteral("repay") && position.debt > number(request, "maximumBurn")))
+            && (expected != step || step == QStringLiteral("repay") && !word(request, "maximumBurn").isEmpty() && position.debt > number(request, "maximumBurn")))
             return failed(QStringLiteral("position_changed"));
         QVariantMap submission = request;
         submission[QStringLiteral("amount")] = QString::number(step == QStringLiteral("repay") ? position.debt : position.collateral);
