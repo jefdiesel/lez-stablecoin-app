@@ -15,6 +15,8 @@ string(JSON MODULE_NAME GET ${METADATA_JSON} name)
 logos_module(
     NAME ${MODULE_NAME}
     SOURCES
+        src/private_notes.h
+        src/private_notes.cpp
         src/private_path.h
         src/private_path.cpp
         src/stablecoin_module_impl.h

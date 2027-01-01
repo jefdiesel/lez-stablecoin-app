@@ -13,11 +13,13 @@ find_library(STABLECOIN_FFI_LIBRARY
 logos_test(
     NAME stablecoin_module_tests
     MODULE_SOURCES
+        ../src/private_notes.cpp
         ../src/private_path.cpp
         ../src/stablecoin_module_impl.cpp
         ../src/stablecoin_module_support.cpp
     TEST_SOURCES
         main.cpp
+        private_notes_test.cpp
         private_path_test.cpp
         stablecoin_module_support_test.cpp
         stablecoin_module_real_ffi_journey_test.cpp

@@ -524,7 +524,7 @@ LOGOS_TEST(whatThePositionGetsForFeesDoesNotFollowWhatThePayerHolds)
         else
             LOGOS_ASSERT_EQ(plan.error, std::string("private_native_short"));
     }
-    LOGOS_ASSERT_EQ(seen.size(), 3);
+    LOGOS_ASSERT_EQ(seen.size(), std::size_t(3));
 }
 
 // An account that is made and never used is one a restore counts as the end.
@@ -539,7 +539,7 @@ LOGOS_TEST(makesOnlyTheAccountsItUses)
     world.add(OWNER, false, "500", "0", {});
     LOGOS_ASSERT_EQ(joined(PrivatePath::accountsFor(ask("close"), world.chain)), joined(Names { PrivatePath::CHANGE, PrivatePath::BACK }));
     world.chain.debt = "5";
-    LOGOS_ASSERT_EQ(PrivatePath::accountsFor(ask("close"), world.chain).size(), 4);
+    LOGOS_ASSERT_EQ(PrivatePath::accountsFor(ask("close"), world.chain).size(), std::size_t(4));
     // Stablecoins left on the account repayments go through.
     Json request = ask("hide");
     request["accounts"] = Json { { PrivatePath::TILL, "till" } };
