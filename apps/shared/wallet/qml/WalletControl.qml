@@ -247,7 +247,9 @@ Item {
                                 root.showError(qsTr("Incorrect wallet password. Try again."))
                             else if (root.wallet.openExistingWithPassword)
                                 unlockWalletDialog.open()
-                        } else
+                        } else if (root.wallet.syncError === "reopen_needed")
+                            root.showError(createWalletDialog.explainRestore("reopen_needed"))
+                        else
                             root.showError(root.wallet.syncError
                                 ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
                                 : qsTr("Wallet could not be opened."))

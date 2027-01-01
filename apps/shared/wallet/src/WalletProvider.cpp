@@ -3,6 +3,8 @@
 #include <algorithm>
 
 #include <QCryptographicHash>
+#include <QFile>
+#include <QLockFile>
 #include <QScopeGuard>
 #include <QStringList>
 #include <QStringView>
@@ -40,6 +42,8 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("restart_needed");
     case WalletFailure::RestoreRunning:
         return QStringLiteral("restore_running");
+    case WalletFailure::ReopenNeeded:
+        return QStringLiteral("reopen_needed");
     }
     return QStringLiteral("wallet_unavailable");
 }
@@ -47,6 +51,27 @@ QString walletFailureCode(WalletFailure failure)
 QString unfinishedRestorePath(const QString& storage)
 {
     return storage + QStringLiteral(".unfinished-restore");
+}
+
+QString restoreLockPath(const QString& storage)
+{
+    return storage + QStringLiteral(".restore-lock");
+}
+
+QString restoreSettingsPath(const QString& storage)
+{
+    return storage + QStringLiteral(".restore-settings");
+}
+
+void removeRestoreSettings(const QString& storage)
+{
+    const QString settings = restoreSettingsPath(storage);
+    if (!QFile::exists(settings))
+        return;
+    QLockFile lock(restoreLockPath(storage));
+    lock.setStaleLockTime(0);
+    if (lock.tryLock(0))
+        QFile::remove(settings);
 }
 
 void wipe(QString& secret)

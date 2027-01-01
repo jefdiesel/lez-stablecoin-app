@@ -229,6 +229,15 @@ Item {
             fixture.backend.syncTargetBlock = 200
             fixture.backend.syncProgressKnown = true
             verify(findChild(dialog, "walletRestoring").message.indexOf("70 of 200 blocks") === 0)
+            // The time comes from the speed of this search: 30 blocks in 40 seconds, 100 to go.
+            let now = 0
+            dialog.now = function() { return now }
+            verify(findChild(dialog, "walletRestoring").message.indexOf("left") < 0)
+            fixture.backend.syncCurrentBlock = 1
+            now = 40000
+            fixture.backend.syncCurrentBlock = 31
+            verify(findChild(dialog, "walletRestoring").message.indexOf("About 4 minutes left.") > 0,
+                   findChild(dialog, "walletRestoring").message)
 
             fixture.backend.syncError = "restore_failed"
             fixture.backend.syncStatus = "closed"
@@ -242,6 +251,31 @@ Item {
             fixture.backend.syncStatus = "ready"
             tryCompare(dialog, "opened", false)
             compare(phrase.text, "")
+        }
+
+        // Found, but of use only after the next start: that is no failure, and is said again when
+        // somebody tries to open the wallet before.
+        function test_restoredWalletWaitsForTheNextStart() {
+            const fixture = createControl({ walletExists: false }, [])
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            tryCompare(dialog, "opened", true)
+            mouseClick(findChild(dialog, "walletRestoreModeButton"))
+            findChild(dialog, "walletPasswordField").text = "secret"
+            findChild(dialog, "walletConfirmPasswordField").text = "secret"
+            findChild(dialog, "walletPhraseField").text = "a b c d e f g h i j k l"
+            mouseClick(findChild(dialog, "createWalletButton"))
+            fixture.backend.walletExists = true
+            fixture.backend.syncError = "reopen_needed"
+            fixture.backend.syncStatus = "closed"
+            const found = findChild(dialog, "walletRestored")
+            tryCompare(found, "shown", true)
+            verify(found.message.indexOf("Quit Basecamp and open it again") === 0)
+            compare(findChild(dialog, "walletPhraseField").text, "")
+            verify(!findChild(dialog, "walletCreateError").shown)
+            verify(!findChild(dialog, "createWalletButton").visible)
+            dialog.close()
+            tryCompare(dialog, "opened", false)
         }
 
         function test_closingForgetsThePhrase() {

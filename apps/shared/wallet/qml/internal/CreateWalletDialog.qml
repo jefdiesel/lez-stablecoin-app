@@ -72,6 +72,7 @@ LogosDialog {
         case "wallet_exists": return qsTr("There is a wallet here already, so nothing was changed.")
         case "restart_needed": return qsTr("A restore that didn't finish is still open. Quit Basecamp and open it again, then try once more.")
         case "restore_running": return qsTr("Another app or another copy of Basecamp is restoring a wallet here. Wait until it is done.")
+        case "reopen_needed": return qsTr("Quit Basecamp and open it again, then unlock the wallet with its new password. Until then it can't send or show anything, here or in other apps.")
         case "restore_failed": return qsTr("The search for your accounts stopped. Nothing is lost: check your connection and start again.")
         case "capability_unavailable": return qsTr("This app can't restore a wallet.")
         default: return qsTr("The wallet could not be restored.")
@@ -81,8 +82,40 @@ LogosDialog {
         root.forgetPhrase()
         root.errorText = root.explainRestore(root.restoreError)
     }
-    onRestoreErrorChanged: if (root.opened && root.restoreMode && root.restoreError !== "") root.restoreRefused()
-    onRestoringChanged: if (root.restoring) root.forgetPhrase()
+    // Everything was found, and the wallet waits for the next start.
+    readonly property bool restored: root.restoreMode && root.restoreError === "reopen_needed"
+    onRestoreErrorChanged: if (root.opened && root.restoreMode && root.restoreError !== ""
+        && root.restoreError !== "reopen_needed") root.restoreRefused()
+    onRestoringChanged: {
+        if (!root.restoring)
+            return
+        root.forgetPhrase()
+        root.firstBlock = -1
+        root.timeLeft = ""
+    }
+
+    // How long the rest takes at the speed of this search so far.
+    property int firstBlock: -1
+    property double firstAt: 0
+    property string timeLeft: ""
+    property var now: function() { return Date.now() }
+    onSyncCurrentBlockChanged: {
+        if (!root.restoring || !root.syncProgressKnown)
+            return
+        // A deeper search starts at the first block again.
+        if (root.firstBlock < 0 || root.syncCurrentBlock < root.firstBlock) {
+            root.firstBlock = root.syncCurrentBlock
+            root.firstAt = root.now()
+            root.timeLeft = ""
+            return
+        }
+        const seconds = (root.now() - root.firstAt) / 1000
+        const read = root.syncCurrentBlock - root.firstBlock
+        if (seconds < 30 || read <= 0)
+            return
+        const minutes = Math.ceil((root.syncTargetBlock - root.syncCurrentBlock) * seconds / read / 60)
+        root.timeLeft = minutes <= 1 ? qsTr("About a minute left.") : qsTr("About %1 minutes left.").arg(minutes)
+    }
 
     parent: Overlay.overlay
     title: root.showingPhrase ? qsTr("Back up recovery phrase")
@@ -114,12 +147,12 @@ LogosDialog {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Theme.spacing.large
-            visible: !root.showingPhrase && !root.restoring
+            visible: !root.showingPhrase && !root.restoring && !root.restored
 
             LogosText {
                 Layout.fillWidth: true
                 text: root.restoreMode
-                    ? qsTr("Restoring reads the whole chain, which takes long. If it is cut off, it starts over.")
+                    ? qsTr("Restoring reads the whole chain. That can take an hour or more, and shows how long after half a minute. If Basecamp is closed meanwhile, it starts over.")
                     : root.walletHome.length > 0
                     ? qsTr("Wallet will be stored at %1").arg(root.walletHome)
                     : qsTr("Wallet will use default storage")
@@ -219,8 +252,17 @@ LogosDialog {
             title: qsTr("Searching for your accounts")
             message: (root.syncProgressKnown
                 ? qsTr("%1 of %2 blocks read.").arg(root.syncCurrentBlock).arg(root.syncTargetBlock)
-                : qsTr("Starting.")) + " "
-                + qsTr("The wallet reads the whole chain. Keep Basecamp open: if this is cut off, it starts over.")
+                : qsTr("Starting.")) + (root.timeLeft !== "" ? " " + root.timeLeft : "") + " "
+                + qsTr("Keep Basecamp open and this computer online: if this is cut off, it starts over.")
+        }
+
+        LogosNotice {
+            objectName: "walletRestored"
+            Layout.fillWidth: true
+            shown: root.restored && !root.restoring
+            severity: LogosNotice.Success
+            title: qsTr("Your accounts were found")
+            message: root.explainRestore("reopen_needed")
         }
 
         ColumnLayout {
@@ -293,7 +335,7 @@ LogosDialog {
     leftActions: [
         LogosButton {
             visible: !root.showingPhrase && !root.restoring
-            text: qsTr("Cancel")
+            text: root.restored ? qsTr("Close") : qsTr("Cancel")
             enabled: !root.busy
             onClicked: root.close()
         }
@@ -303,7 +345,7 @@ LogosDialog {
         LogosButton {
             id: createButton
             objectName: "createWalletButton"
-            visible: !root.showingPhrase
+            visible: !root.showingPhrase && !root.restored
             variant: LogosButton.Variant.Primary
             text: root.restoring ? qsTr("Restoring...") : root.busy ? qsTr("Creating...")
                 : root.restoreMode ? qsTr("Restore wallet") : qsTr("Create wallet")

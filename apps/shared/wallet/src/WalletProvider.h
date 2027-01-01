@@ -25,6 +25,9 @@ enum class WalletFailure {
     RestartNeeded,
     // Another app or another running copy of it is restoring a wallet in the same place.
     RestoreRunning,
+    // A restore found everything. The open wallet only knows the address it was restored
+    // through, so it can be used after the next start.
+    ReopenNeeded,
 };
 
 QString walletFailureCode(WalletFailure failure);
@@ -63,6 +66,13 @@ bool balanceLess(QString left, QString right);
 
 // Marks a storage whose restore didn't get to the end. It isn't the user's wallet yet.
 QString unfinishedRestorePath(const QString& storage);
+// Held while a wallet is being restored there.
+QString restoreLockPath(const QString& storage);
+// The settings a wallet is restored with. They exist for a moment, and name an address that is
+// gone after the restore.
+QString restoreSettingsPath(const QString& storage);
+// Removes such settings if the app was ended in that moment, unless a restore is running.
+void removeRestoreSettings(const QString& storage);
 
 // Overwrites a text that must not stay in memory, for everybody who shares its storage, and
 // empties it. Only for the last user of a text that isn't built into the program.

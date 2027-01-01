@@ -56,6 +56,7 @@ WalletController::WalletController(WalletProvider& wallet,
 {
     m_state.walletHome = defaultWalletHome();
     // Half a restored wallet isn't opened: accounts would seem to be missing.
+    removeRestoreSettings(defaultStoragePath());
     const bool unfinished = QFileInfo::exists(unfinishedRestorePath(defaultStoragePath()));
     m_state.walletExists = !unfinished && QFileInfo::exists(defaultStoragePath());
     if (unfinished)
@@ -150,6 +151,15 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
         [this, generation, config, storage, onStartup](WalletSession session) {
             if (generation != m_operationGeneration)
                 return;
+            if (session.failure == WalletFailure::ReopenNeeded) {
+                m_state.isWalletOpen = false;
+                m_state.initialSync = false;
+                m_state.syncStatus = QStringLiteral("closed");
+                m_state.syncError = walletFailureCode(session.failure);
+                m_state.walletExists = true;
+                emit stateChanged();
+                return;
+            }
             const bool locked = session.failure == WalletFailure::WrongPassword;
             if (session.failure == WalletFailure::WalletMissing || locked) {
                 m_state.isWalletOpen = false;
@@ -290,6 +300,12 @@ bool WalletController::restoreWallet(const QString& password, const QString& mne
             if (generation != m_operationGeneration)
                 return;
             if (failure != WalletFailure::None) {
+                if (failure == WalletFailure::ReopenNeeded) {
+                    m_state.configPath = config;
+                    m_state.storagePath = storage;
+                    m_state.walletExists = true;
+                    QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, false);
+                }
                 m_state.syncStatus = QStringLiteral("closed");
                 m_state.syncError = walletFailureCode(failure);
                 emit stateChanged();

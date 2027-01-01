@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFile>
 #include <QHash>
 #include <QString>
 #include <QStringList>
@@ -71,6 +72,8 @@ public:
     QString openedPassword;
     bool openedForceRpc = false;
     QString createdConfig;
+    // What was in it then.
+    QByteArray createdSettings;
     QString createdStorage;
     QString createdPassword;
     bool createdForceRpc = false;
@@ -111,6 +114,8 @@ public:
                        bool forceRpc)
     {
         createdConfig = config;
+        if (QFile file(config); file.open(QIODevice::ReadOnly))
+            createdSettings = file.readAll();
         createdStorage = storage;
         createdPassword = password;
         createdForceRpc = forceRpc;
