@@ -110,7 +110,12 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   await click(app, "stableAction_close");
   await waitShown(app, "stablePreview", 60000);
   await shot(app, "close-preview");
-  const promised = Number((await evaluate(app, await waitShown(app, "stablePreview"), "fee")) || 0);
+  // The preview is there before the fee, and until the fee is there nobody can confirm.
+  let promised = 0;
+  await app.waitFor(async () => {
+    promised = Number(await evaluate(app, await waitShown(app, "stablePreview"), "fee"));
+    if (!(promised > 0)) throw new Error("no fee yet");
+  }, { timeout: 60000, interval: 300, description: "the fee" });
   await click(app, "stableOperationSubmit", 60000);
   await waitShown(app, "stableFlow");
   await shot(app, "closing");
