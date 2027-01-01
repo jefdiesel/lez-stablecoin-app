@@ -81,7 +81,10 @@ export async function reveal(app, name) {
 export async function click(app, name, timeout = 20000) {
   const id = await waitShown(app, name, timeout);
   await app.waitFor(async () => {
-    if ((await evaluate(app, id, "enabled")) !== true) throw new Error("disabled");
+    if ((await evaluate(app, id, "enabled")) === true) return;
+    // The reason is on the page, for the one who reads the log too.
+    const said = (await shown(app, "stableOperationError")) ?? (await shown(app, "stableOpenError"));
+    throw new Error(`disabled${said === null ? ", and no error is shown" : `: ${await evaluate(app, said, "message")}`}`);
   }, { timeout, interval: 300, description: `${name} to be enabled` });
   await evaluate(app, id, REVEAL);
   await new Promise((done) => setTimeout(done, 200));

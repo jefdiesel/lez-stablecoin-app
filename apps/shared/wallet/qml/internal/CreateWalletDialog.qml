@@ -152,7 +152,7 @@ LogosDialog {
             LogosText {
                 Layout.fillWidth: true
                 text: root.restoreMode
-                    ? qsTr("Restoring reads the whole chain. That can take an hour or more, and shows how long after half a minute. If Basecamp is closed meanwhile, it starts over.")
+                    ? qsTr("Restoring downloads the whole chain. At the end of 2026 that was 1.5 GB and about 25 minutes on the public testnet, and it grows. The time left is shown after half a minute. If Basecamp is closed meanwhile, it starts over.")
                     : root.walletHome.length > 0
                     ? qsTr("Wallet will be stored at %1").arg(root.walletHome)
                     : qsTr("Wallet will use default storage")

@@ -104,34 +104,42 @@ test("private: money moves to private accounts", async (app) => {
   equal(after.collateral, holder.collateral, "the private collateral");
 });
 
-test("private: a position opens and mints", async (app) => {
-  if (!parts.includes("open")) return;
+let first = "";
+async function open(app, name) {
   await openApp(app);
   await tab(app, "stablePositionsTab");
   // An opening that was cut short goes on from what the chain has.
-  const begun = (await settled(app)).unfinished.length > 0;
+  const before = await settled(app);
+  const begun = before.unfinished.length > 0;
   await note({ resumes: begun });
   if (begun) {
     await shot(app, "private-unfinished");
     await click(app, "stableResume");
   } else {
+    if ((await shown(app, "stableBack")) !== null) await click(app, "stableBack");
     await click(app, (await backend(app, "backend.positions")).length === 0 ? "stableOpenFirst" : "stableOpenPosition");
     await type(app, "stableOpenCollateral", COLLATERAL);
     await type(app, "stableOpenMint", MINT);
   }
   await waitShown(app, "stablePrivateSteps", 300000);
-  await shot(app, "private-open-amounts");
+  await shot(app, `${name}-amounts`);
   await reveal(app, "stablePrivateSteps");
-  await shot(app, "private-open-steps");
+  await shot(app, `${name}-steps`);
   await click(app, "stableOpenSubmit", 300000);
   await done(app, "open");
-  await shot(app, "private-open-done");
+  await shot(app, `${name}-done`);
   const now = await settled(app);
   await note({ funds: now, positions: await backend(app, "backend.positions") });
-  equal(now.stablecoin, MINT, "the private stablecoins");
-  const owner = now.owners[0];
+  if (!begun) equal(BigInt(now.stablecoin), BigInt(before.stablecoin) + BigInt(MINT), "the private stablecoins");
+  const owner = now.owners.find((id) => !before.owners.includes(id)) || now.owners[0];
   equal(chainPosition(owner).collateral, BigInt(COLLATERAL), "chain: collateral");
   equal(chainBalance(owner), 0n, "chain: nothing waits on the account");
+  return owner;
+}
+
+test("private: a position opens and mints", async (app) => {
+  if (!parts.includes("open")) return;
+  first = await open(app, "private-open");
 });
 
 async function change(app, owner, operation, amount) {
@@ -155,7 +163,7 @@ test("private: a position changes from private accounts", async (app) => {
   const other = before.exposed.find((row) => row.stablecoin !== "" && row.stablecoin !== "0");
   if (other) await hide(app, other.id, "stablecoin");
   await tab(app, "stablePositionsTab");
-  const owner = before.owners[0];
+  const owner = first || before.owners[0];
   const was = chainPosition(owner);
   const tenth = BigInt(COLLATERAL) / 10n;
   await change(app, owner, "deposit", String(tenth));
@@ -174,8 +182,27 @@ test("private: the position closes, and nothing stays public", async (app) => {
   if (!parts.includes("close")) return;
   await openApp(app);
   await tab(app, "stablePositionsTab");
-  const before = await settled(app);
-  const owner = before.owners[0];
+  let before = await settled(app);
+  const owner = first || before.owners[0];
+  // Closing costs more stablecoins than were minted. On a new chain nobody else has any, so a
+  // second position brings the difference.
+  const debt = chainPosition(owner).normalizedDebt;
+  if (BigInt(before.stablecoin) * 1000n < debt * 1050n) {
+    if (BigInt(before.stablecoin) <= debt) {
+      // Whoever closes with exactly what was minted is told why not, and how much is missing.
+      await evaluate(app, await waitShown(app, "stablecoinApp"), `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
+      await click(app, "stableAction_close");
+      const message = await evaluate(app, await waitShown(app, "stableOperationError", 120000), "message");
+      if (!/cost a little more than you minted.*You are short by [0-9]/.test(message)) throw new Error(`said: ${message}`);
+      await note({ short: message });
+      await shot(app, "private-close-short");
+      await click(app, "stableOperationCancel");
+      await click(app, "stableBack");
+    }
+    await open(app, "private-second");
+    before = await settled(app);
+    await tab(app, "stablePositionsTab");
+  }
   // PRIVATE_TOPUP moves more of the network's token to a private account first.
   if (process.env.PRIVATE_TOPUP) {
     await hide(app, before.exposed.find((row) => BigInt(row.native || 0) > BigInt(process.env.PRIVATE_TOPUP)).id, "native", process.env.PRIVATE_TOPUP);

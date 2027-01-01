@@ -420,13 +420,18 @@ Newest last. Each entry is what was decided and why.
     gives the reason why it wasn't sent. A module that was started again knows nothing; then the
     nonce tells.
 67. **A restore asks the node through the app.** One question that gets no answer ends the wallet's
-    search, and `lez_core` can't go on afterwards (on the public testnet a search ended that way
-    after 86 minutes, 92 % through). So for the time of a restore the app stands between them
-    (`RestoreRelay`) and asks again, with longer and longer pauses, for up to 55 seconds; the wallet
-    waits 60. It listens on this computer only, on a port the system picks, under a random path that
-    is new for each restore. It passes five reading questions and nothing else, to the one node in
-    the wallet's settings, limits the size of questions and answers, and keeps no record: the
-    questions name accounts. It ends with the restore.
+    search, and `lez_core` can't go on afterwards. On the public testnet two searches ended that
+    way, after 86 and 34 minutes, both more than 90 % through. So for the time of a restore the app
+    stands between them (`RestoreRelay`). It asks again, with longer and longer pauses, for up to 55
+    seconds; the wallet waits 60. And it reads blocks ahead of the wallet, in memory and never more
+    than 128 MB, so that a network that is gone for a minute or two isn't noticed. It listens on
+    this computer only, on a port the system picks, under a random path that is new for each
+    restore. It passes five reading questions and nothing else, to the one node in the wallet's
+    settings, limits the size of questions and answers, and keeps no record: the questions name
+    accounts. It ends with the restore.
+    Measured on the public testnet on a small Linux computer, 37,407 blocks with stock `lez_core`
+    code: 23 minutes and 1.5 GB, against 91 minutes with 9 layers and without the relay. If the
+    small search isn't enough, the chain is read twice.
 68. **No settings file names that address.** The wallet's settings are shared with the command line
     wallet and other apps. They keep the node's own address at all times. The wallet module reads
     the other one from a file beside them, which exists while it opens the wallet and is removed
