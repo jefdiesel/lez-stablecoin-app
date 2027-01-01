@@ -44,3 +44,13 @@ add_executable(stablecoin_private_path_test PrivatePathTest.cpp ${BACKEND_SOURCE
 target_include_directories(stablecoin_private_path_test PRIVATE ${BACKEND_SOURCE_DIR})
 target_link_libraries(stablecoin_private_path_test PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME stablecoin_private_path COMMAND stablecoin_private_path_test)
+
+# The same plans from the planner that moved into stablecoin_module, until this one goes.
+set(MODULE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../modules/stablecoin/src")
+find_path(NLOHMANN_JSON_INCLUDE_DIR nlohmann/json.hpp REQUIRED)
+add_executable(stablecoin_private_path_same_test PrivatePathSameTest.cpp
+    ${BACKEND_SOURCE_DIR}/PrivatePath.cpp ${MODULE_SOURCE_DIR}/private_path.cpp)
+target_include_directories(stablecoin_private_path_same_test PRIVATE
+    ${BACKEND_SOURCE_DIR} ${MODULE_SOURCE_DIR} ${NLOHMANN_JSON_INCLUDE_DIR})
+target_link_libraries(stablecoin_private_path_same_test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME stablecoin_private_path_same COMMAND stablecoin_private_path_same_test)
