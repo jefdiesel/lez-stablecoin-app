@@ -1321,6 +1321,21 @@ private slots:
         QVERIFY(!app.backend->property("holdingsError").toString().isEmpty());
     }
 
+    // The wallet that deployed the program owns the program's address, which holds 0 stablecoins.
+    void theProgramsOwnAddressIsNobodysTokenAccount()
+    {
+        chain().hasStablecoin = false;
+        chain().emptyStablecoin = { QStringLiteral("program") };
+        App app(*logos);
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 0);
+        QCOMPARE(app.backend->property("holdingsError").toString(), QString());
+        // So an opening isn't asked about it, and makes an account of its own for what it mints.
+        chain().emptyStablecoin = { QStringLiteral("program"), QStringLiteral("mine") };
+        app.backend->refreshProtocol();
+        QCOMPARE(app.backend->stablecoinHoldings().size(), 1);
+        QCOMPARE(app.backend->stablecoinHoldings().first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("mine"));
+    }
+
     // A failed read of the protocol alone changes nothing about the token accounts.
     void anUnreadProtocolKeepsTheTokenAccounts()
     {

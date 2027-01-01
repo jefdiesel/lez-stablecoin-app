@@ -935,7 +935,10 @@ void StablecoinUiBackend::readHoldings()
     const QVariantList unread = held.value(QStringLiteral("unreadAccounts")).toList();
     setHoldingsError(unread.isEmpty() ? QString() : HOLDINGS_INCOMPLETE);
     // The accounts of positions from private accounts aren't for anything public.
-    const QStringList apart = privateSide() + m_unknownOwners;
+    QStringList apart = privateSide() + m_unknownOwners;
+    // The program keeps an empty one at its own address, and the wallet that deployed it has that
+    // address among its accounts. It isn't the person's to receive anything with.
+    apart << text(protocol(), "programId");
     const auto largestFirst = [&](const char* token) {
         QVariantList found;
         for (const QVariant& entry : held.value(QLatin1String(token)).toList()) {
