@@ -996,7 +996,11 @@ Item {
             verify(shown("stableFlowStopHint").text.indexOf("a new one goes through") < 0)
             fake.flow = Object.assign({}, fake.flow, { blocks: "3" })
             tryVerify(function() { return shown("stableFlowStuck") !== null })
-            verify(shown("stableFlowStuck").message.indexOf("another computer") > 0)
+            // The app doesn't know that this is the reason: an ordinary payment can just be slow.
+            const says = shown("stableFlowStuck").message
+            verify(says.indexOf("If this wallet is also used on another computer") > 0, says)
+            verify(says.indexOf("In that case your money hasn't left the wallet and this payment cost no fee") > 0, says)
+            verify(says.indexOf("Otherwise it can still go through.") > 0, says)
             verify(shown("stableFlowStopHint").text.indexOf("a new one goes through") < 0)
             fake.flow = Object.assign({}, fake.flow, { state: "unknown", error: "inclusion_timeout", blocks: "12", canStopWaiting: true })
             wait(50)
@@ -1012,6 +1016,20 @@ Item {
             compare(shown("stableFlowStuck"), null)
             fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"] })
             tryVerify(function() { return shown("stableFlowStuck") !== null })
+        }
+
+        function test_a_private_payment_confirmed_late_takes_the_notice_away() {
+            fake.flow = { kind: "hide", ownerId: "riskyOwner", state: "running", error: "", reason: "", canStopWaiting: false, current: 0, blocks: "3",
+                steps: [{ name: "back", status: "pending", transactionId: "abc" }, { name: "unlock", status: "waiting" }] }
+            open()
+            tryVerify(function() { return shown("stableFlowStuck") !== null })
+            // In block 4: the next step starts, and its own blocks are counted from there.
+            fake.flow = Object.assign({}, fake.flow, { current: 1, blocks: "0", steps: [{ name: "back", status: "done", transactionId: "abc" }, { name: "unlock", status: "pending", transactionId: "def" }] })
+            tryVerify(function() { return shown("stableFlowStuck") === null })
+            fake.flow = Object.assign({}, fake.flow, { blocks: "3" })
+            tryVerify(function() { return shown("stableFlowStuck") !== null })
+            fake.flow = Object.assign({}, fake.flow, { state: "done", blocks: "4", steps: [{ name: "back", status: "done", transactionId: "abc" }, { name: "unlock", status: "done", transactionId: "def" }] })
+            tryVerify(function() { return shown("stableFlowStuck") === null })
         }
 
         // Finding 7.
