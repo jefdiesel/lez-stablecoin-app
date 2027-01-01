@@ -262,6 +262,17 @@ struct Planner {
         if (operation != "close" && operation != "hide")
             plan.stays = text(has > goes ? has - goes : 0);
     }
+    // A closing names the way back of unused fees only if it can be paid in the end: by a private
+    // account from what is `left` on it, or by the owner from what it then still `has`.
+    void keepRefund(const std::vector<Amount>& left, Amount has, Amount takes)
+    {
+        const auto last = std::find_if(plan.steps.begin(), plan.steps.end(), [](const Step& step) { return step.name == "refund"; });
+        if (last == plan.steps.end() || text(request, "operation") != "close")
+            return;
+        const bool other = std::any_of(left.begin(), left.end(), [&](Amount one) { return one >= lastFee(); });
+        if (!other && has <= takes + feeEach * 2)
+            plan.steps.erase(last);
+    }
     void fund()
     {
         // What they are likely to take, and what the network sets aside beyond that for the last one.
@@ -282,8 +293,16 @@ struct Planner {
             for (const Json& saved : chain.savings)
                 if (text(saved, "accountId") == payer)
                     have = amount(text(saved, NATIVE));
-        if (plan.steps.empty() || have >= need || !plan.error.empty())
+        if (plan.steps.empty() || !plan.error.empty())
             return;
+        const auto savings = largestFirst(NATIVE);
+        std::vector<Amount> left;
+        for (const Json& saved : savings)
+            left.push_back(amount(text(saved, NATIVE)));
+        if (have >= need) {
+            keepRefund(left, have, likely);
+            return;
+        }
         // What is moved for this arrives on an account of its own, which keeps the fee of sending it
         // on. Moving it can take one more from the private accounts.
         const Amount moving = feeEach * 2;
@@ -300,17 +319,19 @@ struct Planner {
         // From the largest one, and from the next ones too if that isn't enough. The plan is made
         // again after each, and then has to come to the same.
         std::vector<Step> first;
-        for (const Json& saved : largestFirst(NATIVE)) {
+        for (std::size_t at = 0; at < savings.size(); ++at) {
             // The payer needs its own fee on top, and keeps another for the last step if it can. The
             // amount is public, so it is one of three and never the payer's balance less something,
             // unless one account isn't enough.
-            const Amount all = amount(text(saved, NATIVE)), most = all > feeEach ? all - feeEach : 0;
+            const Amount most = left[at] > feeEach ? left[at] - feeEach : 0;
             if (most == 0)
                 break;
             const Amount much = !ends && best + lastFee() <= most ? best
                 : enough + feeEach * 3 - have + lastFee() <= most ? enough + feeEach * 3 - have
                 : std::min(enough - have, most);
-            const std::string source = text(saved, "accountId");
+            const std::string source = text(savings[at], "accountId");
+            // No more than this is taken for its fee.
+            left[at] -= much + feeEach;
             transfer("fund", NATIVE, source, payer, much, { { "feePayerId", source } });
             first.push_back(std::move(plan.steps.back()));
             plan.steps.pop_back();
@@ -326,6 +347,7 @@ struct Planner {
         // What is left of it in the end. The account held too little to plan that before.
         if (ends && !contains(plan.names(), "refund"))
             transfer("refund", NATIVE, owner, account(CHANGE), feeEach);
+        keepRefund(left, have, likely);
     }
 
     // Its fee is a fraction of what is set aside for one proof, so that is always enough.

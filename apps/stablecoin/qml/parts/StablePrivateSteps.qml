@@ -97,7 +97,7 @@ ColumnLayout {
         objectName: "stableMoneyBack"
         wrapMode: Text.WordWrap
         color: Theme.palette.textSecondary
-        text: qsTr("The position pays its fees from its own account. What is left there comes back to a private account when you close the position, less the fee for moving it. If no private account can pay that fee, a last small part stays.")
+        text: qsTr("The position pays its fees from its own account. What is left there comes back to a private account when you close the position, less the fee for moving it. If no private account can pay that fee, the rest stays on the position's public account.")
     }
 
     LogosNotice {

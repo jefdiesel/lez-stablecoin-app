@@ -614,3 +614,5 @@ Newest last. Each entry is what was decided and why.
     names an amount that is enough: it counts the fee of moving it and the fee of sending it on.
     Bringing unused fees back isn't counted as needed. An action that had just enough otherwise
     asked for more in the middle, once the private account could no longer pay for the last step.
+    A closing lists that step only if somebody can pay for it in the end; otherwise the page says that
+    the rest stays on the position's public account.

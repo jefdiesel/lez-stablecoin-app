@@ -68,6 +68,8 @@ nonce() { ask accountNonces '{accountIds: [$id]}' --arg id "$1" | jq -r '.nonces
 begin() {
   answer="$(ask previewPrivate '$request' --argjson request "$1")"
   [ "$(field .status)" = ok ] || stop "a preview of $1"
+  # Without the price of gas the steps that aren't proven would count too high.
+  [ -n "$(field .gasPrice)" ] || stop "the price of gas, in a preview of $1"
   echo "  $(field .operation) $(jq -c '[.steps[].name]' <<<"$answer"), a fee of $(field .estimatedFee) each"
   answer="$(ask startPrivate '$request + {agreedFee: ($fee | {estimatedFee, setAside, transactions} | with_entries(select(.value)))}' \
     --argjson request "$1" --argjson fee "$answer")"

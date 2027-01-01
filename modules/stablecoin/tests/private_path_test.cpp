@@ -182,7 +182,7 @@ LOGOS_TEST(movesOnlyWhatWasAskedFor)
 }
 
 // Runs it as the module does: a step is made only if it is the next one and its payer has what the
-// network sets aside. What is only for bringing the rest back may fall away, and so may the part of
+// network sets aside. What is only for bringing stablecoins back may fall away, and so may the part of
 // a second account that turns out not to be needed.
 bool goes(World& world, Json request, const std::string& later)
 {
@@ -191,7 +191,8 @@ bool goes(World& world, Json request, const std::string& later)
         const Plan now = PrivatePath::plan(request, world.accounts, world.chain);
         const std::string step = left.front();
         left.erase(left.begin());
-        if (now.error.empty() && !in(now.names(), step) && in(Names { "fund", "purse", "sweep", "refund" }, step)) continue;
+        // That the unused fees come back is said only if it happens.
+        if (now.error.empty() && !in(now.names(), step) && in(Names { "fund", "purse", "sweep" }, step)) continue;
         if (!now.error.empty() || now.steps.empty() || now.steps.front().name != step) {
             std::cout << "at " << step << " now " << joined(now.names()) << " " << now.error << "\n";
             return false;
@@ -273,29 +274,35 @@ LOGOS_TEST(neverBeginsWhatItCannotPayToTheEnd)
 // the small public steps counted as half a proven transfer each.
 LOGOS_TEST(aRestoredPositionClosesWithWhatItHas)
 {
-    World world;
-    world.costs = { { "fund", "5180288" }, { "till", "337592" }, { "settle", "5275680" }, { "repay", "2193288" }, { "back", "5308384" },
-        { "withdraw", "6781784" }, { "close", "149056" }, { "purse", "5290920" }, { "sweep", "5293432" }, { "refund", "5181024" } };
-    world.add("change1", true, "20911263");
-    world.add("minted", true, "0", {}, "200");
-    world.add("earlier", true, "0", {}, "1");
-    world.add(OWNER, false, "39601183", "0", {});
-    world.chain.hasPosition = true;
-    world.chain.collateral = "600";
-    world.chain.debt = "200";
-    Json request = ask("close");
-    request["maximumBurn"] = "201";
-    request["feeEach"] = "8390525";
-    request["estimatedFee"] = "5163400";
-    LOGOS_ASSERT_EQ(PrivatePath::plan(request, world.accounts, world.chain).error, std::string("private_native_short"));
-    request["gasPrice"] = "8";
-    const Plan plan = PrivatePath::plan(request, world.accounts, world.chain);
-    LOGOS_ASSERT_EQ(joined(plan.names()), std::string("fund till settle settle repay back withdraw close purse sweep refund"));
-    // What it then costs, to a twentieth.
-    LOGOS_ASSERT_EQ(plan.fees, std::string("46698500"));
-    LOGOS_ASSERT(goes(world, request, "8434163"));
-    LOGOS_ASSERT(!world.chain.hasPosition);
-    LOGOS_ASSERT_EQ(word(world.all["back"], "collateral"), std::string("600"));
+    for (const bool second : { false, true }) {
+        World world;
+        world.costs = { { "fund", "5180288" }, { "till", "337592" }, { "settle", "5275680" }, { "repay", "2193288" }, { "back", "5308384" },
+            { "withdraw", "6781784" }, { "close", "149056" }, { "purse", "5290920" }, { "sweep", "5293432" }, { "refund", "5181024" } };
+        world.add("change1", true, "20911263");
+        if (second) world.add("change2", true, "11000000");
+        world.add("minted", true, "0", {}, "200");
+        world.add("earlier", true, "0", {}, "1");
+        world.add(OWNER, false, "39601183", "0", {});
+        world.chain.hasPosition = true;
+        world.chain.collateral = "600";
+        world.chain.debt = "200";
+        Json request = ask("close");
+        request["maximumBurn"] = "201";
+        request["feeEach"] = "8390525";
+        request["estimatedFee"] = "5163400";
+        // Without the price of gas the steps that aren't proven count too high for one account.
+        LOGOS_ASSERT_EQ(PrivatePath::plan(request, world.accounts, world.chain).error, std::string(second ? "" : "private_native_short"));
+        request["gasPrice"] = "8";
+        const Plan plan = PrivatePath::plan(request, world.accounts, world.chain);
+        // With one private account nobody is left to pay for bringing the unused fees back.
+        LOGOS_ASSERT_EQ(joined(plan.names()), std::string("fund till settle settle repay back withdraw close purse sweep") + (second ? " refund" : ""));
+        // What it costs, to a twentieth.
+        LOGOS_ASSERT_EQ(plan.fees, std::string(second ? "46698500" : "41535100"));
+        LOGOS_ASSERT(goes(world, request, "8434163"));
+        LOGOS_ASSERT(!world.chain.hasPosition);
+        LOGOS_ASSERT_EQ(word(world.all["back"], "collateral"), std::string("600"));
+        LOGOS_ASSERT_EQ(number(world.all[OWNER], "native") == 0, second);
+    }
 }
 
 // An account with nothing for its closing gets it, and gives back what wasn't used.

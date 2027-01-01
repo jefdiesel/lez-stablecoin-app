@@ -280,7 +280,7 @@ Item {
             verify(!shown("stableOpenSubmit").enabled)
             compare(shown("stablePreviewFeePayer").full, "newOwner")
             // The fee of one step isn't the fee of all.
-            compare(shown("stablePreviewFee"), null)
+            compare(shown("stablePreviewFee").after, "not available")
         }
         function test_a_private_position_stays_private_when_it_changes() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"] })
