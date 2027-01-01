@@ -161,10 +161,11 @@ gone() { ask positionAccount '{ownerId: $id}' --arg id "$OWNER" | jq -r '.status
 eventually "no position any more" errornot_found gone
 all_back() { unfinished | jq -r '"\(.collateral) \(.stablecoin | tonumber | . > 19000 and . <= 20000) \(.unfinished | length)"'; }
 eventually "all collateral is back, and it cost no more than the debt and its fee" "9900000 true 0" all_back
+# Two accounts, none unread, and what they hold together. null is an account that can't hold the token.
 public_rest() {
   ask accountFunds '{accountIds: $ids}' --argjson ids "$(jq -cn '$ARGS.positional | map(select(. != ""))' --args "$OWNER" "$till")" \
-    | jq -r '[.accounts[] | .native, .collateral, .stablecoin | if . == "" then 0 else tonumber end] | add'
+    | jq -r '"\(.accounts | length) \(.unreadAccounts | length) \([.accounts[] | .native, .collateral, .stablecoin | . // "0" | tonumber] | add)"'
 }
-eventually "nothing is left on its public accounts" 0 public_rest
+eventually "nothing is left on its two public accounts" "2 0 0" public_rest
 
 e2e_finish
