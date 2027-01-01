@@ -42,6 +42,7 @@ StableCard {
     }
     Point {
         color: Theme.palette.text
-        text: qsTr("Below the minimum you can't mint or withdraw until you repay or add collateral. This version of the program can't take collateral yet. Once liquidation is added, collateral of a position below the minimum can be sold to clear its debt.")
+        text: root.protocol.liquidation ? qsTr("Below the minimum you can't mint or withdraw until you repay or add collateral. Below %1 anybody can liquidate the position: all its collateral is taken, some is paid to them and some is sold to clear the debt. What is left you can claim.").arg(T.percent(root.protocol.liquidation.ratioPercent))
+            : qsTr("Below the minimum you can't mint or withdraw until you repay or add collateral. This stablecoin's program can't take collateral yet. Once liquidation is added, collateral of a position below its ratio can be sold to clear its debt.")
     }
 }

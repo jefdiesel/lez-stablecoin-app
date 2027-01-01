@@ -1,0 +1,27 @@
+module liquidation_module {
+  version "0.1.0"
+  description "Universal Logos core module for the collateral auctions of a LEZ stablecoin"
+  category "liquidation"
+  depends [lez_core]
+
+  method programInfo() -> {tstr: any} description "The configured liquidation program, without asking the network."
+  method deployment() -> {tstr: any} description "Read the deployment's addresses, settings and what stops liquidations now."
+  method sync(request: {tstr: any}) -> {tstr: any} description "Read more blocks to find positions and auctions. Call it until `upToDate`."
+  method overview() -> {tstr: any} description "Read the listed positions, riskiest first, and the auctions, all at one block."
+  method ownAuctions(request: {tstr: any}) -> {tstr: any} description "Read every auction of the given positions, the finished ones too, and whether the blocks\nread so far show that there are no others."
+  method previewLiquidate(request: {tstr: any}) -> {tstr: any} description "Preview a liquidation: what is seized, the reward, the debt and why it would be refused."
+  method previewBid(request: {tstr: any}) -> {tstr: any} description "Preview a bid: what it pays and gets, the change, and the same after someone else's bid."
+  method previewClaim(request: {tstr: any}) -> {tstr: any} description "Preview the owner's claim of the collateral an auction did not need. It may go to a private\naccount of the owner's; the claim itself is public, and names that account."
+  method liquidate(request: {tstr: any}) -> {tstr: any} description "Liquidate a position. The wallet signs for the fee payer only."
+  method placeBid(request: {tstr: any}) -> {tstr: any} description "Bid stablecoins for discounted collateral, signed by the paying holding. If that is a\nprivate account the bid is proven on this device, which takes minutes: the answer has a\nproofId for proofStatus."
+  method claimCollateral(request: {tstr: any}) -> {tstr: any} description "Claim the rest of an ended auction, signed by the owner of the liquidated position."
+  method privateHoldings() -> {tstr: any} description "Catch up with the chain and read the wallet's private accounts: { id, native, stablecoins,\ncollateral } each, null for a token it can't hold yet."
+  method previewPrepareHolding(request: {tstr: any}) -> {tstr: any} description "Preview an empty holding of an asset (collateral or stablecoins) on an account."
+  method prepareHolding(request: {tstr: any}) -> {tstr: any} description "Make an account able to hold an asset. A private account's is proven, as a private bid is."
+  method previewMoveTokens(request: {tstr: any}) -> {tstr: any} description "Preview moving an amount of an asset (collateral, stablecoins or native) between accounts."
+  method moveTokens(request: {tstr: any}) -> {tstr: any} description "Move an asset between accounts of the wallet. With a private one it is proven, as a private\nbid is. A private sender isn't named in public; a private recipient is."
+  method proofStatus(request: {tstr: any}) -> {tstr: any} description "How a private transaction is doing: proving, sent with its transactionId, or failed. It is\nsent as soon as it is proven. proof_not_found after a restart: it may have been sent."
+  method transactionStatus(request: {tstr: any}) -> {tstr: any} description "What became of a sent transaction: pending, applied or reverted."
+  method accountNonces(request: {tstr: any}) -> {tstr: any} description "The nonces of accounts, by the id they were asked for, and the chain's height. For a private\naccount of the wallet it is a count kept on this device: one more for each state seen."
+  method tokenHoldings(request: {tstr: any}) -> {tstr: any} description "Which of the accounts hold the collateral and the stablecoin. An account that can't be\nread is an error, never a missing one."
+}

@@ -105,6 +105,7 @@ struct FakeChain {
     // The wallet refuses the next transaction with this, having sent nothing.
     QString refuseNext;
     int programInfoFailures = 0;
+    bool liquidates = true;
     // Runs once, when the app reads the nonces for the note it is about to write.
     std::function<void()> beforeNote;
     // Seconds since the start, and how many of them add a unit to a debt. 0: no fee.
@@ -157,6 +158,8 @@ struct FakeChain {
             return;
         }
         receipts[sent.id] = QStringLiteral("applied");
+        // It leaves the position as it is.
+        if (sent.step == QStringLiteral("claim")) return;
         Position& position = positions[sent.owner];
         if (sent.step == QStringLiteral("transfer") || sent.step == QStringLiteral("prepare")) {
             if (position.collateral == 0 && position.debt == 0)
@@ -262,12 +265,15 @@ struct FakeStablecoinModule {
             --chain->programInfoFailures;
             return {};
         }
-        return ok(QStringLiteral("programIdHex"), QStringLiteral("program"));
+        QVariantMap result = ok(QStringLiteral("programIdHex"), QStringLiteral("program"));
+        result[QStringLiteral("programId")] = QStringLiteral("program");
+        return result;
     }
     QVariantMap protocolState()
     {
         if (chain->sequencerDown || chain->protocolDown) return failed(QStringLiteral("account_read_failed"));
         return ok(QStringLiteral("protocol"), QVariantMap {
+            { QStringLiteral("liquidation"), chain->liquidates ? QVariant(QVariantMap { { QStringLiteral("ratioPercent"), QStringLiteral("150.00") } }) : QVariant() },
             { QStringLiteral("collateralDefinitionId"), QStringLiteral("collateral") },
             { QStringLiteral("stablecoinDefinitionId"), QStringLiteral("stable") } });
     }
@@ -554,9 +560,130 @@ struct FakeLezCore {
     QString account_id_from_base58(const QString& id) { return QStringLiteral("hex-") + id; }
 };
 
+// The auctions of liquidated positions, as liquidation_module tells them.
+struct FakeLiquidationModule {
+    FakeChain* chain;
+    bool installed = true;
+    bool configured = true;
+    QString stablecoin = QStringLiteral("program");
+    QString coverage = QStringLiteral("complete");
+    int scannedTo = 0;
+    int asked = 0;
+    int synced = 0;
+    QVariantList rows;
+    QStringList askedFor;
+    // What the next calls answer instead.
+    std::function<QVariantMap()> onClaim;
+    std::function<QVariantMap()> onPreview;
+    std::function<QVariantMap()> onOwn;
+    int maximumFee = 9;
+    QVariantMap lastClaim;
+
+    static QVariantMap failed(const char* error) { return { { QStringLiteral("status"), QStringLiteral("error") }, { QStringLiteral("error"), QLatin1String(error) } }; }
+    static QVariantMap ok(QVariantMap values = {})
+    {
+        values[QStringLiteral("status")] = QStringLiteral("ok");
+        values[QStringLiteral("error")] = QString();
+        return values;
+    }
+    bool gone(logos::CallError* error)
+    {
+        ++asked;
+        if (!installed && error) *error = { "object_unavailable", "not loaded" };
+        return !installed;
+    }
+    static QVariantMap auction(const QString& position, int left, const char* status = "claimable")
+    {
+        return { { QStringLiteral("auctionId"), QStringLiteral("auction-") + position }, { QStringLiteral("positionId"), position },
+                 { QStringLiteral("status"), QLatin1String(status) }, { QStringLiteral("openedAt"), QStringLiteral("1790000000000") },
+                 { QStringLiteral("collateralSeized"), QStringLiteral("300") }, { QStringLiteral("reward"), QStringLiteral("10") },
+                 { QStringLiteral("collateralSold"), QString::number(290 - left) }, { QStringLiteral("collateralClaimed"), QStringLiteral("0") },
+                 { QStringLiteral("collateralLeft"), QString::number(left) }, { QStringLiteral("debtToCover"), QStringLiteral("100") } };
+    }
+    QVariantMap* find(const QVariantMap& request)
+    {
+        static QVariantMap found;
+        for (const QVariant& row : std::as_const(rows))
+            if (row.toMap().value(QStringLiteral("auctionId")) == request.value(QStringLiteral("auctionId"))) {
+                found = row.toMap();
+                return &found;
+            }
+        return nullptr;
+    }
+    QVariantMap programInfo(logos::CallError* error = nullptr, Timeout = Timeout())
+    {
+        return gone(error) ? QVariantMap() : configured ? ok() : failed("config_missing");
+    }
+    QVariantMap deployment(logos::CallError* error = nullptr, Timeout = Timeout())
+    {
+        return gone(error) ? QVariantMap() : ok({ { QStringLiteral("deployment"), QVariantMap { { QStringLiteral("stablecoinProgramId"), stablecoin } } } });
+    }
+    QVariantMap ownAuctions(const QVariantMap& request, logos::CallError* error = nullptr, Timeout = Timeout())
+    {
+        if (gone(error)) return {};
+        if (onOwn) return onOwn();
+        askedFor = request.value(QStringLiteral("positionIds")).toStringList();
+        return ok({ { QStringLiteral("auctions"), rows }, { QStringLiteral("coverage"), coverage },
+                    { QStringLiteral("block"), 1000 }, { QStringLiteral("scannedTo"), scannedTo } });
+    }
+    QVariantMap sync(const QVariantMap&, logos::CallError* error = nullptr, Timeout = Timeout())
+    {
+        if (gone(error)) return {};
+        ++synced;
+        scannedTo = qMin(1000, scannedTo + 400);
+        if (scannedTo == 1000) coverage = QStringLiteral("complete");
+        return ok({ { QStringLiteral("scannedTo"), scannedTo }, { QStringLiteral("lastBlock"), 1000 },
+                    { QStringLiteral("upToDate"), scannedTo == 1000 }, { QStringLiteral("unchecked"), 0 } });
+    }
+    QVariantMap previewClaim(const QVariantMap& request, logos::CallError* error = nullptr, Timeout = Timeout())
+    {
+        if (gone(error)) return {};
+        if (onPreview) return onPreview();
+        const QVariantMap* row = find(request);
+        if (!row) return failed("auction_not_found");
+        const QString status = row->value(QStringLiteral("status")).toString();
+        if (status != QStringLiteral("claimable"))
+            return ok({ { QStringLiteral("accepted"), false }, { QStringLiteral("refusals"), QVariantList { QVariantMap {
+                { QStringLiteral("code"), status == QStringLiteral("open") ? QStringLiteral("auction_running") : QStringLiteral("nothing_to_claim") } } } } });
+        return ok({ { QStringLiteral("accepted"), true }, { QStringLiteral("collateral"), row->value(QStringLiteral("collateralLeft")) },
+                    { QStringLiteral("ownerId"), row->value(QStringLiteral("positionId")) },
+                    { QStringLiteral("fee"), QVariantMap { { QStringLiteral("expected"), QStringLiteral("5") },
+                                                           { QStringLiteral("maximum"), QString::number(maximumFee) } } } });
+    }
+    QVariantMap claimCollateral(const QVariantMap& request, logos::CallError* error = nullptr, Timeout timeout = Timeout())
+    {
+        if (gone(error)) return {};
+        lastClaim = request;
+        if (onClaim) return onClaim();
+        const QVariantMap about = previewClaim(request);
+        if (!about.value(QStringLiteral("accepted")).toBool()) {
+            QVariantMap refused = about;
+            refused[QStringLiteral("status")] = QStringLiteral("error");
+            refused[QStringLiteral("error")] = QStringLiteral("refused");
+            return refused;
+        }
+        const QString owner = about.value(QStringLiteral("ownerId")).toString();
+        const QString to = request.value(QStringLiteral("toId")).toString();
+        const int left = about.value(QStringLiteral("collateral")).toString().toInt();
+        return chain->send(QStringLiteral("claim"), owner, left, error, timeout, [this, to, left, owner] {
+            if (chain->funds.contains(to)) chain->funds[to].collateral += left;
+            for (QVariant& row : rows) {
+                QVariantMap now = row.toMap();
+                if (now.value(QStringLiteral("positionId")) != owner) continue;
+                now[QStringLiteral("status")] = QStringLiteral("finished");
+                now[QStringLiteral("collateralLeft")] = QStringLiteral("0");
+                now[QStringLiteral("collateralClaimed")] = QString::number(left);
+                row = now;
+            }
+            return true;
+        });
+    }
+};
+
 struct LogosModules {
     FakeChain chain;
     FakeLezCore lez_core { &chain };
     FakeTokenModule token_module { &chain };
     FakeStablecoinModule stablecoin_module { &chain };
+    FakeLiquidationModule liquidation_module { &chain };
 };

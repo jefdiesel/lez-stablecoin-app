@@ -97,6 +97,12 @@ class StablecoinUiBackend
     PROP(int proofSeconds READONLY)
     // Since when a proof has been running, in milliseconds since 1970 as text, or empty.
     PROP(QString provingSince READONLY)
+    // Auctions of this wallet's own liquidated positions, from liquidation_module, which may not be
+    // installed: { state, error, coverage, rows, looking, scannedTo, lastBlock }. state is empty until
+    // the first answer, then never (this stablecoin takes no liquidations), missing (no such
+    // module), none (it is set to no stablecoin, or to another), failed (rows may be old) or ready. Only with coverage "complete" do
+    // missing rows mean that there are none. A row is one of its auctions, with its words.
+    PROP(QVariantMap liquidations READONLY)
     // Warn when the ratio is within this many percentage points of the minimum.
     PROP(QString warningMarginPercent READONLY)
 
@@ -120,6 +126,12 @@ class StablecoinUiBackend
     // first. If it says something else now, nothing is sent and the error is
     // preview_changed, with the new one as `preview`.
     SLOT(QVariantMap startOperation(QVariantMap request))
+    // request: { ownerId, auctionId }. Where the collateral would go, what it costs and how much
+    // it is: { collateral, toId, estimatedFee, setAside, ownAccount }. startOperation sends it, as
+    // the operation "claim" with these, collateral as collateralAmount.
+    SLOT(QVariantMap previewClaim(QVariantMap request))
+    // Reads the blocks that liquidation_module hasn't looked at, until stopped or done.
+    SLOT(void lookForLiquidations(bool on))
     SLOT(void dismissFlow())
     // Gives up on an unknown transaction, when flow.canStopWaiting says so. It is still
     // checked before the next action on the same position.

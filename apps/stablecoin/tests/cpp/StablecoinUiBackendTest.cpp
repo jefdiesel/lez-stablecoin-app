@@ -137,6 +137,19 @@ struct App {
         request[QStringLiteral("agreedFee")] = fee;
         return request;
     }
+    QVariantMap claim(const QString& owner)
+    {
+        QVariantMap request { { QStringLiteral("operation"), QStringLiteral("claim") }, { QStringLiteral("ownerId"), owner },
+                              { QStringLiteral("auctionId"), QStringLiteral("auction-") + owner } };
+        const QVariantMap plan = backend->previewClaim(request);
+        request[QStringLiteral("toId")] = request[QStringLiteral("userCollateralHoldingId")] = plan.value(QStringLiteral("toId"));
+        request[QStringLiteral("collateralAmount")] = plan.value(QStringLiteral("collateral"));
+        request[QStringLiteral("agreedFee")] = plan;
+        request[QStringLiteral("earlier")] = earlier();
+        return request;
+    }
+    QString found(const char* name) const { return backend->liquidations().value(QLatin1String(name)).toString(); }
+    QVariantList auctions() const { return backend->liquidations().value(QStringLiteral("rows")).toList(); }
     QVariantMap note(const QString& owner) const { return backend->positionNotes().value(owner).toMap(); }
     // What the first transaction the user stopped waiting for has come to.
     QVariantMap first() const { return backend->property("earlierTransactions").toList().value(0).toMap(); }
@@ -1953,6 +1966,178 @@ private slots:
         QVERIFY(!chain().positions.contains(own));
         QCOMPARE(total(&FakeChain::Funds::collateral, true), 1000);
         QVERIFY(chain().funds[own].collateral > 0);
+    }
+
+    void withoutTheAuctionModuleThatIsSaidAndItIsNotAskedForEver()
+    {
+        logos->liquidation_module.installed = false;
+        App app(*logos);
+        QCOMPARE(app.found("state"), QStringLiteral("missing"));
+        for (int i = 0; i < 6; ++i) app.backend->refreshProtocol();
+        QCOMPARE(logos->liquidation_module.asked, 3);
+        QCOMPARE(app.found("state"), QStringLiteral("missing"));
+        // Everything else goes on.
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QString());
+    }
+
+    // The chain itself says so. The module needn't be there, and isn't asked.
+    void aStablecoinWithoutLiquidationsNeverTookAPosition()
+    {
+        chain().liquidates = false;
+        logos->liquidation_module.installed = false;
+        App app(*logos);
+        QCOMPARE(app.found("state"), QStringLiteral("never"));
+        QCOMPARE(logos->liquidation_module.asked, 0);
+    }
+
+    void auctionsOfAnotherStablecoinAreNotTheseOnes()
+    {
+        logos->liquidation_module.rows = { FakeLiquidationModule::auction(ME, 90) };
+        logos->liquidation_module.stablecoin = QStringLiteral("another");
+        App app(*logos);
+        QCOMPARE(app.found("state"), QStringLiteral("none"));
+        QVERIFY(app.auctions().isEmpty());
+        logos->liquidation_module.configured = false;
+        app.backend->refreshProtocol();
+        QCOMPARE(app.found("state"), QStringLiteral("none"));
+    }
+
+    void onlyOwnAuctionsAreShownAndABadAnswerTakesNoneAway()
+    {
+        logos->liquidation_module.rows = { FakeLiquidationModule::auction(ME, 90), FakeLiquidationModule::auction(QStringLiteral("stranger"), 5) };
+        App app(*logos);
+        QCOMPARE(app.found("state"), QStringLiteral("ready"));
+        QCOMPARE(app.auctions().size(), 1);
+        QVERIFY(logos->liquidation_module.askedFor.contains(ME));
+        for (const QVariantMap& bad : { QVariantMap(), FakeLiquidationModule::failed("sequencer_bad_reply") }) {
+            logos->liquidation_module.onOwn = [bad] { return bad; };
+            app.backend->refreshProtocol();
+            QCOMPARE(app.found("state"), QStringLiteral("failed"));
+            QCOMPARE(app.auctions().size(), 1);
+        }
+        // An answer without what it found isn't a complete one without any.
+        logos->liquidation_module.onOwn = [] { return FakeLiquidationModule::ok(); };
+        app.backend->refreshProtocol();
+        QVERIFY(app.found("coverage") != QStringLiteral("complete"));
+        app.backend->disconnectWallet();
+        QVERIFY(app.backend->liquidations().isEmpty());
+    }
+
+    void claimsOnceAndASecondOneIsRefusedBeforeItIsSent()
+    {
+        chain().positions[ME] = { 0, 0 };
+        logos->liquidation_module.rows = { FakeLiquidationModule::auction(ME, 90) };
+        App app(*logos);
+        const QVariantMap request = app.claim(ME);
+        const QString to = app.backend->collateralHoldings().value(0).toMap().value(QStringLiteral("id")).toString();
+        QCOMPARE(request.value(QStringLiteral("toId")).toString(), to);
+        QCOMPARE(request.value(QStringLiteral("collateralAmount")).toString(), QStringLiteral("90"));
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        QCOMPARE(chain().accepted.size(), 1);
+        const QVariantMap agreed = logos->liquidation_module.lastClaim.value(QStringLiteral("agreed")).toMap();
+        QCOMPARE(agreed.value(QStringLiteral("collateral")).toString(), QStringLiteral("90"));
+        QCOMPARE(agreed.value(QStringLiteral("maximumFee")).toString(), QStringLiteral("9"));
+        QTRY_COMPARE(app.auctions().value(0).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("finished"));
+        QCOMPARE(app.backend->previewClaim(request).value(QStringLiteral("error")).toString(), QStringLiteral("nothing_to_claim"));
+        QCOMPARE(app.start(request), QStringLiteral("nothing_to_claim"));
+        QCOMPARE(chain().accepted.size(), 1);
+    }
+
+    void aClaimThatIsNotWhatWasShownIsNotSent()
+    {
+        chain().positions[ME] = { 0, 0 };
+        auto& module = logos->liquidation_module;
+        module.rows = { FakeLiquidationModule::auction(ME, 90) };
+        App app(*logos);
+        const QVariantMap request = app.claim(ME);
+        module.rows = { FakeLiquidationModule::auction(ME, 80) };
+        QCOMPARE(app.start(request), QStringLiteral("claim_changed"));
+        module.rows = { FakeLiquidationModule::auction(ME, 90) };
+        module.maximumFee = 12;
+        QCOMPARE(app.start(request), QStringLiteral("fee_rose"));
+        module.maximumFee = 9;
+        module.rows = { FakeLiquidationModule::auction(ME, 90, "open") };
+        QCOMPARE(app.start(request), QStringLiteral("auction_running"));
+        // One that names another owner would be signed by another account.
+        module.onPreview = [] {
+            return FakeLiquidationModule::ok({ { QStringLiteral("accepted"), true }, { QStringLiteral("collateral"), QStringLiteral("90") },
+                                               { QStringLiteral("ownerId"), QStringLiteral("stranger") } });
+        };
+        QCOMPARE(app.start(request), QStringLiteral("claim_changed"));
+        module.onPreview = [] { return QVariantMap(); };
+        QCOMPARE(app.start(request), QStringLiteral("account_read_failed"));
+        module.installed = false;
+        QCOMPARE(app.start(request), QStringLiteral("liquidations_missing"));
+        QCOMPARE(chain().accepted.size(), 0);
+    }
+
+    // The module's answer got lost, or is one it doesn't document as coming before sending.
+    void aClaimWithoutAnAnswerIsNotSentAgain()
+    {
+        for (const QVariantMap& lost : { QVariantMap(), FakeLiquidationModule::failed("backend_error"),
+                                         FakeLiquidationModule::failed("submission_unknown") }) {
+            init();
+            chain().positions[ME] = { 0, 0 };
+            chain().includeAtOnce = false;
+            auto& module = logos->liquidation_module;
+            module.rows = { FakeLiquidationModule::auction(ME, 90) };
+            App app(*logos);
+            const QVariantMap request = app.claim(ME);
+            int tried = 0;
+            module.onClaim = [&] { ++tried; return lost; };
+            QCOMPARE(app.start(request), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("unknown"), 9000);
+            QCOMPARE(app.start(request), QStringLiteral("operation_unresolved"));
+            QCOMPARE(tried, 1);
+        }
+    }
+
+    // For a position from private accounts the claim names no other account, and afterwards
+    // closing takes everything back. Nothing stays behind.
+    void whatALiquidationLeftComesBackToPrivateAccounts()
+    {
+        const QString own = savings();
+        chain().positions[own] = { 0, 0 };
+        chain().funds[own] = { false, 200, 0, -1 };
+        logos->liquidation_module.rows = { FakeLiquidationModule::auction(own, 90) };
+        App app(*logos);
+        QTRY_COMPARE(app.auctions().size(), 1);
+        // Closing first would take the fees away that the claim is paid with.
+        QCOMPARE(app.start(app.agreedPrivately("close", 0, 0, own)), QStringLiteral("claim_first"));
+        const QVariantMap request = app.claim(own);
+        QCOMPARE(request.value(QStringLiteral("toId")).toString(), own);
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        QCOMPARE(logos->liquidation_module.lastClaim.value(QStringLiteral("feePayerId")).toString(), own);
+        QCOMPARE(chain().funds[own].collateral, 90);
+        QTRY_COMPARE(app.auctions().value(0).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("finished"));
+        QCOMPARE(app.start(app.claim(own)), QStringLiteral("nothing_to_claim"));
+        QCOMPARE(app.start(app.agreedPrivately("close", 0, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 40000);
+        QVERIFY(!chain().positions.contains(own));
+        QCOMPARE(chain().funds[own].collateral, 0);
+        QCOMPARE(chain().funds[own].native, 0);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 790);
+    }
+
+    void blocksAreLookedThroughOnlyWhenAskedAndStoppingWorks()
+    {
+        auto& module = logos->liquidation_module;
+        module.coverage = QStringLiteral("not_scanned");
+        App app(*logos);
+        QCOMPARE(app.found("state"), QStringLiteral("ready"));
+        app.backend->refreshProtocol();
+        QTest::qWait(100);
+        QCOMPARE(module.synced, 0);
+        app.backend->lookForLiquidations(true);
+        app.backend->lookForLiquidations(false);
+        QTest::qWait(200);
+        QCOMPARE(module.synced, 0);
+        app.backend->lookForLiquidations(true);
+        QTRY_COMPARE(app.found("coverage"), QStringLiteral("complete"));
+        QCOMPARE(module.synced, 3);
+        QCOMPARE(app.backend->liquidations().value(QStringLiteral("looking")).toBool(), false);
     }
 
     void lockingTheWalletTakesItsActionOffTheScreenAndOpeningBringsItBack()

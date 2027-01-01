@@ -175,7 +175,9 @@ ColumnLayout {
                     severity: root.standing.status === "below_minimum" ? LogosNotice.Error : LogosNotice.Warning
                     title: root.standing.status === "below_minimum" ? qsTr("Below the minimum") : qsTr("Close to the minimum")
                     message: root.standing.status === "below_minimum"
-                        ? qsTr("You can't mint or withdraw. Add collateral or repay to bring it back. Once the protocol gets liquidation, a position like this can lose its collateral.")
+                        ? qsTr("You can't mint or withdraw. Add collateral or repay to bring it back.") + " " + (root.backend && root.backend.protocol.liquidation
+                            ? qsTr("Below %1 it can be liquidated, and then loses all its collateral.").arg(T.percent(root.backend.protocol.liquidation.ratioPercent))
+                            : qsTr("Once the protocol gets liquidation, a position like this can lose its collateral."))
                         : qsTr("Add collateral or repay some debt to get more room. It keeps moving toward the minimum while the fee is charged or the redemption price rises.")
                 }
                 StableValue {

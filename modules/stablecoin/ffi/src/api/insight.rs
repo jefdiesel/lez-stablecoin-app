@@ -13,7 +13,7 @@ use token_core::TokenState;
 
 use super::{
     actors::holding_balance,
-    decode::engine,
+    decode::{engine, liquidation},
     display::{
         decimal, decimal_up, duration, percent, percent_difference, percent_up, utc, yearly_percent,
     },
@@ -163,6 +163,7 @@ fn snapshot(now: u64) -> Value {
 /// If an account cannot be read or a stored rate cannot be projected.
 pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
     let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let liquidation = liquidation(program, &request.engine)?;
     let engine = engine(program, &request.engine)?;
     let now = clock_timestamp(&request.clock)?;
     let parameters = &engine.parameters;
@@ -237,6 +238,13 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         "minimumRatio": parameters.minimum_collateralization_ratio.to_string(),
         "minimumRatioPercent":
             percent_up(U512::from(parameters.minimum_collateralization_ratio)),
+        // Null: this stablecoin takes no liquidations, and never took one.
+        "liquidation": liquidation.map(|found| json!({
+            "accountId": found.account.to_string(),
+            "programId": found.program.to_string(),
+            "ratio": found.ratio.to_string(),
+            "ratioPercent": percent_up(U512::from(found.ratio)),
+        })),
         "minimumDebtAmount": parameters.minimum_debt_amount.to_string(),
         "debtCeiling": parameters.debt_ceiling.to_string(),
         "remainingUnderCeiling": text(total.map(|total| ceiling.saturating_sub(total))),

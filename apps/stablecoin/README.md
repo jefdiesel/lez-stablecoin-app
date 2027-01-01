@@ -50,6 +50,14 @@ on to 128 and then 512. If you only miss something after the restart: quit Basec
 of the wallet (the app names it when it creates a wallet), open Basecamp and restore again, this time with "Search deeper".
 Every valid phrase opens a wallet, so a wallet that seems empty can also mean another phrase.
 
+## Liquidated positions
+
+Whether a position can be liquidated depends on the stablecoin: the app reads it from the chain and
+names the ratio. If RFP-014's auction app (Liquidations) is installed too, the Positions page shows which of
+your own positions were liquidated, what was seized, sold and is left, and claims the rest. Start
+Basecamp with `LIQUIDATION_PROGRAM_ID` and `LIQUIDATION_START_BLOCK` for it. Without that app, one
+line says that liquidated positions aren't shown.
+
 ## What it keeps on the device
 
 In plain text, in the folder `Logos` of the user's configuration folder (on macOS in
@@ -107,6 +115,7 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 |---|---|
 | `src/StablecoinUiBackend.*` | The view contract: wallet session, chain state, one user action at a time |
 | [`../shared/operation`](../shared/operation) | An action as a sequence of transactions, each confirmed by its receipt, and the card that shows it. Other apps can use both; `qml/parts/StableFlow.qml` holds this app's words for it |
+| `interfaces` | The interface of `liquidation_module`, made from its header with `logos-cpp-generator --header-to-lidl`. Make it again when that module changes |
 | `qml/pages` | Positions, one position, open, protocol |
 | `qml/parts` | Shared pieces. `StableText.js` holds the wording of every error |
 

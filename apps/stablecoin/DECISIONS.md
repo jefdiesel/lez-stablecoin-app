@@ -92,8 +92,8 @@ Newest last. Each entry is what was decided and why.
 17. **Risk wording names what can happen, in order of what the borrower can't
     control:** the fee, the redemption price, the administrator, who can change the minimum,
     the fee, the controller and the feed. It says that closing costs more stablecoins
-    than were minted, that this
-    version of the program can't take collateral, and that liquidation is planned.
+    than were minted, and, as the engine says, either under which ratio a position can be
+    liquidated or that this stablecoin takes no liquidations.
 18. **The app sequences transactions in its C++ backend,** not in QML, so leaving a page
     does not stop an action halfway.
 19. **The ratio uses the debt with its fraction, and so does the debt on the page.** The
@@ -517,3 +517,27 @@ Newest last. Each entry is what was decided and why.
     action can begin with and with more. Up to a quarter more none stopped; from one and a half times the
     price the tightest did. All went on, and after closing exactly nothing was left on the public
     account. That test is a calculation with fees measured with stand-in proofs, not a run on a chain.
+77. **Liquidated positions are read through RFP-014's module, and only the wallet's own.** The app
+    has no auction code of its own. `liquidation_module` is an optional dependency, so the app opens
+    without it; its interface is the file `interfaces/liquidation_module.lidl`, made from that
+    module's header. Without the module, or if it is set to another stablecoin, the app says in one
+    line that liquidated positions aren't shown, and why. It never says that nothing was liquidated
+    unless the chain shows that: the engine takes no liquidations, or every block since the auction
+    program began was read. A liquidated position stays on its account, empty, until its owner closes it, so the app
+    asks about all public accounts of the wallet and not only about the listed positions. Every number is the chain's; one that is missing is called
+    unknown. The program has no fixed penalty. What is lost is the liquidator's reward, which is
+    shown, and the discount the buyers got, which can't be known from the chain.
+    The collateral that is left is claimed by the account that owned the position. For a
+    position opened from private accounts that account also receives it and pays, so the claim
+    brings no other account into view and needs no proof. Moving it on to a private account is then
+    the same step as after closing. Closing such a position is refused until the claim is done:
+    it would take the fees away that the claim needs.
+78. **History isn't shown.** The RFP asks as an open question whether it can come from the chain.
+    The program stores what a position is now, not how it came to be, and a LEZ node has no
+    query by account. So history means reading every block. A node of one's own gives
+    them, and the whole public testnet was 37,407 blocks, 1.5 GB and 23 minutes at the end of 2026.
+    That shows each transaction that names the position, its time and its message, so deposits and
+    repayments with their amounts; the debt after each needs the rates of that block worked out again.
+    An indexer does this once for everybody, but whoever asks it tells it which
+    positions are theirs. Notes kept by this app would be private and free, but start with
+    the installation and are gone after a restore, so they can't be called the history.

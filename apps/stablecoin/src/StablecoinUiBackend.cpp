@@ -261,6 +261,34 @@ bool cannotSign(const QVariantMap& trial)
         || text(trial, "reason").contains(internal);
 }
 
+// What a claim through liquidation_module came to. Only the errors it documents as coming before
+// anything is sent may be reported as that.
+QVariantMap claimResult(QVariantMap result)
+{
+    const QString error = text(result, "error");
+    if (error.isEmpty())
+        return result;
+    static const QStringList before { QStringLiteral("fee_rose"), QStringLiteral("wallet_submission_failed"),
+        QStringLiteral("fee_payer_unread"), QStringLiteral("account_not_in_wallet"), QStringLiteral("wallet_busy"),
+        QStringLiteral("config_missing"), QStringLiteral("dry_run_failed"), QStringLiteral("auction_not_found"),
+        QStringLiteral("invalid_fee_payer"), QStringLiteral("bad_request") };
+    if (error == QStringLiteral("refused")) {
+        static const QStringList known { QStringLiteral("nothing_to_claim"), QStringLiteral("auction_running"),
+                                         QStringLiteral("fee_payer_short") };
+        const QVariantMap first = result.value(QStringLiteral("refusals")).toList().value(0).toMap();
+        const bool named = known.contains(text(first, "code"));
+        result[QStringLiteral("error")] = named ? text(first, "code") : QStringLiteral("claim_refused");
+        result[QStringLiteral("reason")] = named ? QString() : text(first, "message");
+    } else if (error == QStringLiteral("preview_changed")) {
+        result[QStringLiteral("error")] = QStringLiteral("claim_changed");
+    } else if (!before.contains(error)) {
+        result[QStringLiteral("error")] = QStringLiteral("submission_unknown");
+        if (text(result, "reason").isEmpty())
+            result[QStringLiteral("reason")] = error;
+    }
+    return result;
+}
+
 // Leaves the app usable meanwhile.
 void pause(int milliseconds)
 {
@@ -271,6 +299,16 @@ void pause(int milliseconds)
 
 const QString PRIVATE = QStringLiteral("fromPrivate");
 const QString GOAL = QStringLiteral("goal");
+const QString CLAIM = QStringLiteral("claim");
+// A module that isn't loaded is waited for that long, on every call.
+constexpr int PROBE_MILLISECONDS = 1500;
+constexpr int PROBES = 3;
+// Blocks are read for that long at a time. In between the app answers.
+constexpr int LOOK_SECONDS = 2;
+// That many are caught up with unasked. More is the user's to start.
+constexpr int FEW_BLOCKS = 300;
+// liquidation_module takes no more in one call.
+constexpr qsizetype OWN_AUCTIONS_AT_ONCE = 200;
 // Of an ordinary public account that something was moved from: nothing keeps it apart.
 const QString PLAIN = QStringLiteral("plain");
 
@@ -313,7 +351,7 @@ void StablecoinUiBackend::onContextReady()
             });
             if (kind == QStringLiteral("close") || (kind == QStringLiteral("hide") && !stands))
                 forgetNote(owner);
-            else if (note.remove(GOAL) > 0)
+            else if (kind != CLAIM && note.remove(GOAL) > 0)
                 saveNote(owner, note);
         }
         // An account whose opening was refused can still take the next one.
@@ -362,6 +400,10 @@ void StablecoinUiBackend::onContextReady()
     m_recordsTimer.setInterval(CATCH_UP_MILLISECONDS);
     m_recordsTimer.setSingleShot(true);
     connect(&m_recordsTimer, &QTimer::timeout, this, &StablecoinUiBackend::readRecords);
+    m_lookTimer.setParent(this);
+    m_lookTimer.setObjectName(QStringLiteral("look"));
+    m_lookTimer.setSingleShot(true);
+    connect(&m_lookTimer, &QTimer::timeout, this, &StablecoinUiBackend::lookOn);
     syncWalletState();
     m_walletController->start();
 }
@@ -497,6 +539,7 @@ void StablecoinUiBackend::syncWalletState()
         m_unusedOwner.clear();
     m_wasReady = ready;
     m_shownSession = state.sessionRevision;
+    m_liquidationTries = 0;
     // What is still being read was asked for the wallet as it was.
     m_refreshShown = ++m_refreshes;
     m_holdingsShown = ++m_holdingReads;
@@ -516,6 +559,8 @@ void StablecoinUiBackend::syncWalletState()
     setHoldingsError({});
     setPrivateFunds({});
     setPrivateError({});
+    m_lookTimer.stop();
+    setLiquidations({});
 }
 
 void StablecoinUiBackend::forgetAwaited()
@@ -817,6 +862,7 @@ void StablecoinUiBackend::refreshProtocol()
     else
         readHoldings();
     readPrivateFunds();
+    readLiquidations();
     // Last: until the token accounts are read, an empty list isn't "no tokens".
     if (read && !isOld() && m_walletController->state().canSubmit())
         setPositionsLoaded(true);
@@ -1031,6 +1077,8 @@ QStringList StablecoinUiBackend::stepsFor(const QVariantMap& request) const
                      : QStringList { QStringLiteral("open") };
     if (operation == QStringLiteral("mint"))
         return QStringList(holding) << operation;
+    if (operation == CLAIM)
+        return { operation };
     if (operation == QStringLiteral("deposit") || operation == QStringLiteral("withdraw")
         || operation == QStringLiteral("repay"))
         return { operation };
@@ -1081,6 +1129,17 @@ QVariantMap StablecoinUiBackend::submitStep(const QString& step, QVariantMap& re
     auto& module = m_logos->stablecoin_module;
     const Timeout timeout(SUBMIT_TIMEOUT_MILLISECONDS);
     logos::CallError error;
+    if (step == CLAIM) {
+        // The module runs it on the programs first, and refuses what differs from this.
+        const QVariantMap agreed { { QStringLiteral("auctionId"), text(request, "auctionId") },
+                                   { QStringLiteral("collateral"), text(request, "collateralAmount") },
+                                   { QStringLiteral("maximumFee"), text(request, "maximumFee") } };
+        const QVariantMap sent = m_logos->liquidation_module.claimCollateral(
+            { { QStringLiteral("auctionId"), text(request, "auctionId") }, { QStringLiteral("toId"), text(request, "toId") },
+              { QStringLiteral("feePayerId"), text(request, "feePayerId") }, { QStringLiteral("agreed"), agreed } },
+            &error, timeout);
+        return error.ok() ? claimResult(sent) : submissionResult(sent, error);
+    }
     if (text(request, "operation") == QStringLiteral("close")) {
         // The chain decides what is next. If somebody else changed the position in the
         // meantime, the module stops before it sends anything.
@@ -1174,13 +1233,22 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
 {
     // The position's own account pays for the private way, from what private accounts gave it.
     const bool hidden = request.value(PRIVATE).toBool();
+    const bool claims = text(request, "operation") == CLAIM;
+    // So does a claim for one that was opened from private accounts.
+    bool itself = hidden;
+    if (claims) {
+        if (hidden || isProving())
+            return errorResult(hidden ? QStringLiteral("bad_request") : QStringLiteral("operation_running"));
+        if (const QString why = paysForItself(text(request, "ownerId"), itself); !why.isEmpty())
+            return errorResult(why);
+    }
     const auto blocker = [&] {
-        return !hidden ? submitBlocker()
+        return !itself ? submitBlocker()
             : m_walletController->state().canSubmit() ? QString() : QStringLiteral("wallet_unavailable");
     };
     if (const QString why = blocker(); !why.isEmpty())
         return errorResult(why);
-    const QString payer = hidden ? text(request, "ownerId") : feePayer();
+    const QString payer = itself ? text(request, "ownerId") : feePayer();
     if (m_flow->isRunning())
         return errorResult(QStringLiteral("operation_running"));
     if (m_flow->isUnknown())
@@ -1213,7 +1281,7 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
             return errorResult(QStringLiteral("earlier_settled"));
         }
     }
-    if (!hidden) {
+    if (!itself) {
         if (const QString why = tiedToPrivate(request, payer); !why.isEmpty()) {
             // The page shows it as what it is from here on.
             refreshProtocol();
@@ -1226,7 +1294,7 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     const bool closing = text(request, "operation") == QStringLiteral("close");
     question[QStringLiteral("shown")] = shown;
     // Nothing about a position changes when what is left beside it is moved.
-    const bool besides = hidden && (text(request, "operation") == QStringLiteral("hide")
+    const bool besides = claims || hidden && (text(request, "operation") == QStringLiteral("hide")
         || (closing && request.take(QStringLiteral("isClosed")).toBool()));
     if (besides && !earlier.isEmpty())
         return errorResult(earlier);
@@ -1245,6 +1313,25 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         return result;
     }
 
+    if (claims) {
+        const QVariantMap now = previewClaim(request);
+        if (text(now, "status") != QStringLiteral("ok"))
+            return now;
+        if (text(now, "collateral") != text(request, "collateralAmount") || text(now, "toId") != text(request, "toId"))
+            return errorResult(QStringLiteral("claim_changed"));
+        // As for the private way: a quarter more is the same price.
+        if (!PrivatePath::isZero(PrivatePath::difference(PrivatePath::times(text(now, "setAside"), 4),
+                                                         PrivatePath::times(text(agreedFee, "setAside"), 5))))
+            return errorResult(QStringLiteral("fee_rose"));
+        request[QStringLiteral("maximumFee")] = text(now, "setAside");
+    }
+    // Before it is claimed the fees on the position's own account are needed: closing takes them off.
+    if (closing && hidden) {
+        for (const QVariant& row : liquidations().value(QStringLiteral("rows")).toList())
+            if (const QString status = text(row.toMap(), "status"); text(row.toMap(), "positionId") == owner
+                && (status == QStringLiteral("open") || status == QStringLiteral("claimable")))
+                return errorResult(QStringLiteral("claim_first"));
+    }
     // Closing continues from what is left on the chain now, not at the last read.
     if (closing) {
         refreshProtocol();
@@ -1327,12 +1414,12 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     request.remove(QStringLiteral("dryRun"));
     // Its nonce is watched beside the owner's. The owner signs every step of the private way,
     // whoever pays, and the wallet's payer may be busy with something else.
-    request[QStringLiteral("feePayerId")] = hidden ? owner : payer;
+    request[QStringLiteral("feePayerId")] = payer;
     request[QStringLiteral("recordKey")] = m_recordKey;
     // The reads above let other calls in, and the wallet's own reads of its balances.
     if (const QString why = blocker(); !why.isEmpty())
         return errorResult(why);
-    if (!hidden && feePayer() != payer)
+    if (!itself && feePayer() != payer)
         return errorResult(QStringLiteral("fee_payer_changed"));
     if (m_flow->isRunning() || m_flow->isUnknown() || m_recordKey.isEmpty())
         return errorResult(QStringLiteral("operation_running"));
@@ -1888,4 +1975,206 @@ void StablecoinUiBackend::readPrivateFunds()
     shown[QStringLiteral("waiting")] = waiting;
     shown[QStringLiteral("unfinished")] = unfinished;
     setPrivateFunds(shown);
+}
+
+void StablecoinUiBackend::showLiquidations(const QVariantMap& changes)
+{
+    QVariantMap shown = liquidations();
+    for (auto change = changes.cbegin(); change != changes.cend(); ++change)
+        shown[change.key()] = change.value();
+    setLiquidations(shown);
+}
+
+void StablecoinUiBackend::readLiquidations()
+{
+    if (m_lookBusy || m_liquidationTries >= PROBES || protocol().isEmpty() || !m_walletController->state().canSubmit())
+        return;
+    const quint64 session = m_shownSession;
+    auto& module = m_logos->liquidation_module;
+    const auto show = [&](const char* state, const QString& error = {}) {
+        if (session == m_shownSession)
+            showLiquidations({ { QStringLiteral("state"), QLatin1String(state) }, { QStringLiteral("error"), error } });
+    };
+    // The engine itself says whether it takes liquidations. That is set once and stays.
+    if (const QVariantMap state = protocol(); state.contains(QStringLiteral("liquidation"))
+        && state.value(QStringLiteral("liquidation")).toMap().isEmpty()) {
+        show("never");
+        return;
+    }
+    logos::CallError error;
+    const QVariantMap program = answered(module.programInfo(&error, Timeout(PROBE_MILLISECONDS)));
+    if (session != m_shownSession)
+        return;
+    if (!error.ok()) {
+        // Starting up, or not installed. Asking goes on a few times only: each waits.
+        if (error.code == "object_unavailable") {
+            ++m_liquidationTries;
+            show("missing");
+        } else {
+            show("failed", QStringLiteral("account_read_failed"));
+        }
+        return;
+    }
+    m_liquidationTries = 0;
+    if (text(program, "error") == QStringLiteral("config_missing")) {
+        show("none");
+        return;
+    }
+    const QVariantMap about = answered(module.deployment(&error));
+    if (text(about, "status") != QStringLiteral("ok")) {
+        show("failed", text(about, "error"));
+        return;
+    }
+    // It may be there for another stablecoin. What it then finds isn't about these positions.
+    const QString theirs = text(about.value(QStringLiteral("deployment")).toMap(), "stablecoinProgramId");
+    const QString ours = text(answered(m_logos->stablecoin_module.programInfo()), "programId");
+    if (theirs.isEmpty() || ours.isEmpty() || theirs != ours) {
+        if (theirs.isEmpty() || ours.isEmpty())
+            show("failed", QStringLiteral("account_read_failed"));
+        else
+            show("none");
+        return;
+    }
+    // A position is its owner's account, and only a public one of this wallet can be one. One that
+    // is gone was perhaps liquidated, so all are asked about and not only the listed positions.
+    QVariantList ids;
+    const WalletAccountModel* accounts = accountModel();
+    for (int row = 0; row < accounts->rowCount(); ++row) {
+        const QModelIndex account = accounts->index(row);
+        if (accounts->data(account, WalletAccountModel::IsPublicRole).toBool())
+            ids << m_logos->lez_core.account_id_to_base58(accounts->data(account, WalletAccountModel::AddressRole).toString());
+    }
+    // All of them are looked at, or it isn't said to be complete.
+    QString coverage = QStringLiteral("complete");
+    QVariantList rows;
+    int last = 0, scanned = 0;
+    for (qsizetype from = 0; from < ids.size(); from += OWN_AUCTIONS_AT_ONCE) {
+        const QVariantList some = ids.mid(from, OWN_AUCTIONS_AT_ONCE);
+        const QVariantMap found = answered(module.ownAuctions({ { QStringLiteral("positionIds"), some } }, &error));
+        if (session != m_shownSession)
+            return;
+        if (!error.ok() || text(found, "status") != QStringLiteral("ok")) {
+            show("failed", error.ok() ? text(found, "error") : QStringLiteral("account_read_failed"));
+            return;
+        }
+        for (const QVariant& row : found.value(QStringLiteral("auctions")).toList())
+            if (some.contains(text(row.toMap(), "positionId")))
+                rows << row;
+        if (coverage == QStringLiteral("complete"))
+            coverage = text(found, "coverage");
+        last = found.value(QStringLiteral("block")).toInt();
+        scanned = found.value(QStringLiteral("scannedTo")).toInt();
+    }
+    showLiquidations({ { QStringLiteral("state"), QStringLiteral("ready") }, { QStringLiteral("error"), QString() },
+                       { QStringLiteral("coverage"), coverage }, { QStringLiteral("rows"), rows },
+                       { QStringLiteral("scannedTo"), scanned }, { QStringLiteral("lastBlock"), last } });
+    if (coverage == QStringLiteral("scanning") && scanned > 0 && last - scanned <= FEW_BLOCKS
+        && !m_lookTimer.isActive())
+        m_lookTimer.start(0);
+}
+
+void StablecoinUiBackend::lookForLiquidations(bool on)
+{
+    showLiquidations({ { QStringLiteral("looking"), on }, { QStringLiteral("error"), QString() } });
+    if (on)
+        m_lookTimer.start(0);
+    else
+        m_lookTimer.stop();
+}
+
+// One stretch of blocks. The module remembers how far it got, also after the app is closed.
+void StablecoinUiBackend::lookOn()
+{
+    if (m_lookBusy || text(liquidations(), "state").isEmpty())
+        return;
+    const quint64 session = m_shownSession;
+    m_lookBusy = true;
+    logos::CallError error;
+    const QVariantMap read = answered(m_logos->liquidation_module.sync(
+        { { QStringLiteral("seconds"), LOOK_SECONDS } }, &error, Timeout(SUBMIT_TIMEOUT_MILLISECONDS)));
+    m_lookBusy = false;
+    if (session != m_shownSession)
+        return;
+    const bool fine = error.ok() && text(read, "status") == QStringLiteral("ok") && text(read, "scanError").isEmpty();
+    const bool done = fine && read.value(QStringLiteral("upToDate")).toBool()
+        && read.value(QStringLiteral("unchecked")).toInt() == 0;
+    const bool looking = liquidations().value(QStringLiteral("looking")).toBool();
+    if (fine)
+        showLiquidations({ { QStringLiteral("scannedTo"), read.value(QStringLiteral("scannedTo")) },
+                           { QStringLiteral("lastBlock"), read.value(QStringLiteral("lastBlock")) } });
+    if (looking && fine && !done) {
+        m_lookTimer.start(50);
+        return;
+    }
+    if (looking)
+        showLiquidations({ { QStringLiteral("looking"), false },
+                           { QStringLiteral("error"), fine ? QString() : QStringLiteral("look_stopped") } });
+    if (done)
+        readLiquidations();
+}
+
+// Whether the position's own account pays and takes the collateral, as for everything about a
+// position opened from private accounts. Read from the chain when the app's notes don't say so:
+// only such an account has one for the collateral.
+QString StablecoinUiBackend::paysForItself(const QString& ownerId, bool& itself)
+{
+    itself = privateSide().contains(ownerId);
+    const QVariantMap read = answered(m_logos->stablecoin_module.accountFunds(
+        { { QStringLiteral("accountIds"), QVariantList { ownerId } } }));
+    const QVariantMap row = read.value(QStringLiteral("accounts")).toList().value(0).toMap();
+    if (text(read, "status") != QStringLiteral("ok") || text(row, "accountId") != ownerId)
+        return QStringLiteral("account_read_failed");
+    const bool takes = !row.value(QStringLiteral("collateral")).isNull();
+    if (itself && !takes)
+        return QStringLiteral("no_collateral_account");
+    itself = takes;
+    return {};
+}
+
+QVariantMap StablecoinUiBackend::previewClaim(QVariantMap request)
+{
+    if (!m_walletController->state().canSubmit())
+        return errorResult(QStringLiteral("wallet_unavailable"));
+    if (m_flow->isRunning() || m_flow->isUnknown() || isProving())
+        return errorResult(QStringLiteral("operation_running"));
+    const QString owner = text(request, "ownerId");
+    bool itself = false;
+    if (const QString why = paysForItself(owner, itself); !why.isEmpty())
+        return errorResult(why);
+    if (const QString why = itself ? QString() : submitBlocker(); !why.isEmpty())
+        return errorResult(why);
+    const QString to = itself ? owner : text(collateralHoldings().value(0).toMap(), "id");
+    if (to.isEmpty())
+        return errorResult(holdingsError().isEmpty() ? QStringLiteral("no_collateral_account") : QStringLiteral("holdings_unread"));
+    logos::CallError error;
+    QVariantMap found = answered(m_logos->liquidation_module.previewClaim(
+        { { QStringLiteral("auctionId"), text(request, "auctionId") }, { QStringLiteral("toId"), to },
+          { QStringLiteral("feePayerId"), itself ? owner : feePayer() } }, &error, Timeout(SUBMIT_TIMEOUT_MILLISECONDS)));
+    if (!error.ok())
+        return errorResult(error.code == "object_unavailable" ? QStringLiteral("liquidations_missing")
+                                                              : QStringLiteral("account_read_failed"));
+    if (text(found, "status") == QStringLiteral("ok") && !found.value(QStringLiteral("accepted")).toBool())
+        found[QStringLiteral("status")] = found[QStringLiteral("error")] = QStringLiteral("refused");
+    if (text(found, "status") != QStringLiteral("ok")) {
+        found = claimResult(found);
+        QVariantMap failure = errorResult(text(found, "error") == QStringLiteral("submission_unknown")
+                                              ? QStringLiteral("account_read_failed") : text(found, "error"));
+        failure[QStringLiteral("reason")] = text(found, "reason");
+        return failure;
+    }
+    // It signs for this position and no other, and says what it costs.
+    const QVariantMap fee = found.value(QStringLiteral("fee")).toMap();
+    if (text(found, "ownerId") != owner)
+        return errorResult(QStringLiteral("claim_changed"));
+    if (!isPositive(text(found, "collateral")))
+        return errorResult(QStringLiteral("nothing_to_claim"));
+    if (!isPositive(text(fee, "expected")) || !isPositive(text(fee, "maximum")))
+        return errorResult(QStringLiteral("estimate_unavailable"));
+    QVariantMap result = okResult();
+    result[QStringLiteral("collateral")] = text(found, "collateral");
+    result[QStringLiteral("toId")] = to;
+    result[QStringLiteral("estimatedFee")] = text(fee, "expected");
+    result[QStringLiteral("setAside")] = text(fee, "maximum");
+    result[QStringLiteral("ownAccount")] = itself;
+    return result;
 }

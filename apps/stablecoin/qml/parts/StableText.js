@@ -248,6 +248,17 @@ function explain(code, reason) {
         return qsTr("The chosen token account belongs to a position from private accounts. Using it here would show that both are yours. Nothing was sent.")
     case "fee_payer_private":
         return qsTr("The chosen fee payer belongs to a position from private accounts. Paying from it would show that both are yours. Nothing was sent. Choose another fee payer in the wallet menu.")
+    case "nothing_to_claim": return qsTr("Nothing is left to claim from this auction. Nothing was sent.")
+    case "auction_running": return qsTr("This auction is still running. What is left can be claimed once its debt is covered. Nothing was sent.")
+    case "claim_changed": return qsTr("The auction isn't what was shown any more. Nothing was sent. Look at the new numbers, then claim again.")
+    case "claim_refused":
+        return qsTr("The program refused this claim, so nothing was sent.") + (clean(reason) ? " " + qsTr("Its words: %1").arg(clean(reason)) : "")
+    case "claim_first":
+        return qsTr("Collateral from the liquidation of this position isn't claimed yet. Claim it first: closing takes away the fees that pays with. Nothing was sent.")
+    case "no_collateral_account":
+        return qsTr("None of your public accounts can hold this collateral yet. Nothing was sent.")
+    case "liquidations_missing": return qsTr("The Liquidations app isn't installed any more. Nothing was sent.")
+    case "wallet_busy": return qsTr("The wallet is busy with something else. Nothing was sent. Try again in a minute.")
     case "estimate_unavailable": return qsTr("The wallet couldn't work out the fee. Nothing was sent. Try again.")
     case "operation_running": return qsTr("Another action is still running.")
     case "operation_unresolved": return qsTr("The last transaction isn't settled yet. Wait until it is, or stop waiting for it first.")
@@ -383,6 +394,7 @@ function operationTitle(operation) {
     case "repay": return qsTr("Repay debt")
     case "close": return qsTr("Repay all and close")
     case "hide": return qsTr("Move to private")
+    case "claim": return qsTr("Claim the collateral")
     default: return ""
     }
 }
@@ -396,6 +408,7 @@ function stepTitle(name) {
     case "withdraw": return qsTr("Return the collateral to you")
     case "repay": return qsTr("Repay the debt")
     case "close": return qsTr("Close the empty position")
+    case "claim": return qsTr("Bring back the collateral that wasn't sold")
     case "fund": return qsTr("Give the position's account its fees")
     case "keep": return qsTr("Prepare the position's account for collateral")
     case "supply": return qsTr("Bring the collateral from a private account")
@@ -449,4 +462,15 @@ function barPosition(ratioPercent, minimumPercent) {
     if (!(minimum > 0) || isNaN(ratio))
         return 1
     return Math.max(0, Math.min(1, (ratio / minimum - 1)))
+}
+
+// An amount as the chain has it. One that wasn't given is unknown, and never 0.
+function fromChain(value) {
+    return /^[0-9]+$/.test(clean(value)) ? amount(value) : qsTr("unknown")
+}
+
+// Milliseconds since 1970, as the chain's clock writes them.
+function moment(milliseconds) {
+    const at = /^[0-9]{1,15}$/.test(clean(milliseconds)) ? new Date(Number(clean(milliseconds))) : null
+    return at === null || at.getTime() <= 0 ? qsTr("unknown") : at.toISOString().slice(0, 16).replace("T", " ") + " UTC"
 }

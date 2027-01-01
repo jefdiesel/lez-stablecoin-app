@@ -54,6 +54,15 @@ Item {
         property var positions: []
         property var privateFunds: ({})
         property string privateError: ""
+        property var liquidations: ({})
+        property var claimPlan: null
+        property var looked: []
+        function previewClaim(request) { asked.push(request); return claimPlan }
+        function lookForLiquidations(on) { looked.push(on); return true }
+        function auction(id, status, left) {
+            return { auctionId: "auction-" + id, positionId: id, status: status, openedAt: "1790000000000", collateralSeized: "300", reward: "10",
+                collateralSold: String(290 - left), collateralClaimed: status === "finished" ? "90" : "0", collateralLeft: String(left), debtToCover: "100" }
+        }
         property int proofSeconds: 0
         property string provingSince: ""
 
@@ -170,6 +179,9 @@ Item {
             fake.started = null
             fake.privateFunds = { native: "900", collateral: "7000", stablecoin: "0", exposed: [], owners: [], waiting: {}, unfinished: [] }
             fake.provingSince = ""
+            fake.liquidations = {}
+            fake.claimPlan = { status: "ok", collateral: "90", toId: "collateralHolding", estimatedFee: "1234", setAside: "2000", ownAccount: false }
+            fake.looked = []
             fake.protocol = fake.state(false, "fresh")
             fake.positions = [fake.position("healthyOwner", "healthy", "290.00"), fake.position("riskyOwner", "warning", "160.00")]
             fake.answer = { status: "ok", preview: preview(true, "") }
@@ -1429,6 +1441,91 @@ Item {
                 const item = findChild(card, name)
                 if (item && item.visible) verify(item.mapToItem(app, item.width, 0).x <= edge, name)
             }
+        }
+
+        function test_what_is_missing_for_liquidations_is_one_quiet_line_data() {
+            return [
+                { tag: "no module", found: { state: "missing" }, says: "isn't installed" },
+                { tag: "never", found: { state: "never" }, says: "takes no liquidations" },
+                { tag: "another", found: { state: "none" }, says: "isn't set to this stablecoin" },
+                { tag: "unread", found: { state: "failed" }, says: "couldn't be read" },
+                { tag: "nothing", found: { state: "ready", coverage: "complete", lastBlock: 37500, rows: [] }, says: "None of your positions was liquidated, up to block 37500" },
+                { tag: "not looked", found: { state: "ready", coverage: "not_scanned", rows: [] }, says: "not all blocks were looked at" },
+                { tag: "behind", found: { state: "ready", coverage: "node_behind", rows: [] }, says: "may be missing" },
+                { tag: "no coverage", found: { state: "ready", rows: [] }, says: "not all blocks" }]
+        }
+        function test_what_is_missing_for_liquidations_is_one_quiet_line(data) {
+            open(390)
+            fake.liquidations = data.found
+            tryVerify(function() { return shown("stableLiquidationsLine") !== null })
+            verify(shown("stableLiquidationsLine").text.indexOf(data.says) >= 0, shown("stableLiquidationsLine").text)
+            compare(shown("stableLiquidated"), null)
+            if (data.tag !== "nothing") verify(shown("stableLiquidationsLine").text.indexOf("None of") < 0)
+            compare(shown("stableLook") !== null, data.tag === "not looked" || data.tag === "no coverage")
+            check(app, app, 390, data.tag)
+        }
+
+        function test_before_the_first_answer_nothing_is_said_about_liquidations() {
+            open(1280)
+            compare(shown("stableLiquidationsLine"), null)
+        }
+
+        function test_a_liquidated_position_shows_what_the_chain_says() {
+            open(390)
+            const bad = fake.auction("second", "finished", 0)
+            delete bad.reward
+            bad.collateralSeized = "a lot"
+            fake.liquidations = { state: "ready", coverage: "complete", lastBlock: 5, rows: [bad, fake.auction("first", "claimable", 90), fake.auction("third", "open", 90)] }
+            tryVerify(function() { return shown("stableLiquidated") !== null })
+            // What can be claimed comes first.
+            compare(shown("stableSeized").value, "300")
+            compare(shown("stableCleared").value, "100")
+            compare(shown("stablePenalty").value, "10")
+            compare(shown("stableSold").value, "200")
+            compare(shown("stableReturned").value, "90")
+            compare(shown("stableLiquidatedAt").value, "2026-09-21 14:13 UTC")
+            compare(shown("stableLiquidationsLine"), null)
+            // Never 0 for what isn't known.
+            fake.liquidations = { state: "ready", coverage: "complete", rows: [bad] }
+            tryVerify(function() { return shown("stablePenalty") && shown("stablePenalty").value === "unknown" })
+            compare(shown("stableSeized").value, "unknown")
+            compare(shown("stableReturned").value, "90")
+            compare(shown("stableClaim"), null)
+            check(app, app, 390, "liquidated")
+        }
+
+        function test_a_claim_says_what_it_costs_and_shows_before_it_is_sent() {
+            open(390)
+            fake.liquidations = { state: "ready", coverage: "complete", rows: [fake.auction("first", "claimable", 90)] }
+            press("stableClaim")
+            tryVerify(function() { return shown("stableClaimFee") !== null })
+            compare(fake.started, null)
+            compare(shown("stableClaimFee").value, "1,234")
+            verify(shown("stableClaimPublic").text.indexOf("Public:") >= 0)
+            check(app, app, 390, "claim")
+            // The same numbers read again don't take the question away.
+            fake.liquidations = { state: "ready", coverage: "complete", rows: [fake.auction("first", "claimable", 90)] }
+            wait(50)
+            verify(shown("stableClaimFee") !== null)
+            press("stableClaim")
+            tryVerify(function() { return fake.started !== null })
+            compare(fake.started.operation, "claim")
+            compare(fake.started.collateralAmount, "90")
+            compare(fake.started.toId, "collateralHolding")
+            compare(fake.started.agreedFee.setAside, "2000")
+            // Claimed since: the button is gone.
+            fake.liquidations = { state: "ready", coverage: "complete", rows: [fake.auction("first", "finished", 0)] }
+            tryVerify(function() { return shown("stableClaim") === null })
+        }
+
+        function test_a_refused_claim_says_why() {
+            open(1280)
+            fake.liquidations = { state: "ready", coverage: "complete", rows: [fake.auction("first", "claimable", 90)] }
+            fake.claimPlan = { status: "error", error: "nothing_to_claim" }
+            press("stableClaim")
+            tryVerify(function() { return shown("stableClaimError") !== null })
+            verify(shown("stableClaimError").message.indexOf("Nothing is left to claim") >= 0)
+            compare(fake.started, null)
         }
 
         // Basecamp's own bar takes about 100 px, so a 390 px window leaves the app 290. A

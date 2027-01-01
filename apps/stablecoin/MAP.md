@@ -17,9 +17,9 @@ actually tested is recorded in the README, not here.
    redemption price. What can take a position below its minimum: the stability fee,
    a rising redemption price, the administrator (a higher minimum or fee, other
    controller gains, another price feed), and the borrower's own withdraw or mint.
-2. **There is no liquidation yet.** A position below the minimum cannot be seized
-   by the program at this commit. RFP-014 adds that. The app says so, and does
-   not describe the missing step as if it ran today.
+2. **The program at this commit has no liquidation.** RFP-014 adds it, in a program
+   of its own next to a changed stablecoin program. Whether a stablecoin takes
+   liquidations stands in its engine, and the app says which it is.
 3. **A stale price feed rejects no borrower action, but it stops the redemption
    price.** `UpdateRedemptionRate` and `RefreshGlobals` read the feed. Without a
    usable price the first is rejected and the second only charges the fee. The
@@ -55,7 +55,7 @@ actually tested is recorded in the README, not here.
 | 07 Projection | Current state at the clock account's time only | Projection over a horizon; time until the minimum | **Yes.** Rates constant; a falling redemption price is not counted on past its seven days |
 | 08 Risk display and warning | Healthy or not, no numbers | Ratio, minimum, margin; configurable warning margin and its default | **Yes.** Never the word "safe": the distance to the minimum is named instead |
 | 09 Errors, simulation, reverts | Named errors while a plan is built. The wallet simulates before it submits and refuses what would revert, but says only "FFI error 26" | The rule behind that number; an included revert; a transaction whose fate is unknown | **Part.** After an error 26 the module repeats the simulation, which names the rule. A dry run before the click covers the first step, the wallet's own simulation the later ones. A rule the program does not name stays a number. Receipts come from the sequencer; without a sequencer that gives them, the outcome is reported as unknown |
-| 10 Liquidated position | Nothing, and the program has no liquidation | All of it | **No** |
+| 10 Liquidated position | Nothing. RFP-014's `liquidation_module` reads auctions and claims | Finding the auctions of this wallet's own positions; the claim from here; what to say when that module is missing | **Yes, where RFP-014's module is installed** and set to this stablecoin. What was seized, the debt cleared, the liquidator's reward, what was sold and returned or can be claimed, and the claim. The program has no fixed penalty: what the buyers' discount cost isn't on the chain, and the app says so |
 | 11 Tests | Unit tests and a journey test against a wallet double | UI tests; tests against a sequencer | **Part.** On a local chain, in Basecamp: open, mint, repay in full and close, deposit, partial repayment and withdrawal, the limits and one unit past them, the same actions with debts of 1,000,000,000 and more, each clicked four blocks after its preview, a first mint without a token account. Interruptions: another client before the click, between closing steps and with the same fee payer, an included revert, a paused sequencer, one that lost its queue, a restarted app, a connection that keeps failing, a fee that starts again before the block, a network that makes no block for half an hour. On doubles only: damaged or unreadable notes, two running copies, another network. Recovery on a local chain with stand-in proofs: 22 positions opened, 3 closed, accounts skipped between them and one opening cut off; a new wallet from the phrase alone showed the same 19. One loan on the public testnet: [`TESTNET.md`](TESTNET.md) |
 
 ## Not in this version, and what each needs
@@ -63,13 +63,12 @@ actually tested is recorded in the README, not here.
 | Left out | Needs |
 |---|---|
 | Positions *on* a private account | Out of scope on purpose. The program accepts one, but nobody else can reach it, so it could never be liquidated. The app offers public owner accounts only and says why |
-| History | An indexer, or a local journal kept by the module. The sequencer has no query by account |
-| Liquidated position (10) | The RFP-014 programs: the liquidation record, the penalty, and the claim instruction |
+| History | An open question of the RFP, answered in [`DECISIONS.md`](DECISIONS.md) (78): an indexer, or a scan of the whole chain. The sequencer has no query by account |
 | CI, catalogue, a testnet release, usability rounds, privacy document | Standard deliverables of the RFP, not part of this version |
 
 ## The biggest gaps
 
-1. No history and no liquidated position.
+1. No history. Liquidated positions need RFP-014's module on the device.
 2. Recovery relies on the wallet's own account tree, which every client of `lez_core` shares but
    which doesn't know about this program.
 3. Atomic "repay and close" is not possible with the program as it is. Making it

@@ -136,6 +136,8 @@ Item {
             visible: bar.currentIndex === 0 && root.view === "list"
             windowClass: page.windowClass
             backend: root.backend
+            runtime: root.runtime
+            onClaimStarted: page.contentY = 0
             onOpenRequested: {
                 openPage.reset()
                 root.show("open")

@@ -19,7 +19,9 @@ ColumnLayout {
     spacing: Theme.spacing.large
 
     property var backend: null
+    property var runtime: null
 
+    signal claimStarted()
     signal openRequested()
     signal selected(string ownerId)
     // An opening or a closing that stopped partway.
@@ -202,6 +204,15 @@ ColumnLayout {
                 onClicked: root.openRequested()
             }
         ]
+    }
+
+    StableLiquidations {
+        objectName: "stableLiquidations"
+        Layout.fillWidth: true
+        backend: root.connected && root.backend.positionsLoaded ? root.backend : null
+        runtime: root.runtime
+        blocked: root.busy
+        onStarted: root.claimStarted()
     }
 
     StableRisks {

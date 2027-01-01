@@ -66,6 +66,8 @@ public slots:
     QVariantMap estimateFee(QVariantMap request) override;
     QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds) override;
     QVariantMap startOperation(QVariantMap request) override;
+    QVariantMap previewClaim(QVariantMap request) override;
+    void lookForLiquidations(bool on) override;
     void dismissFlow() override;
     void stopWaiting() override;
     void dismissEarlier(QString recordId) override;
@@ -137,6 +139,10 @@ private:
     QVariantMap checkPrivately(const QString& step, const QVariantMap& request);
     // Reads what privateFunds shows.
     void readPrivateFunds();
+    void readLiquidations();
+    void lookOn();
+    void showLiquidations(const QVariantMap& changes);
+    QString paysForItself(const QString& ownerId, bool& itself);
     bool isProving() const { return !provingSince().isEmpty(); }
 
     // modules(), shared with the wallet provider. Set in onContextReady().
@@ -177,6 +183,10 @@ private:
     quint64 m_holdingsShown = 0;
     quint64 m_shownSession = 0;
     bool m_wasReady = false;
+    QTimer m_lookTimer;
+    bool m_lookBusy = false;
+    // How often liquidation_module was asked for and wasn't there, since the wallet was opened.
+    int m_liquidationTries = 0;
 };
 
 #endif // STABLECOIN_UI_BACKEND_H

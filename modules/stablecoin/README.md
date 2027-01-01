@@ -47,7 +47,7 @@ These methods answer what an application would otherwise calculate itself. They 
 
 | Method | Result |
 | --- | --- |
-| `protocolState()` | `protocol`: redemption price, its rate and the stability fee as yearly percentages, minimum ratio, debt limits, freeze status, the price feed's age and state (`fresh`, `stale`, `future`, `zero`, `unavailable`, `unknown`), and whether opening is allowed. |
+| `protocolState()` | `protocol`: redemption price, its rate and the stability fee as yearly percentages, minimum ratio, debt limits, freeze status, the price feed's age and state (`fresh`, `stale`, `future`, `zero`, `unavailable`, `unknown`), and whether opening is allowed. `liquidation` is null for a stablecoin that takes no liquidations; else the account, program and ratio its engine is set to, for good. |
 | `positions({warningMargin?})` | `positions`: one overview for each public wallet account that owns a position. `unreadAccounts` lists accounts that could not be read. |
 | `positionOverview({ownerId, warningMargin?, allowanceMilliseconds?})` | `position`: ratio, minimum, margin, the redemption price at which it reaches the minimum, the largest withdrawal and mint, the cost of a full repayment, and which actions the program rejects, each with a reason. |
 | `previewOperation({operation, ownerId, collateralAmount?, stablecoinAmount?, userCollateralHoldingId?, userStablecoinHoldingId?, warningMargin?})` | `preview`: the position before and after, whether it is allowed, the violated rule, and the shortfall. `operation` is `open`, `deposit`, `withdraw`, `mint` or `repay`. |
