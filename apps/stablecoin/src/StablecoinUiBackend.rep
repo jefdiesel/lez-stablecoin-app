@@ -62,8 +62,12 @@ class StablecoinUiBackend
     PROP(QString recordsFile READONLY)
     // Why setRecordsAside changed nothing: records_busy or aside_failed. Empty: it worked.
     PROP(QString asideError READONLY)
-    // Transactions the user stopped waiting for that can still go through:
-    // { kind, ownerId, transactionId, mayBeIncluded }. startOperation's `earlier` is how many were shown.
+    // Transactions the user stopped waiting for: { kind, ownerId, transactionId, mayBeIncluded,
+    // recordId, settled, followed }. settled is empty while it can still go through; else applied,
+    // reverted, or moved: without a receipt the app only sees that the account has moved on.
+    // followed: another transaction was sent after it, which can be what moved the account.
+    // While there is a settled one nothing is sent. dismissEarlier says that the user has seen it.
+    // startOperation's `earlier` is how many were shown.
     PROP(QVariantList earlierTransactions READONLY)
     // The account whose last applied transaction the listed positions don't show yet,
     // because reading them failed or returned the state before it. Empty when current.
@@ -120,6 +124,7 @@ class StablecoinUiBackend
     // Gives up on an unknown transaction, when flow.canStopWaiting says so. It is still
     // checked before the next action on the same position.
     SLOT(void stopWaiting())
+    SLOT(void dismissEarlier(QString recordId))
     // Keeps a damaged file of notes under another name and goes on with what can still be
     // read of it.
     SLOT(void setRecordsAside())

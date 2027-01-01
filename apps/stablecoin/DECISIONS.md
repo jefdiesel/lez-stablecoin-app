@@ -381,3 +381,9 @@ Newest last. Each entry is what was decided and why.
     `lez_core`, and those inside `lez_core`. The suite `stablecoin-app-private` restores a
     published test phrase and then looks for any two neighbouring words of it in everything that
     Basecamp, the app and the wallet wrote.
+62. **A transaction that arrives after the user stopped waiting is shown before the next one.**
+    The app used to forget it once it was settled, and then the next click did the same thing a
+    second time. Now the note stays, with what became of it: carried out, refused, or, without a
+    receipt, only that the account has moved on. Nothing is sent until the user says "I have seen
+    this, go on". If another transaction was sent in between, the notice says that it can't tell
+    which of the two went through. It holds for every action, public and private.

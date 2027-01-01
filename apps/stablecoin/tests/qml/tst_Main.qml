@@ -40,6 +40,8 @@ Item {
         property string recordsFile: "/config/StablecoinUI.transactions"
         property int refreshed: 0
         property var earlierTransactions: []
+        property string seen: ""
+        function dismissEarlier(id) { seen = id; earlierTransactions = [] }
         property int setAside: 0
         property string asideError: ""
         function setRecordsAside() { ++setAside }
@@ -272,7 +274,7 @@ Item {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "openAccount", native: "0", collateral: "500", stablecoin: "" }] })
             fake.estimate = { status: "ok", estimatedFee: "5", transactions: "2", proofs: "2", steps: [{ name: "back", proof: true }, { name: "unlock", proof: true }] }
             open()
-            app.show("privacy")
+            shown("stablePrivacyTab").click()
             wait(50)
             press("stableHide_collateral")
             compare(fake.started, null)
@@ -733,6 +735,23 @@ Item {
             const notice = shown("stableEarlierNotice")
             compare(notice.title.indexOf("can still go through"), -1)
             verify(notice.message.indexOf("may have gone through already") > 0)
+        }
+
+        function test_a_late_transaction_stays_on_screen_until_it_was_seen_data() {
+            return [{ tag: "applied", settled: "applied", followed: false, title: "went through", says: "carried it out" },
+                { tag: "reverted", settled: "reverted", followed: false, title: "was refused", says: "No tokens moved" },
+                { tag: "moved", settled: "moved", followed: false, title: "probably went through", says: "no receipt" },
+                { tag: "followed", settled: "moved", followed: true, title: "One of your transactions", says: "can't tell which" }]
+        }
+        function test_a_late_transaction_stays_on_screen_until_it_was_seen(data) {
+            fake.earlierTransactions = [{ kind: "mint", ownerId: "riskyOwner", transactionId: "", recordId: "waits", settled: "", mayBeIncluded: false },
+                { kind: "mint", ownerId: "riskyOwner", transactionId: "", recordId: "late", settled: data.settled, followed: data.followed, mayBeIncluded: false }]
+            open()
+            verify(shown("stableEarlierNotice").title.indexOf(data.title) >= 0, shown("stableEarlierNotice").title)
+            verify(shown("stableEarlierNotice").message.indexOf(data.says) >= 0, shown("stableEarlierNotice").message)
+            press("stableEarlierSeen")
+            compare(fake.seen, "late")
+            compare(shown("stableEarlierSeen"), null)
         }
 
         function test_an_earlier_transaction_is_named_beside_the_button() {
@@ -1301,7 +1320,8 @@ Item {
                 // Parked beside the window (a page of the wallet menu): not on screen.
                 if (child.mapToItem(app, 0, 0).x >= width) continue
                 const right = child.mapToItem(app, child.width, 0).x
-                if (right > width + 1) return child + " " + child.objectName + " ends at " + right
+                // What a list scrolls is as wide as the list and starts anywhere; its items count.
+                if (right > width + 1 && child !== item.contentItem) return child + " " + child.objectName + " ends at " + right
                 const inside = overrun(child, app, width)
                 if (inside !== "") return inside
             }

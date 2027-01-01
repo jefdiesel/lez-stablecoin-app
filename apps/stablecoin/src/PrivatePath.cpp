@@ -196,6 +196,9 @@ struct Planner {
         Amount halves = 0;
         for (const PrivatePath::Step& step : std::as_const(plan.steps))
             halves += text(step.request, QStringLiteral("feePayerId")) != payer ? 0 : !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
+        // Private accounts pay for all of them, each checked when its step was made.
+        if (halves == 0)
+            return;
         const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
         const Amount need = (likely == 0 ? feeEach : likely) * halves / 2 + feeEach;
         Amount have = held(payer, NATIVE);

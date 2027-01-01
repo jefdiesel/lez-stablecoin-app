@@ -110,6 +110,15 @@ struct FakeChain {
     // Answers instead of the preview. An empty map is a call that timed out.
     std::function<QVariantMap()> onPreview;
 
+    // The wallet takes longer than anyone waits, and sends it when wakeWallet() is called.
+    bool walletIsSlow = false;
+    QList<std::function<void()>> asleep;
+    void wakeWallet()
+    {
+        walletIsSlow = false;
+        for (const auto& go : std::exchange(asleep, {})) go();
+    }
+
     void freezeReads()
     {
         readsAreOld = true;
@@ -161,6 +170,10 @@ struct FakeChain {
         };
         if (sequencerDown)
             return refuse(QStringLiteral("submission_unknown"));
+        if (walletIsSlow) {
+            asleep << [this, step, owner, amount, timeout, moves] { send(step, owner, amount, nullptr, timeout, moves); };
+            return refuse(QStringLiteral("submission_unknown"));
+        }
         if (beforeSend)
             beforeSend();
         if (!refuseNext.isEmpty()) {
@@ -290,7 +303,8 @@ struct FakeStablecoinModule {
     }
     QVariantMap previewOperation(const QVariantMap& request)
     {
-        if (chain->onPreview) return chain->onPreview();
+        // A copy: it may take itself out while it runs.
+        if (const auto answer = chain->onPreview) return answer();
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
         const QString operation = request.value(QStringLiteral("operation")).toString();
         if (chain->readsAreOld && operation != QStringLiteral("open") && !chain->oldPositions.contains(owner(request)))

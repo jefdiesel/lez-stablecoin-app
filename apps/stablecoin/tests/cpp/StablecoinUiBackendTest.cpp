@@ -129,6 +129,10 @@ struct App {
         return request;
     }
     QVariantMap note(const QString& owner) const { return backend->positionNotes().value(owner).toMap(); }
+    // What the first transaction the user stopped waiting for has come to.
+    QVariantMap first() const { return backend->property("earlierTransactions").toList().value(0).toMap(); }
+    QString settled() const { return first().value(QStringLiteral("settled")).toString(); }
+    void seen() { backend->dismissEarlier(first().value(QStringLiteral("recordId")).toString()); }
     int earlier() const { return int(backend->property("earlierTransactions").toList().size()); }
     QString recordsError() const { return backend->property("recordsError").toString(); }
     QString start(const QVariantMap& request)
@@ -393,8 +397,10 @@ private slots:
         // It lands after all. The next action is told so before anything is sent.
         const QVariantMap request = app.agreed("mint", 0, 50);
         chain().includePending();
-        QCOMPARE(app.start(request), QStringLiteral("earlier_transaction"));
+        QCOMPARE(app.start(request), QStringLiteral("earlier_settled"));
         QCOMPARE(chain().accepted.size(), 1);
+        QCOMPARE(app.settled(), QStringLiteral("applied"));
+        app.seen();
         QCOMPARE(app.start(app.agreed("deposit", 10, 0)), QString());
     }
 
@@ -927,7 +933,95 @@ private slots:
         QVERIFY(!shown.value(QStringLiteral("mayBeIncluded")).toBool());
         chain().includePending();
         again.backend->refreshProtocol();
+        QCOMPARE(again.earlier(), 1);
+        QCOMPARE(again.settled(), QStringLiteral("applied"));
+        again.seen();
         QCOMPARE(again.earlier(), 0);
+        QVERIFY(notes().isEmpty());
+    }
+
+    // The wallet sends it after the user stopped waiting, and the user presses again.
+    void aLateSendIsShownBeforeTheNextClick_data()
+    {
+        QTest::addColumn<QString>("operation");
+        QTest::addColumn<bool>("privately");
+        QTest::addColumn<int>("when");
+        const char* whens[] = { "the page knows before the click", "the click finds it out", "the app is restarted" };
+        for (const char* operation : { "open", "deposit", "mint", "withdraw", "repay", "close" })
+            for (const bool privately : { false, true })
+                for (int when = 0; when < 3; ++when)
+                    QTest::addRow("%s%s, %s", operation, privately ? " privately" : "", whens[when])
+                        << QString::fromLatin1(operation) << privately << when;
+    }
+    void aLateSendIsShownBeforeTheNextClick()
+    {
+        QFETCH(QString, operation);
+        QFETCH(bool, privately);
+        QFETCH(int, when);
+        const QString owner = privately ? savings() : ME;
+        if (operation == QStringLiteral("open"))
+            chain().positions.remove(owner);
+        else if (privately)
+            chain().positions[owner] = { 300, 40 };
+        if (privately)
+            chain().funds[owner] = { false, 400, 0, -1 };
+        auto app = std::make_unique<App>(*logos);
+        const auto ask = [&] {
+            const QByteArray name = operation.toLatin1();
+            const int collateral = operation == QStringLiteral("open") ? 300 : operation == QStringLiteral("deposit") || operation == QStringLiteral("withdraw") ? 10 : 0;
+            const int coins = operation == QStringLiteral("mint") || operation == QStringLiteral("repay") ? 10 : 0;
+            return privately ? app->agreedPrivately(name.constData(), collateral, operation == QStringLiteral("close") ? 40 : coins, owner)
+                : operation == QStringLiteral("close") ? app->agreedClose(100)
+                : app->agreed(name.constData(), collateral, coins);
+        };
+        chain().includeAtOnce = false;
+        chain().walletIsSlow = true;
+        QCOMPARE(app->start(ask()), QString());
+        QTRY_VERIFY(app->backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        app->backend->stopWaiting();
+        QCOMPARE(app->earlier(), 1);
+        QCOMPARE(app->settled(), QString());
+        // What the page would send now, had it not heard of anything new.
+        QVariantMap click = ask();
+        click[QStringLiteral("earlier")] = 1;
+        QCOMPARE(chain().accepted.size(), 0);
+        chain().wakeWallet();
+        chain().includePending();
+        QCOMPARE(chain().accepted.size(), 1);
+        chain().includeAtOnce = true;
+        if (when == 2)
+            app = std::make_unique<App>(*logos);
+        if (when != 1) {
+            app->backend->refreshProtocol();
+            QCOMPARE(app->settled(), QStringLiteral("moved"));
+        }
+        for (int press = 0; press < 3; ++press)
+            QCOMPARE(app->start(click), QStringLiteral("earlier_settled"));
+        QCOMPARE(app->settled(), QStringLiteral("moved"));
+        QVERIFY(!app->first().value(QStringLiteral("followed")).toBool());
+        QTest::qWait(60);
+        QCOMPARE(chain().accepted.size(), 1);
+        // Only once the user has seen it.
+        app->seen();
+        QCOMPARE(app->earlier(), 0);
+        QVERIFY(app->start(click) != QStringLiteral("earlier_settled"));
+    }
+    void aLaterTransactionMakesItUnclearWhichOneWentThrough()
+    {
+        App app(*logos);
+        chain().walletIsSlow = true;
+        QCOMPARE(app.start(app.agreed("mint", 0, 10)), QString());
+        QTRY_VERIFY(app.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        app.backend->stopWaiting();
+        // The wallet never sent it. The user was told that it may still come, and goes on.
+        chain().asleep.clear();
+        chain().walletIsSlow = false;
+        QCOMPARE(app.start(app.agreed("mint", 0, 10)), QString());
+        QTRY_COMPARE(app.state(), QStringLiteral("done"));
+        app.backend->refreshProtocol();
+        QCOMPARE(app.settled(), QStringLiteral("moved"));
+        QVERIFY(app.first().value(QStringLiteral("followed")).toBool());
+        QCOMPARE(chain().accepted.size(), 1);
     }
 
     // Third review, 5: included before the app could read the nonces again, so they don't
@@ -953,7 +1047,7 @@ private slots:
                     .value(QStringLiteral("mayBeIncluded")).toBool());
         chain().receiptsLag = false;
         app.backend->refreshProtocol();
-        QCOMPARE(app.earlier(), hasId ? 0 : 1);
+        QCOMPARE(app.settled(), hasId ? QStringLiteral("applied") : QString());
     }
 
     // Second review, E.
@@ -1325,11 +1419,14 @@ private slots:
         const QString own = savings();
         {
             App app(*logos);
+            // The wallet's process ended with the app, before it had sent the third step.
+            chain().beforeSend = [this] {
+                if (chain().accepted.size() == 2) chain().refuseNext = QStringLiteral("submission_unknown");
+            };
             QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
-            QTRY_COMPARE(chain().accepted.size(), 2);
-            // The wallet's process ended with it, before it had sent anything.
-            chain().duringProof = [this] { chain().refuseNext = QStringLiteral("submission_unknown"); };
             QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+            chain().beforeSend = nullptr;
+            QCOMPARE(chain().accepted.size(), 2);
         }
         const int after = int(chain().accepted.size());
         const int funded = chain().funds[own].native;

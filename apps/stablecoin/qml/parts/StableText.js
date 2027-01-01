@@ -148,6 +148,8 @@ function explain(code, reason) {
         return qsTr("Something changed since you saw this: the position, the protocol's rules or the price. Nothing was sent. Look at the new numbers, then press the button again.")
     case "earlier_transaction":
         return qsTr("An earlier transaction you stopped waiting for has been settled since: it went through, or another one took its place. Nothing new was sent. Look at the position as it is now, then press the button again.")
+    case "earlier_settled":
+        return qsTr("Nothing new was sent. A transaction you stopped waiting for isn't waiting any more. Read the notice about it first.")
     case "earlier_waiting":
         return qsTr("An earlier transaction you stopped waiting for can still go through. Nothing new was sent. Read the notice about it, then press the button again if you want to go on.")
     case "records_unread":
@@ -328,6 +330,21 @@ function objection(operation, preview) {
 function refusal(operation, result) {
     const why = clean(result.error) === "preview_changed" ? objection(operation, result.preview) : ""
     return why === "" ? explain(result.error, result.reason) : qsTr("Nothing was sent.") + " " + why
+}
+
+// What became of a transaction the user stopped waiting for.
+function settledTitle(entry) {
+    return entry.settled === "applied" ? qsTr("The transaction you stopped waiting for went through")
+        : entry.settled === "reverted" ? qsTr("The transaction you stopped waiting for was refused")
+        : entry.followed ? qsTr("One of your transactions went through")
+        : qsTr("The transaction you stopped waiting for probably went through")
+}
+function settledText(entry) {
+    return entry.settled === "applied" ? qsTr("The network has carried it out. If you do it again, it comes on top.")
+        : entry.settled === "reverted" ? qsTr("It was in a block, but the program refused it. No tokens moved, and only the network fee is gone.")
+        : (entry.followed ? qsTr("It was this one or one you sent after it, from the same account. The app can't tell which.")
+            : qsTr("The account has moved on since. The app has no receipt for it."))
+            + " " + qsTr("Compare your positions and balances before you do it again: it would come on top.")
 }
 
 function operationTitle(operation) {
