@@ -513,7 +513,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                        return private_ids->count(id.get<std::string>()) != 0;
                    });
             return is_private
-                ? submitPrivatePlan(result.value, *private_ids, payer, request, dry_run, started + READ_DEADLINE)
+                ? submitRemembered(result.value, *private_ids, payer, request, dry_run, started + READ_DEADLINE)
                 : submitPlan(result.value, program, payer, dry_run, started + READ_DEADLINE);
         }
         auto response = publicOk();
@@ -600,6 +600,37 @@ std::vector<std::uint8_t> StablecoinModuleImpl::programBinary(const std::string&
     if (binary.empty()) error = "backend_error";
     else programs_[program_id] = {version, binary};
     return binary;
+}
+
+LogosMap StablecoinModuleImpl::submitRemembered(const json& plan, const std::set<std::string>& private_ids,
+                                                const std::string& payer, const LogosMap& request, bool dry_run,
+                                                std::chrono::steady_clock::time_point deadline) {
+    const auto id = jsonString(request, "submissionId");
+    if (dry_run || id.empty()) return submitPrivatePlan(plan, private_ids, payer, request, dry_run, deadline);
+    if (submissions_.count(id) != 0) return publicError("bad_request");
+    if (submission_order_.size() >= 32) {
+        submissions_.erase(submission_order_.front());
+        submission_order_.erase(submission_order_.begin());
+    }
+    submission_order_.push_back(id);
+    submissions_[id] = {{"state", "working"}};
+    // Whoever asked may be gone when the proof is done.
+    LogosMap result = publicError("submission_unknown");
+    try {
+        result = submitPrivatePlan(plan, private_ids, payer, request, dry_run, deadline);
+    } catch (const std::exception&) {
+        // What was sent by then isn't known.
+    }
+    submissions_[id] = {{"state", "ended"}, {"result", result}};
+    return result;
+}
+
+LogosMap StablecoinModuleImpl::submissionState(const LogosMap& request) {
+    const auto known = submissions_.find(jsonString(request, "submissionId"));
+    if (known == submissions_.end()) return publicError("submission_not_found");
+    auto answer = publicOk();
+    answer.update(known->second);
+    return answer;
 }
 
 LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::string>& private_ids,
@@ -811,7 +842,7 @@ LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
         if (!plan.ok) return publicError(stablecoin_module::detail::stableFfiError(plan.error));
         const bool dry_run = input.value("dryRun", json()) == true;
         return is_private
-            ? submitPrivatePlan(plan.value, *private_ids, payer, input, dry_run, started + READ_DEADLINE)
+            ? submitRemembered(plan.value, *private_ids, payer, input, dry_run, started + READ_DEADLINE)
             : submitPlan(plan.value, "", payer, dry_run, started + READ_DEADLINE);
     });
 }

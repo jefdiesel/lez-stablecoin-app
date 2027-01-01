@@ -654,6 +654,33 @@ LOGOS_TEST(what_cannot_be_tried_out_is_not_proven) {
     LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
 }
 
+LOGOS_TEST(what_became_of_a_proof_is_known_after_nobody_waits_for_it) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request["submissionId"] = "one";
+    const auto asked = [&](const char* id) { return f.module.submissionState({{"submissionId", id}}); };
+    LOGOS_ASSERT_EQ(asked("one").at("error"), json("submission_not_found"));
+    json meanwhile;
+    f.modules.lez_core.during_proof = [&] { meanwhile = asked("one"); };
+    const auto sent = f.module.transferFunds(request);
+    LOGOS_ASSERT_EQ(meanwhile.at("state"), json("working"));
+    LOGOS_ASSERT_EQ(asked("one").at("state"), json("ended"));
+    LOGOS_ASSERT_EQ(asked("one").at("result"), json(sent));
+    // The same request can't start a second proof.
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("bad_request"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+
+    request["submissionId"] = "two";
+    f.modules.lez_core.real_send_error = "timeout";
+    f.module.transferFunds(request);
+    LOGOS_ASSERT_EQ(asked("two").at("result").at("error"), json("submission_unknown"));
+    // An estimate leaves nothing behind.
+    request["submissionId"] = "three";
+    request["dryRun"] = true;
+    f.module.transferFunds(request);
+    LOGOS_ASSERT_EQ(asked("three").at("error"), json("submission_not_found"));
+}
+
 LOGOS_TEST(nothing_is_proven_with_a_program_that_could_not_be_read) {
     PrivateFixture f;
     const LogosMap request = {{"asset", "collateral"}, {"accountId", SAVINGS}, {"feePayerId", OWNER}};

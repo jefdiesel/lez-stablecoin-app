@@ -149,6 +149,11 @@ public:
     /// Whether a transaction is pending, applied or reverted, and the fee it paid.
     LogosMap transactionStatus(const LogosMap& request);
 
+    /// What became of a private transaction that was requested with this submissionId: state is working while it is
+    /// being made, else ended with the answer it got, or the one it would have got if nobody waited for it any more.
+    /// Known until the module is started again.
+    LogosMap submissionState(const LogosMap& request);
+
 private:
     using Operation = char* (*)(const char*);
     enum class Read {
@@ -176,6 +181,10 @@ private:
     LogosMap submitPrivatePlan(nlohmann::json plan, const std::set<std::string>& private_ids,
                                const std::string& payer, const LogosMap& request, bool dry_run,
                                std::chrono::steady_clock::time_point deadline);
+    // The same, and remembers under the request's submissionId what becomes of it.
+    LogosMap submitRemembered(const nlohmann::json& plan, const std::set<std::string>& private_ids,
+                              const std::string& payer, const LogosMap& request, bool dry_run,
+                              std::chrono::steady_clock::time_point deadline);
     // The bytes of a deployed program, empty if they can't be had.
     std::vector<std::uint8_t> programBinary(const std::string& program_id, std::string& error);
     std::string sequencerEndpoint();
@@ -183,5 +192,8 @@ private:
     // By program id: the header it was loaded for, and its bytes.
     std::map<std::string, std::pair<std::string, std::vector<std::uint8_t>>> programs_;
     bool programInfoResolved_ = false;
+    // By submissionId, and in which order they came.
+    std::map<std::string, nlohmann::json> submissions_;
+    std::vector<std::string> submission_order_;
     std::string programInfoJson_;
 };

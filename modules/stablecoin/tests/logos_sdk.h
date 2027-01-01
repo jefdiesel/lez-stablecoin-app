@@ -3,6 +3,7 @@
 #include <logos_call_error.h>
 #include <nlohmann/json.hpp>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -32,6 +33,8 @@ struct TestLezCore {
     std::vector<PrivateSubmission> private_submissions;
     // What trying a private transaction out was asked with, and says.
     std::vector<PrivateSubmission> private_trials;
+    // Called while one is being proven: the module answers others meanwhile.
+    std::function<void()> during_proof;
     std::string trial =
         R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"9"}})";
     std::map<std::string, std::string> private_accounts;
@@ -96,6 +99,7 @@ struct TestLezCore {
         for (const auto& account : described) parsed.push_back(nlohmann::json::parse(account));
         (dry_run ? private_trials : private_submissions).push_back({parsed, root, message, binary.size(), nlohmann::json::parse(kind), programs,
                                        nlohmann::json::parse(fee), dry_run, timeout_ms});
+        if (!dry_run && during_proof) during_proof();
         const auto& failure = dry_run || real_send_error.empty() ? send_error : real_send_error;
         if (!failure.empty()) {
             error->code = failure;
