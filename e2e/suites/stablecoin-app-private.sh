@@ -4,7 +4,8 @@
 # public account. apps/stablecoin/tests/private.mjs clicks through it and compares each result with
 # the chain. Then a second Basecamp that knows nothing restores the wallet from its recovery phrase
 # in the app and must find the same position, and nothing it wrote may hold two neighbouring words
-# of the phrase. The phrase is a published test vector of BIP-39. The proofs are stand-ins (RISC0_DEV_MODE=1): this tests the steps, not the proving.
+# of the phrase. The phrase is a published test vector of BIP-39. The proofs are stand-ins
+# (RISC0_DEV_MODE=1): this tests the steps, not the proving.
 # How to run it, and its settings: stablecoin-app.sh.
 #
 # Programs: token twap_oracle stablecoin
@@ -23,6 +24,9 @@ export LEE_WALLET_HOME_DIR="$known"
 echo "$RESTORE_PHRASE" | wallet restore-keys --yes --depth 3 >"$log" 2>&1 \
   || { echo "the test wallet could not be made" >&2; exit 1; }
 wallet account import public --secret "$genesis" >"$log" 2>&1 || { cat "$log" >&2; exit 1; }
+# e2e/run.sh deployed a stablecoin whose key is in the other wallet, and only that key initializes
+# it. This wallet deploys one of its own.
+unset STABLECOIN_PROGRAM STABLECOIN_PROGRAM_BIN
 
 tests=private.mjs
 export PRIVATE_COLLATERAL="${PRIVATE_COLLATERAL:-900000000}" PRIVATE_MINT="${PRIVATE_MINT:-100000000}"

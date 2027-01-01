@@ -51,6 +51,10 @@ struct FakeChain {
     // The proof takes this long, and what happens at its end instead of an answer.
     std::function<void()> duringProof;
     int proofs = 0;
+    // The wallet can't try a private transaction out, and doesn't say why.
+    bool trialFails = false;
+    // What these accounts hold can't be read.
+    QStringList unreadFunds;
     // Runs before what accounts hold is read: the wallet's new ones appear.
     std::function<void()> beforeFunds;
 
@@ -363,10 +367,13 @@ struct FakeStablecoinModule {
         for (const char* key : { "fromId", "toId", "accountId", "feePayerId", "userCollateralHoldingId", "userStablecoinHoldingId" })
             hidden = hidden || chain->funds.value(word(request, key)).hidden;
         if (request.value(QStringLiteral("dryRun")).toBool()) {
+            if (chain->trialFails) return failed(QStringLiteral("wallet_submission_failed"));
+            if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
             QVariantMap result = ok(QStringLiteral("estimatedFee"), QString::number(FakeChain::FEE));
             result[QStringLiteral("setAside")] = QString::number(2 * FakeChain::FEE);
             return result;
         }
+        if (chain->trialFails) return failed(QStringLiteral("private_trial_failed"));
         if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
         if (hidden) {
             ++chain->proofs;
@@ -393,16 +400,18 @@ struct FakeStablecoinModule {
     {
         if (chain->sequencerDown) return failed(QStringLiteral("account_read_failed"));
         if (chain->beforeFunds) chain->beforeFunds();
-        QVariantList rows;
+        QVariantList rows, unread;
         if (request.contains(QStringLiteral("accountIds"))) {
-            for (const QVariant& id : request.value(QStringLiteral("accountIds")).toList())
-                rows << row(id.toString(), chain->funds.value(id.toString()));
+            for (const QVariant& id : request.value(QStringLiteral("accountIds")).toList()) {
+                if (chain->unreadFunds.contains(id.toString())) unread << id;
+                else rows << row(id.toString(), chain->funds.value(id.toString()));
+            }
         } else {
             for (auto entry = chain->funds.cbegin(); entry != chain->funds.cend(); ++entry)
                 if (entry.value().hidden) rows << row(entry.key(), entry.value());
         }
         QVariantMap result = ok(QStringLiteral("accounts"), rows);
-        result[QStringLiteral("unreadAccounts")] = QVariantList();
+        result[QStringLiteral("unreadAccounts")] = unread;
         return result;
     }
     QVariantMap positionAccount(const QVariantMap& request)

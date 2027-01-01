@@ -31,6 +31,8 @@ ColumnLayout {
     signal toTop()
 
     readonly property string waitingCollateral: backend && backend.privateFunds.waiting ? T.clean(backend.privateFunds.waiting[ownerId]) : ""
+    // Brought out for a repayment that didn't happen, on the public account made for it.
+    readonly property string waitingCoins: backend && backend.privateFunds.waitingCoins ? T.clean(backend.privateFunds.waitingCoins[ownerId]) : ""
     readonly property var standing: position ? position.standing : ({})
     readonly property var actions: position ? position.actions : ({})
     // A transaction on its way, or one nobody knows the outcome of.
@@ -121,6 +123,25 @@ ColumnLayout {
         asset: "collateral"
         ownerId: root.ownerId
         balance: root.waitingCollateral
+        backend: root.backend
+        runtime: root.runtime
+        blocked: root.busy
+        onStarted: root.toTop()
+    }
+
+    LogosNotice {
+        objectName: "stableWaitingCoins"
+        Layout.fillWidth: true
+        shown: root.position !== null && !root.busy && root.waitingCoins !== ""
+        severity: LogosNotice.Warning
+        title: qsTr("%1 stablecoins are waiting to repay this position").arg(T.amount(root.waitingCoins))
+        message: qsTr("They are on a public account the app made for it. Repaying uses them first, or you can move them back to a private account.")
+    }
+    StableHide {
+        visible: root.position !== null && !root.busy && root.waitingCoins !== ""
+        asset: "stablecoin"
+        ownerId: root.ownerId
+        balance: root.waitingCoins
         backend: root.backend
         runtime: root.runtime
         blocked: root.busy

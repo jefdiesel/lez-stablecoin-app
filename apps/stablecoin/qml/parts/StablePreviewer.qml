@@ -21,6 +21,8 @@ QtObject {
     // Of the private way: its transactions, and what goes to the position's account for fees.
     property var steps: []
     property string setAside: ""
+    // What the person sees of the price. The backend asks again before it takes much more.
+    property var agreedFee: ({})
     // The request that `preview` answers. Only that one may be submitted.
     property var answered: null
     // Set once the wallet has answered as well, whatever it said.
@@ -61,6 +63,7 @@ QtObject {
         root.tested = false
         root.steps = []
         root.setAside = ""
+        root.agreedFee = ({})
         if (root.request && root.backend && root.runtime)
             delay.restart()
         else
@@ -101,7 +104,7 @@ QtObject {
 
     // What startOperation takes: the request, and what the user saw when they agreed.
     function agreed() {
-        return Object.assign({}, root.answered, { shown: root.preview, earlier: (root.backend.earlierTransactions || []).length })
+        return Object.assign({}, root.answered, { shown: root.preview, agreedFee: root.agreedFee, earlier: (root.backend.earlierTransactions || []).length })
     }
 
     // The answer startOperation gave instead of sending, in place of the one shown.
@@ -129,6 +132,7 @@ QtObject {
                 root.steps = result.steps || []
                 root.setAside = String(result.setAside || "")
                 root.fee = String(result.estimatedFee || "")
+                root.agreedFee = T.priceOf(result)
                 if (result.status !== "ok") {
                     root.error = String(result.error || "backend_error")
                     root.reason = String(result.shortBy || "")

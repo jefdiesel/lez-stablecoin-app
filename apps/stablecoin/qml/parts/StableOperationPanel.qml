@@ -64,6 +64,8 @@ StableCard {
     readonly property string blocker: {
         if (hidden)
             return ""
+        if ((privateFunds.unsure || []).indexOf(T.clean(position.ownerId)) >= 0)
+            return T.explain("position_unsure")
         if ((operation === "deposit" || operation === "withdraw" || (closing && !T.isZero(standing.collateralAmount))) && !collateralHolding)
             return unreadHoldings !== "" ? unreadHoldings : qsTr("This wallet has no account that holds the collateral token, so there is nowhere to move it from or to.")
         if ((operation === "repay" || (closing && owes)) && !stablecoinHolding)

@@ -152,7 +152,7 @@ struct Planner {
         const QStringList only = request.value(QStringLiteral("assets")).toStringList();
         const auto asked = [&](const QString& asset) { return only.isEmpty() || only.contains(asset); };
         const QString back = account(PrivatePath::BACK), coins = account(PrivatePath::COINS);
-        if (const Amount left = held(owner, COLLATERAL); left > 0 && asked(COLLATERAL)) {
+        if (const Amount left = held(owner, COLLATERAL); left > 0 && asked(COLLATERAL) && request.value(QStringLiteral("looseCollateral"), true).toBool()) {
             holding(PrivatePath::BACK, back, COLLATERAL, true);
             transfer(QStringLiteral("unlock"), COLLATERAL, owner, back, left);
         }
@@ -320,7 +320,8 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain)
     QStringList found { CHANGE, TILL };
     if (amount(text(owner, COLLATERAL)) > 0)
         found << BACK;
-    if (amount(text(owner, STABLECOIN)) > 0)
+    // Also those on the till, which goes with the position and not with the request.
+    if (amount(text(owner, STABLECOIN)) > 0 || request.value(QStringLiteral("assets")).toStringList().contains(STABLECOIN))
         found << COINS;
     return found;
 }

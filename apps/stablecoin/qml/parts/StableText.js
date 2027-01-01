@@ -226,6 +226,20 @@ function explain(code, reason) {
     case "owner_in_use":
         return qsTr("This position was opened from public accounts, and its account can't take collateral from private ones. Use your public accounts for it.")
     case "account_not_made": return qsTr("The wallet could not create the accounts this needs. Nothing was sent.")
+    case "private_estimate_failed":
+        return qsTr("The wallet couldn't work out the fee. Most often no single private account holds enough of the network's token: one account has to hold a whole fee. Nothing was sent. Move some there on the Privacy page, or try again.")
+    case "private_trial_failed":
+        return qsTr("The wallet tried this step out and couldn't do it, so nothing was sent for it. Most often the private account that pays the fee holds too little. Move some of the network's token to private on the Privacy page, then continue.")
+    case "fee_rose":
+        return qsTr("The fee, or the number of transactions, went up since it was shown. Nothing was sent. Look at the new numbers and confirm again.")
+    case "position_is_private":
+        return qsTr("This position was opened from private accounts. Doing this from public ones would show that both are yours, so it wasn't sent. The page is being read again and then offers the private way.")
+    case "position_unsure":
+        return qsTr("The app couldn't read yet whether this position was opened from private accounts. It keeps trying, so that it doesn't show a public account of yours by mistake.")
+    case "holding_is_private":
+        return qsTr("The chosen token account belongs to a position from private accounts. Using it here would show that both are yours. Nothing was sent.")
+    case "fee_payer_private":
+        return qsTr("The chosen fee payer belongs to a position from private accounts. Paying from it would show that both are yours. Nothing was sent. Choose another fee payer in the wallet menu.")
     case "estimate_unavailable": return qsTr("The wallet couldn't work out the fee. Nothing was sent. Try again.")
     case "operation_running": return qsTr("Another action is still running.")
     case "operation_unresolved": return qsTr("The last transaction isn't settled yet. Wait until it is, or stop waiting for it first.")
@@ -330,6 +344,11 @@ function objection(operation, preview) {
 function refusal(operation, result) {
     const why = clean(result.error) === "preview_changed" ? objection(operation, result.preview) : ""
     return why === "" ? explain(result.error, result.reason) : qsTr("Nothing was sent.") + " " + why
+}
+
+// The part of an estimate that the user agrees to.
+function priceOf(estimate) {
+    return { estimatedFee: clean(estimate.estimatedFee), setAside: clean(estimate.setAside) || "0", transactions: clean(estimate.transactions) }
 }
 
 // What became of a transaction the user stopped waiting for.

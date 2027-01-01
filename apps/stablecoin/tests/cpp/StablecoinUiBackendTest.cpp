@@ -1557,6 +1557,135 @@ private slots:
         QCOMPARE(chain().accepted.size(), 0);
     }
 
+    // The owner was given money for the steps to come. A private account with too little of its
+    // own doesn't stand in the way of that.
+    void aPoorPrivateAccountDoesNotStopAPositionThatCanPayForItself()
+    {
+        const QString own = savings();
+        chain().positions[own] = { 300, 40 };
+        chain().funds[own] = { false, 200, 0, -1 };
+        chain().funds[QStringLiteral("saved")].native = 4;
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("close", 0, 40, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 40000);
+        QVERIFY(!chain().positions.contains(own));
+    }
+
+    // Collateral on the owner itself is how a position from private accounts is known.
+    void aPositionFromPrivateAccountsIsNeverTouchedFromPublicOnes()
+    {
+        App app(*logos);
+        // The page has read it as a public one before.
+        const QVariantMap request = app.agreed("mint", 0, 50);
+        chain().funds[ME].collateral = 0;
+        chain().unreadFunds << ME;
+        QCOMPARE(app.start(request), QStringLiteral("account_read_failed"));
+        chain().unreadFunds.clear();
+        QCOMPARE(app.start(request), QStringLiteral("position_is_private"));
+        QCOMPARE(chain().accepted.size(), 0);
+        // A public one goes on as before.
+        chain().funds[ME].collateral = -1;
+        app.backend->refreshProtocol();
+        QTRY_VERIFY(app.backend->privateFunds().value(QStringLiteral("owners")).toStringList().isEmpty());
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QString());
+    }
+
+    void itsAccountsPayForNothingElse()
+    {
+        chain().positions[QStringLiteral("payer")] = { 300, 40 };
+        chain().funds[QStringLiteral("payer")] = { false, 200, 0, -1 };
+        App app(*logos);
+        // The only account with money is the one of a position from private accounts.
+        QTRY_COMPARE(app.backend->property("feePayerId").toString(), QString());
+        QCOMPARE(app.start(app.agreed("mint", 0, 50)), QStringLiteral("fee_payer_required"));
+        QCOMPARE(chain().accepted.size(), 0);
+        QVariantMap request = app.agreed("deposit", 50, 0);
+        QCOMPARE(app.backend->privateFunds().value(QStringLiteral("owners")).toStringList(), QStringList { QStringLiteral("payer") });
+    }
+
+    void aFeeThatRoseIsShownBeforeAnythingIsSent()
+    {
+        const QString own = savings();
+        App app(*logos);
+        QVariantMap request = app.agreedPrivately("open", 300, 0, own);
+        const QVariantMap estimate = app.backend->estimateFee(request);
+        QVERIFY(estimate.value(QStringLiteral("setAside")).toInt() > 0);
+        const auto with = [&](const char* key, const QString& value) {
+            QVariantMap fee;
+            for (const char* name : { "estimatedFee", "setAside", "transactions" }) fee[QLatin1String(name)] = estimate.value(QLatin1String(name));
+            if (key) fee[QLatin1String(key)] = value;
+            QVariantMap asked = request;
+            asked[QStringLiteral("agreedFee")] = fee;
+            return asked;
+        };
+        QCOMPARE(app.start(with("estimatedFee", QStringLiteral("3"))), QStringLiteral("fee_rose"));
+        QCOMPARE(app.start(with("setAside", QStringLiteral("20"))), QStringLiteral("fee_rose"));
+        QCOMPARE(app.start(with("transactions", QStringLiteral("3"))), QStringLiteral("fee_rose"));
+        QCOMPARE(chain().accepted.size(), 0);
+        QCOMPARE(app.start(with(nullptr, {})), QString());
+    }
+
+    // Found out by trying, when nothing can have been sent. So it isn't an unknown outcome.
+    void aFeeThePrivateAccountCannotPayIsNotALostTransaction()
+    {
+        const QString own = savings();
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        chain().trialFails = true;
+        QTRY_COMPARE(app.state(), QStringLiteral("failed"));
+        QCOMPARE(app.error(), QStringLiteral("private_trial_failed"));
+        QCOMPARE(chain().accepted.size(), 0);
+        QCOMPARE(chain().proofs, 0);
+        chain().trialFails = false;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
+        QCOMPARE(chain().positions[own].collateral, 300);
+    }
+
+    void stablecoinsLeftOnATillAreShownAndCanGoBack()
+    {
+        const QString own = savings();
+        chain().beforeSend = [this] {
+            // The repayment itself is refused, after the stablecoins were brought there.
+            if (!chain().accepted.isEmpty() && chain().accepted.last().step == QStringLiteral("transfer")
+                && chain().accepted.last().amount == 40)
+                chain().refuseNext = QStringLiteral("wallet_submission_failed");
+        };
+        chain().positions[own] = { 300, 40 };
+        chain().funds[own] = { false, 200, 0, -1 };
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("repay", 0, 40, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 20000);
+        chain().beforeSend = nullptr;
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, false), 40);
+        app.backend->refreshProtocol();
+        QTRY_COMPARE(app.backend->privateFunds().value(QStringLiteral("waitingCoins")).toMap().value(own).toString(), QStringLiteral("40"));
+        QCOMPARE(app.start({ { QStringLiteral("operation"), QStringLiteral("hide") }, { QStringLiteral("ownerId"), own },
+                             { QStringLiteral("assets"), QStringList { QStringLiteral("stablecoin") } },
+                             { QStringLiteral("fromPrivate"), true } }), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, false), 0);
+        QCOMPARE(total(&FakeChain::Funds::stablecoin, true), 50);
+        QCOMPARE(chain().positions[own].debt, 40);
+    }
+
+    // Somebody else sends the owner one unit of collateral at every step.
+    void dustSentDuringAClosingDoesNotStopIt()
+    {
+        const QString own = savings();
+        chain().positions[own] = { 300, 40 };
+        chain().funds[own] = { false, 200, 0, -1 };
+        App app(*logos);
+        const QVariantMap request = app.agreedPrivately("close", 0, 40, own);
+        QCOMPARE(app.start(request), QString());
+        chain().beforeSend = [this, own] { ++chain().funds[own].collateral; };
+        QTRY_VERIFY_WITH_TIMEOUT(app.state() != QStringLiteral("running"), 40000);
+        QVERIFY2(app.error().isEmpty(), qPrintable(app.error()));
+        QVERIFY(!chain().positions.contains(own));
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 1000);
+        QVERIFY(chain().funds[own].collateral > 0);
+    }
+
     void lockingTheWalletTakesItsActionOffTheScreenAndOpeningBringsItBack()
     {
         chain().includeAtOnce = false;

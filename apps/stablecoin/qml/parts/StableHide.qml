@@ -54,7 +54,7 @@ ColumnLayout {
     function send() {
         root.problem = ""
         root.working = true
-        const asked = Object.assign(root.request(), { earlier: (root.backend.earlierTransactions || []).length })
+        const asked = Object.assign(root.request(), { agreedFee: T.priceOf(root.plan), earlier: (root.backend.earlierTransactions || []).length })
         root.runtime.watch(root.backend.startOperation(asked), function(result) {
             root.working = false
             root.plan = null

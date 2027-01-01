@@ -253,6 +253,29 @@ Item {
             verify(shown("stablePrivateSteps"))
             press("stableOperationSubmit")
             compare(fake.started.fromPrivate, true)
+            compare(fake.started.agreedFee.estimatedFee, "5")
+        }
+        // One read that failed must not turn it into a public one.
+        function test_a_position_that_could_not_be_read_is_not_offered_the_public_way() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { unsure: ["riskyOwner"] })
+            open()
+            press("stableManage")
+            press("stableAction_deposit")
+            verify(!shown("stableAmount") || !shown("stableOperationSubmit").enabled)
+            verify(shown("stableOperationError").message.indexOf("private accounts") > 0, shown("stableOperationError").message)
+        }
+        function test_stablecoins_left_from_a_repayment_can_go_back() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"], waitingCoins: { riskyOwner: "40" } })
+            fake.estimate = privatePlan
+            open()
+            press("stableManage")
+            verify(shown("stableWaitingCoins").title.indexOf("40") === 0, shown("stableWaitingCoins").title)
+            press("stableHide_stablecoin")
+            press("stableHide_stablecoin")
+            compare(fake.started.ownerId, "riskyOwner")
+            compare(fake.started.assets[0], "stablecoin")
+            compare(fake.started.agreedFee.setAside, "60")
+            compare(fake.started.agreedFee.transactions, "4")
         }
         function test_an_opening_that_stopped_can_go_on_or_come_back() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { unfinished: [{ ownerId: "begunOwner", operation: "open", hasPosition: false, collateralAmount: "3000", stablecoinAmount: "0" }] })

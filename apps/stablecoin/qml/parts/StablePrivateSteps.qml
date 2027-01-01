@@ -45,7 +45,7 @@ ColumnLayout {
         objectName: "stablePrivateSetAside"
         wrapMode: Text.WordWrap
         color: Theme.palette.textSecondary
-        text: qsTr("%1 of the network's token goes to the position's account to pay its fees, now and later. What is left comes back when you close.").arg(T.amount(root.setAside))
+        text: qsTr("%1 of the network's token goes to the position's account to pay its fees, now and later. Closing sends what is left back to you. A last small part stays if no private account can pay that fee.").arg(T.amount(root.setAside))
     }
 
     Repeater {

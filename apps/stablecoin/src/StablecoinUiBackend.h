@@ -116,6 +116,10 @@ private:
     // from the chain, and new accounts take the place of forgotten ones.
     void saveNote(const QString& ownerId, const QVariantMap& note);
     void forgetNote(const QString& ownerId);
+    QStringList privateSide() const;
+    void keepApart();
+    // Why this public action would show that private accounts are behind a position, or empty.
+    QString tiedToPrivate(const QVariantMap& request, const QString& feePayer);
     // Notes the accounts the request needs, making those that don't exist.
     bool prepareAccounts(QVariantMap& request, const PrivatePath::Chain& chain);
     // Everything a plan is made from, read now. An error code, or empty.
@@ -149,6 +153,9 @@ private:
     QString m_flowWallet;
     // Created for a new position but not used yet.
     QString m_unusedOwner;
+    // Of positions from private accounts, as last read; and what the wallet calls accounts.
+    QStringList m_privateOwners;
+    QMap<QString, QString> m_walletIds;
     // The last answer of feePayer().
     QString m_feePayer;
     // Refreshes are numbered as they start. What one brings is dropped if a later one has

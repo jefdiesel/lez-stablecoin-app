@@ -43,13 +43,17 @@ StableCard {
     function send() {
         root.problem = ""
         root.working = true
-        const asked = Object.assign(root.request(), { earlier: (root.backend.earlierTransactions || []).length })
+        const asked = Object.assign(root.request(), { agreedFee: T.priceOf(root.plan), earlier: (root.backend.earlierTransactions || []).length })
         root.runtime.watch(root.backend.startOperation(asked), function(result) {
             root.working = false
-            if (result.status === "ok")
+            if (result.status === "ok") {
                 root.ownerId = ""
-            else
-                root.problem = T.explain(result.error, result.shortBy)
+                return
+            }
+            // The new price, and then the button again.
+            if (T.clean(result.error) === "fee_rose")
+                root.ask(root.operation, root.ownerId)
+            root.problem = T.explain(result.error, result.shortBy)
         }, function(error) {
             root.working = false
             root.problem = String(error)
