@@ -614,6 +614,8 @@
               qt6.qtdeclarative
               qt6.qtsvg
               qt6.qtremoteobjects
+              # For comparing the app's planner with the module's, until only the module has one.
+              nlohmann_json
               libGL
               cmake
               ninja
