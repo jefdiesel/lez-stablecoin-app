@@ -113,10 +113,19 @@ export async function backend(app, expression) {
 
 export async function finish(app, kind) {
   let flow;
+  let refused = "";
+  let seen = 0;
   await app.waitFor(async () => {
     flow = await backend(app, "backend.flow");
-    if (flow.kind !== kind || flow.state === "running") throw new Error(`${flow.kind} ${flow.state}`);
+    if (flow.kind === kind && flow.state !== "running") return;
+    // Not begun, and the page goes on saying why. Just after a click it can still be the text from before.
+    for (const name of ["stableOpenError", "stableOperationError"]) {
+      const error = flow.kind === kind ? null : await shown(app, name);
+      if (error !== null) { refused = await evaluate(app, error, "message"); seen += 1; }
+    }
+    if (seen < 25) throw new Error(`${flow.kind} ${flow.state}`);
   }, { timeout: ACTION_TIMEOUT, interval: 200, description: `${kind} to finish` });
+  if (seen >= 25) throw new Error(`${kind} wasn't started: ${refused}`);
   if (flow.state !== "done") throw new Error(`${kind} failed: ${JSON.stringify(flow)}`);
   return flow;
 }
