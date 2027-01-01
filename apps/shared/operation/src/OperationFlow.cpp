@@ -253,7 +253,7 @@ void OperationFlow::submitCurrent()
     if (session != m_session)
         return;
     if (!isOk(before)) {
-        fail(QStringLiteral("account_read_failed"));
+        fail(QStringLiteral("account_read_failed"), text(before, "error"));
         return;
     }
     m_before = before.value(QStringLiteral("nonces")).toMap();

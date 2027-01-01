@@ -119,7 +119,7 @@ Rectangle {
             text: (root.clean(root.flow.blocks) === "0"
                     ? qsTr("The network is slow: it hasn't made a block since the transaction was sent.")
                     : qsTr("The network is slow: blocks have come since the transaction was sent, but it isn't in one yet."))
-                + " " + qsTr("That is not a failure. The app keeps waiting and never sends it twice.")
+                + " " + qsTr("That is not a failure. The app keeps waiting, and won't send it again by itself.")
         }
 
         Repeater {
