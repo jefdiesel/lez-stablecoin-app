@@ -330,6 +330,29 @@ Item {
             compare(fake.started.operation, "hide")
             compare(fake.started.assets[0], "collateral")
         }
+        // The numbers are read every few seconds. What somebody is looking at stays, unless it was
+        // about another account or another balance.
+        function test_a_new_reading_keeps_what_a_move_takes() {
+            const other = { id: "otherAccount", native: "0", collateral: "70", stablecoin: "" }
+            const own = { id: "openAccount", native: "0", collateral: "500", stablecoin: "" }
+            const read = function(rows) { fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: rows }); wait(50) }
+            read([own])
+            fake.estimate = { status: "ok", estimatedFee: "5", transactions: "1", proofs: "1", steps: [{ name: "back", proof: true }] }
+            open()
+            shown("stablePrivacyTab").click()
+            wait(50)
+            press("stableHide_collateral")
+            verify(shown("stablePrivateSteps") !== null || shown("stablePrivateStep") !== null)
+            read([Object.assign({}, own)])
+            verify(shown("stablePrivateSteps") !== null || shown("stablePrivateStep") !== null)
+            read([other, own])
+            compare(shown("stablePrivateSteps"), null)
+            compare(shown("stablePrivateStep"), null)
+            press("stableHide_collateral")
+            compare(fake.started, null)
+            press("stableHide_collateral")
+            compare(fake.started.ownerId, "otherAccount")
+        }
         function test_what_a_closing_leaves_in_public_is_said() {
             fake.flow = { state: "done", kind: "close", ownerId: "closedOwner", steps: [] }
             open()
@@ -962,6 +985,33 @@ Item {
             wait(50)
             press("stableFlowStop")
             compare(fake.stopped, 1)
+        }
+
+        // An old copy of a wallet sends what can never be taken, and the network doesn't say so.
+        function test_a_private_step_that_stays_out_of_the_blocks_names_the_likely_reason() {
+            fake.flow = { kind: "hide", ownerId: "riskyOwner", state: "running", error: "", reason: "", canStopWaiting: false, current: 0, blocks: "2",
+                steps: [{ name: "refund", status: "pending", transactionId: "abc" }] }
+            open()
+            compare(shown("stableFlowStuck"), null)
+            verify(shown("stableFlowStopHint").text.indexOf("a new one goes through") < 0)
+            fake.flow = Object.assign({}, fake.flow, { blocks: "3" })
+            tryVerify(function() { return shown("stableFlowStuck") !== null })
+            verify(shown("stableFlowStuck").message.indexOf("another computer") > 0)
+            verify(shown("stableFlowStopHint").text.indexOf("a new one goes through") < 0)
+            fake.flow = Object.assign({}, fake.flow, { state: "unknown", error: "inclusion_timeout", blocks: "12", canStopWaiting: true })
+            wait(50)
+            verify(shown("stableFlowStuck"))
+            compare(shown("stableFlowError"), null)
+            // Its account has moved on, so it may be in a block after all.
+            fake.flow = Object.assign({}, fake.flow, { mayBeIncluded: true })
+            wait(50)
+            compare(shown("stableFlowStuck"), null)
+            // Minting is private for a private position only.
+            fake.flow = { kind: "mint", ownerId: "riskyOwner", state: "running", error: "", current: 0, blocks: "9", steps: [{ name: "mint", status: "pending", transactionId: "abc" }] }
+            wait(50)
+            compare(shown("stableFlowStuck"), null)
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"] })
+            tryVerify(function() { return shown("stableFlowStuck") !== null })
         }
 
         // Finding 7.

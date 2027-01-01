@@ -98,6 +98,7 @@ Item {
         }
         StableFlow {
             flow: root.backend ? root.backend.flow : ({})
+            privatePosition: root.backend !== null && ((root.backend.privateFunds || {}).owners || []).indexOf(flow.ownerId) >= 0
             onDismissed: root.runtime.watch(root.backend.dismissFlow(), function() {}, function() {})
             onResumeRequested: root.closeAgain()
             onStopRequested: root.runtime.watch(root.backend.stopWaiting(), function() {}, function() {})

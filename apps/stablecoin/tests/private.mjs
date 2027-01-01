@@ -1,22 +1,24 @@
 // The private way through the app, against a local chain: money goes to private accounts, a
 // position is opened and closed from them, and everything is private again in the end.
-// Environment as for positions.mjs. PRIVATE_PART picks one part: fund, open, change or close.
+// Environment as for positions.mjs. PRIVATE_PART picks one part: looks, fund, open, change or close.
+// PRIVATE_MARGIN is how many thousandths more than the debt there must be to close at once.
 //
 // Every transaction and what the accounts held before and after are written to
 // <output>/private.json, for the table in DECISIONS.md.
 
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
-  backend, blocksPass, chainBalance, chainPosition, click, equal, evaluate, finish, openApp, output, reveal, run, shot, shown,
-  test, type, waitShown,
+  backend, blocksPass, chainBalance, chainPosition, click, equal, evaluate, finish, openApp, output, password, reveal, run, shot, shown,
+  test, type, waitShown, walletBin, walletHome,
 } from "./support.mjs";
 
 const COLLATERAL = process.env.PRIVATE_COLLATERAL || "900000000000000000000";
 const MINT = process.env.PRIVATE_MINT || "100000000000000000000";
 const PATIENCE = Number(process.env.PRIVATE_TIMEOUT || 5400000);
 const log = resolve(output, "private.json");
-const parts = (process.env.PRIVATE_PART || "fund,open,change,close").split(",");
+const parts = (process.env.PRIVATE_PART || "looks,fund,open,change,close").split(",");
 
 async function note(entry) {
   await mkdir(output, { recursive: true });
@@ -99,6 +101,36 @@ async function hide(app, id, asset, amount) {
   await done(app, "hide");
 }
 
+// Trying a move out takes a private account to move to. It is made once, not at every look.
+test("private: ten looks at a move make at most one account", async (app) => {
+  if (!parts.includes("looks")) return;
+  await openApp(app);
+  const before = await settled(app);
+  const count = () => execFileSync(walletBin, ["account", "list"], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LEE_WALLET_HOME_DIR: walletHome, LEE_WALLET_PASSWORD: password },
+  }).split("\n").filter((line) => line.includes("Private/")).length;
+  const had = count();
+  const payer = before.exposed.find((row) => row.native && row.native !== "0");
+  await tab(app, "stablePrivacyTab");
+  const row = `(function () { var p = this; while (p && p.asset === undefined) p = p.parent; return p }).call(this)`;
+  let item = null;
+  for (const match of (await app.findByProperty("objectName", "stableHide_native")).matches || [])
+    if (await evaluate(app, match.id, `(function (p) { return p.visible && p.ownerId === ${JSON.stringify(payer.id)} })(${row})`).catch(() => false) === true) item = match.id;
+  if (item === null) throw new Error("no way to move the payer's money");
+  for (let look = 0; look < 10; ++look) {
+    await evaluate(app, item, `(function (p) { p.plan = null; p.ask(); return true })(${row})`);
+    await app.waitFor(async () => {
+      const now = JSON.parse(await evaluate(app, item, `(function (p) { return JSON.stringify([p.working, p.plan !== null, p.problem]) })(${row})`));
+      if (now[0] || !now[1]) throw new Error(JSON.stringify(now));
+    }, { timeout: 120000, interval: 300, description: "the estimate" });
+  }
+  // The next press would send.
+  await evaluate(app, item, `(function (p) { p.plan = null; return true })(${row})`);
+  const has = count();
+  await note({ looks: 10, privateBefore: had, privateAfter: has });
+  equal(has, had || 1, "private accounts after ten looks");
+});
+
 test("private: money moves to private accounts", async (app) => {
   if (!parts.includes("fund")) return;
   await openApp(app);
@@ -111,7 +143,10 @@ test("private: money moves to private accounts", async (app) => {
   await hide(app, payer.id, "native", String(BigInt(payer.native) / 2n));
   await settled(app);
   await hide(app, holder.id, "collateral");
-  const after = await settled(app);
+  let after = await settled(app);
+  // What the wallet already had of the stablecoin pays the closing's extra later.
+  const coins = before.exposed.find((row) => row.stablecoin && row.stablecoin !== "0");
+  if (coins) { await hide(app, coins.id, "stablecoin"); after = await settled(app); }
   await note({ funds: after });
   equal(after.collateral, holder.collateral, "the private collateral");
 });
@@ -199,7 +234,7 @@ test("private: the position closes, and nothing stays public", async (app) => {
   // Closing costs more stablecoins than were minted. On a new chain nobody else has any, so a
   // second position brings the difference.
   const cost = BigInt((await backend(app, "backend.positions")).find((row) => row.ownerId === owner).standing.debtAmount);
-  if (BigInt(before.stablecoin) * 1000n < cost * 1050n) {
+  if (BigInt(before.stablecoin) * 1000n < cost * (1000n + BigInt(process.env.PRIVATE_MARGIN || 50))) {
     if (BigInt(before.stablecoin) < cost) {
       // Whoever closes with exactly what was minted is told why not, and how much is missing.
       await evaluate(app, await waitShown(app, "stablecoinApp"), `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);

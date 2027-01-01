@@ -39,4 +39,6 @@ look open-page
 type stableOpenCollateral 1000
 check stableOpenSubmit :: enabled === false
 check stableOpenCollateral :: (function(i) { while (i && i.hint === undefined) i = i.parent; return i !== null && i.hint.indexOf("Protocol page") > 0 })(this)
+# The numbers come a moment later and push the rest of the page down.
+check stablePreview :: visible && height > 0
 look nothing-to-lock

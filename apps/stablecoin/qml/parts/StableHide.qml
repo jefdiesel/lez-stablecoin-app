@@ -30,6 +30,8 @@ ColumnLayout {
     spacing: Theme.spacing.small
 
     onBalanceChanged: { plan = null; problem = "" }
+    // The row can become another account's. Nothing agreed or typed for the one before counts.
+    onOwnerIdChanged: { plan = null; problem = ""; amount.clear() }
 
     function request() {
         const asked = { operation: "hide", ownerId: root.ownerId, assets: [root.asset], fromPrivate: true }
@@ -40,8 +42,11 @@ ColumnLayout {
     function ask() {
         root.problem = ""
         root.working = true
+        const asked = root.ownerId + root.balance
         root.runtime.watch(root.backend.estimateFee(root.request()), function(result) {
             root.working = false
+            if (asked !== root.ownerId + root.balance)
+                return
             if (result.status === "ok")
                 root.plan = result
             else

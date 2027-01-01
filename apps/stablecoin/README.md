@@ -93,6 +93,10 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 - **The private way stops when a program is upgraded,** until this app knows the new version.
 - **One private account has to hold a whole fee.** The wallet can't add up several for it.
 - **A restore reads the whole chain, and starts over if it is interrupted.**
+- **Use a wallet in one place only.** A copy that doesn't know what another copy did makes private
+  payments that the network never takes. No money is lost, but the proof was made for nothing. The
+  app names this as a possible reason after three blocks. Use the newest copy, or set the old wallet's folder
+  aside and restore from the recovery phrase.
 - **After a restore, some accounts of a position look like any other public account:** an old
   repayment account, the account of an opening that was cut off before it held collateral, and that
   of a closed position. The app can't tell, so they can be offered for public actions.

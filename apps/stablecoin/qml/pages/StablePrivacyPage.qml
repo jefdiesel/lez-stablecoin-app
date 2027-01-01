@@ -98,10 +98,13 @@ ColumnLayout {
                 Say { text: qsTr("Anyone can see these. Moving something shows this account, the amount and the private account it goes to. Spending from that account later doesn't name it.") }
 
                 Repeater {
-                    model: root.funds.exposed || []
+                    // By number, so that a new reading doesn't make the rows anew and take away what
+                    // somebody is looking at.
+                    model: (root.funds.exposed || []).length
                     ColumnLayout {
                         id: account
-                        required property var modelData
+                        required property int index
+                        readonly property var modelData: (root.funds.exposed || [])[index] || ({})
                         Layout.fillWidth: true
                         spacing: Theme.spacing.small
 

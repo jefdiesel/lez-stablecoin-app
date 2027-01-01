@@ -34,6 +34,9 @@ Rectangle {
     // What the app does before anything is sent, while that takes long. Empty: it waits for the
     // network.
     property string workText: ""
+    // (name): why the network may never take the transaction of this step, and what helps. Empty
+    // where nothing of the kind is known. Shown once a few blocks have come without it.
+    property var stuckText: function(name) { return "" }
     // Before the objectName of every part, for tests.
     property string namePrefix: "operation"
 
@@ -66,6 +69,12 @@ Rectangle {
     // Several copies of an app can run, and only one of them sends the steps. The others see the
     // same action through its note, and can't tell what that one does next.
     readonly property bool maySendElsewhere: failed && (flow.error === "interrupted" || flow.error === "records_taken")
+
+    // A block takes what waits, unless there is too much of it or it can't be taken at all.
+    readonly property int blocksToExpect: 3
+    readonly property var currentStep: (flow.steps || [])[Number(flow.current || 0)] || ({})
+    readonly property string stuck: (running || unknown) && flow.mayBeIncluded !== true && clean(currentStep.transactionId) !== ""
+        && Number(flow.blocks || 0) >= blocksToExpect ? stuckText(clean(currentStep.name)) : ""
 
     readonly property bool stepsLeft: Number(flow.current || 0) + 1 < (flow.steps || []).length
 
@@ -191,12 +200,20 @@ Rectangle {
         LogosNotice {
             Layout.fillWidth: true
             objectName: root.namePrefix + "Error"
-            shown: root.failed || root.unknown
+            // One notice says it: why it isn't confirmed is the more useful one.
+            shown: root.failed || root.unknown && !(root.stuck !== "" && root.flow.error === "inclusion_timeout")
             severity: root.unknown || root.unread ? LogosNotice.Warning : LogosNotice.Error
             message: root.explain(root.flow.error, root.flow.reason)
                 + (root.doneCount === 0 ? "" : " " + (root.failed && !root.unread && !root.maySendElsewhere
                     ? qsTr("The steps marked done are final. The others changed nothing.")
                     : qsTr("The steps marked done are final.")))
+        }
+        LogosNotice {
+            Layout.fillWidth: true
+            objectName: root.namePrefix + "Stuck"
+            shown: root.stuck !== ""
+            severity: LogosNotice.Warning
+            message: root.stuck
         }
         LogosText {
             Layout.fillWidth: true
@@ -217,7 +234,8 @@ Rectangle {
                 + (root.flow.canStopWaiting === true ? qsTr("You can stop waiting for it.")
                     + (root.stepsLeft ? " " + qsTr("The steps after it are then not sent.") : "")
                     : qsTr("Three minutes after it was sent you can stop waiting for it."))
-                + " " + qsTr("It can still go through after that, and the app can't take it back.") + " " + root.blockedHint + " " + qsTr("If the network lost it, a new one goes through.")
+                + " " + qsTr("It can still go through after that, and the app can't take it back.") + " " + root.blockedHint
+                + (root.stuckText(root.clean(root.currentStep.name)) !== "" ? "" : " " + qsTr("If the network lost it, a new one goes through."))
         }
 
         LogosButtonRow {

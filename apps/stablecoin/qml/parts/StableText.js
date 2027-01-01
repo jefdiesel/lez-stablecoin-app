@@ -409,6 +409,25 @@ function stepTitle(name) {
     }
 }
 
+// Whether a step is a private transaction. Minting and withdrawing are, for a private position only.
+function isPrivateStep(name, privatePosition) {
+    switch (clean(name)) {
+    case "fund": case "supply": case "purse": case "back": case "settle":
+    case "sweep": case "hidecoins": case "unlock": case "refund":
+        return true
+    case "mint": case "withdraw":
+        return privatePosition === true
+    default:
+        return false
+    }
+}
+
+// A copy of a wallet that doesn't know what another copy did makes the same private accounts
+// again. The sequencer takes such a transaction and never puts it in a block, without a word.
+function stuckPrivately() {
+    return qsTr("Not confirmed after three blocks or more. If this wallet is also used on another computer, or was put back from an older copy, this payment can't go through, and trying again won't help. Your money hasn't left the wallet, and this payment cost no fee. Restore the wallet from its recovery phrase, or use the newest copy.")
+}
+
 // Never "safe": the margin is a number, and it moves.
 function statusTitle(standing) {
     switch (clean(standing.status)) {

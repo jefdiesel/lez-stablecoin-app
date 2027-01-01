@@ -483,3 +483,13 @@ Newest last. Each entry is what was decided and why.
 73. **A step waits for a node that knows the last one.** Every step of the private way is signed by
     the owner. Before the next one the app reads the owner's nonce, and until that has moved it takes
     nothing from the same node. Otherwise an old read could have a step done again.
+74. **An old copy of a wallet is named as a possible reason.** Private accounts are made from the
+    recovery phrase in a fixed order, so a copy that doesn't know what another copy did makes the same ones
+    again. The network takes such a payment, gives it an ID and never puts it in a block; neither
+    the wallet's trial run nor the node says so (LEZ 0.4.1). The app can't know it in advance: the
+    node can't be asked whether a private account was used. So for a private step that three blocks
+    came without, it says that this can be the reason, that trying again won't help then, and what
+    does. It doesn't say that it is the reason. The advice that a new transaction goes through if the
+    network lost the old one is only given for public payments. Tried with real copies on a local
+    chain: two payments of the old copy stayed out, no balance changed, and the wallet restored from
+    its phrase had everything the newest copy had and could pay.
