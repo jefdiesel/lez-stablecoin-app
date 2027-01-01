@@ -121,7 +121,14 @@ void OperationFlow::restore(const QVariantMap& record)
     m_belowSince = 0;
     m_block = 0;
     m_noReceipts = false;
+    m_working = false;
     leaveOpen(QStringLiteral("restored"));
+}
+
+void OperationFlow::remember(const QString& key, const QString& value)
+{
+    m_context[key] = value;
+    m_calls.save(m_context, record());
 }
 
 void OperationFlow::suspend()
@@ -177,7 +184,7 @@ bool OperationFlow::canStopWaiting() const
 {
     const bool open = isUnknown()
         || (isRunning() && text(m_steps.value(m_current).toMap(), "status") == QStringLiteral("pending"));
-    return open && isOver(m_sentAt, patienceMilliseconds);
+    return open && !m_working && isOver(m_sentAt, patienceMilliseconds);
 }
 
 bool OperationFlow::goesOn() const
@@ -229,6 +236,7 @@ void OperationFlow::submitCurrent()
     m_context[QStringLiteral("recordId")] = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_sentBlock = 0;
     m_noReceipts = false;
+    m_working = false;
     setStep("status", QStringLiteral("submitting"));
     emit changed();
 
@@ -320,9 +328,39 @@ void OperationFlow::readNoncesAfter()
     m_calls.save(m_context, record());
 }
 
+bool OperationFlow::resumes()
+{
+    if (!m_transactionId.isEmpty() || !m_calls.resume)
+        return false;
+    const quint64 session = m_session;
+    const QVariantMap answer = m_calls.resume(m_context);
+    if (session != m_session)
+        return true;
+    if (const QString id = text(answer, "transactionId"); !id.isEmpty()) {
+        m_transactionId = id;
+        setStep("transactionId", id);
+        m_calls.save(m_context, record());
+    } else if (const QString error = text(answer, "error"); !error.isEmpty()) {
+        fail(error, text(answer, "reason"));
+        return true;
+    }
+    const bool working = text(answer, "state") == QStringLiteral("working");
+    const bool changes = working != m_working;
+    m_working = working;
+    if (working)
+        m_timer.start(pollMilliseconds);
+    if (changes) {
+        m_error = working ? QStringLiteral("still_working") : QStringLiteral("restored");
+        emit changed();
+    }
+    return working || session != m_session;
+}
+
 void OperationFlow::poll()
 {
     const quint64 session = m_session;
+    if (resumes())
+        return;
     QVariantMap receipt;
     if (!m_transactionId.isEmpty() && !m_noReceipts) {
         receipt = m_calls.receipt(m_transactionId);

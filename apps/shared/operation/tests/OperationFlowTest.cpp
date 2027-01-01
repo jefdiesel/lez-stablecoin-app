@@ -1,6 +1,9 @@
 #include "OperationFlow.h"
+
 #include "NonceOrder.h"
 #include "OperationRecords.h"
+
+#include <memory>
 
 #include <QSignalSpy>
 #include <QtTest>
@@ -421,6 +424,51 @@ private slots:
         QTRY_COMPARE(state(flow), QStringLiteral("failed"));
         QCOMPARE(error(flow), QStringLiteral("interrupted"));
         QCOMPARE(stepStatus(flow, 0), QStringLiteral("done"));
+        QCOMPARE(sent, 0);
+    }
+
+    // Closed while its submission was still being made: whoever makes it may know.
+    void aSubmissionAnEarlierRunStartedIsTakenUp()
+    {
+        Signers signers;
+        QVariantMap answer { { QStringLiteral("state"), QStringLiteral("working") } };
+        int sent = 0;
+        const auto make = [&] {
+            OperationFlow::Calls all = calls([&](const QString& step) { ++sent; return ok(step); },
+                                             [](const QString&) { return receipt(QStringLiteral("applied")); }, &signers);
+            all.resume = [&](const QVariantMap& context) {
+                return context.value(QStringLiteral("job")).toString() == QStringLiteral("j1") ? answer : QVariantMap();
+            };
+            auto flow = std::make_unique<OperationFlow>(all);
+            flow->pollMilliseconds = 5;
+            flow->patienceMilliseconds = 0;
+            return flow;
+        };
+        QVariantMap left { { QStringLiteral("kind"), QStringLiteral("mint") }, { QStringLiteral("ownerId"), QStringLiteral("owner") },
+                           { QStringLiteral("context"), QVariantMap { { QStringLiteral("recordId"), QStringLiteral("r1") }, { QStringLiteral("job"), QStringLiteral("j1") } } },
+                           { QStringLiteral("steps"), QVariantList { QVariantMap { { QStringLiteral("name"), QStringLiteral("mint") }, { QStringLiteral("status"), QStringLiteral("submitting") } } } },
+                           { QStringLiteral("current"), 0 },
+                           { QStringLiteral("before"), QVariantMap { { QStringLiteral("owner"), QStringLiteral("7") } } } };
+        {
+            const auto flow = make();
+            flow->restore(left);
+            QTRY_COMPARE(error(*flow), QStringLiteral("still_working"));
+            QVERIFY(!flow->value().value(QStringLiteral("canStopWaiting")).toBool());
+            // Then nobody knows any more: the nonces tell.
+            answer = {};
+            QTRY_COMPARE(error(*flow), QStringLiteral("restored"));
+            QVERIFY(flow->value().value(QStringLiteral("canStopWaiting")).toBool());
+            answer = { { QStringLiteral("transactionId"), QStringLiteral("aa") } };
+            QTRY_COMPARE(state(*flow), QStringLiteral("done"));
+        }
+        {
+            const auto flow = make();
+            answer = { { QStringLiteral("error"), QStringLiteral("would_revert") } };
+            flow->restore(left);
+            QTRY_COMPARE(state(*flow), QStringLiteral("failed"));
+            QCOMPARE(error(*flow), QStringLiteral("would_revert"));
+            QVERIFY(signers.record.isEmpty());
+        }
         QCOMPARE(sent, 0);
     }
 

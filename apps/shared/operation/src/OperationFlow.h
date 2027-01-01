@@ -56,6 +56,11 @@ public:
         // step is not sent; no answer is one too (check_unanswered). With skip: true there is
         // nothing left for this step to do, and the flow goes on. May be left out.
         std::function<QVariantMap(const QString& step, const QVariantMap& context)> check = {};
+        // What became of a submission whose answer this flow didn't get, by what remember()
+        // kept in the context: { transactionId } if it was sent, { state: working } while it
+        // is still being made, { error } if it surely wasn't sent, and nothing when nobody
+        // knows. Asked while there is no transaction id. May be left out.
+        std::function<QVariantMap(const QVariantMap& context)> resume = {};
     };
 
     explicit OperationFlow(Calls calls, QObject* parent = nullptr);
@@ -66,6 +71,8 @@ public:
                const QVariantMap& context = {});
     // Goes on asking about a transaction an earlier run sent. Never sends anything.
     void restore(const QVariantMap& record);
+    // For `submit`: adds to the context and its record on disk before it answers.
+    void remember(const QString& key, const QString& value);
     // Whether restore() can use it.
     static bool isRecord(const QVariantMap& record);
     // Whether the transaction of a record can't be waiting any more, by its signers'
@@ -108,6 +115,8 @@ signals:
 private:
     void submitCurrent();
     void poll();
+    // Asks `resume`. True when there is nothing else to ask now.
+    bool resumes();
     void applied(const QString& feePaid);
     void setStep(const char* key, const QString& value);
     // The transaction can still go through: keep asking, send nothing.
@@ -158,6 +167,8 @@ private:
     // The height at the last read.
     int m_block = 0;
     bool m_noReceipts = false;
+    // It is still being made, and nothing was sent yet.
+    bool m_working = false;
     // Changes with start, restore and suspend: a call that spans one is not for us any more.
     quint64 m_session = 0;
 };
