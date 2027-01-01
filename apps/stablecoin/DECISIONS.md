@@ -320,7 +320,8 @@ Newest last. Each entry is what was decided and why.
     worked out from the chain each time, never from what was sent. An action cut off anywhere goes
     on from there, and a transaction whose fate is unknown is never sent a second time beside it.
 53. **What the transactions name.** Read from the bytes of every transaction of one position on a
-    local chain, made with stand-in proofs: the format is the same with real ones.
+    local chain, first with stand-in proofs and on 1 January 2027 with real ones: the same accounts
+    each time. Step by step: [`PRIVACY.md`](PRIVACY.md).
 
     | Step | Accounts named | Amount |
     |---|---|---|
@@ -353,6 +354,8 @@ Newest last. Each entry is what was decided and why.
     a few thousand but names the receiver beside the owner. If a private account holds enough, it
     pays instead, the owner sends everything and ends at zero, and the payer isn't named. If none
     does, the rest stays, and the page says how much, on which account, and what moving it shows.
+    With real proofs a closing paid that way cost 5,181,024 for the last step and left nothing on
+    the owner. The 3,254,139 of the other way was measured with stand-in proofs only.
 55. **No public account pays for another.** Moving collateral from a public account without the
     network's token used to be paid by the account chosen for fees, and the transaction named both.
     A private account pays now. Without one the app asks for the network's token to be moved first.

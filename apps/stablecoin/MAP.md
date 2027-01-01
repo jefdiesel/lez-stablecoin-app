@@ -64,7 +64,8 @@ actually tested is recorded in the README, not here.
 |---|---|
 | Positions *on* a private account | Out of scope on purpose. The program accepts one, but nobody else can reach it, so it could never be liquidated. The app offers public owner accounts only and says why |
 | History | An open question of the RFP, answered in [`DECISIONS.md`](DECISIONS.md) (78): an indexer, or a scan of the whole chain. The sequencer has no query by account |
-| CI, catalogue, a testnet release, usability rounds, privacy document | Standard deliverables of the RFP, not part of this version |
+| CI, catalogue, a testnet release, usability rounds | Standard deliverables of the RFP, not part of this version |
+| Privacy document | [`PRIVACY.md`](PRIVACY.md): each operation on both ways, the node, what depends on the app. The public way is described, not measured |
 
 ## The biggest gaps
 

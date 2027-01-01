@@ -12,7 +12,7 @@ arithmetic and lists the wallet's token accounts, and `token_module`, which crea
 The position itself is always on a **public** account: nobody else can reach one on a private
 account, so its debt could never be cleared. By default that account is made for the position
 alone, and paid into from private accounts and out to them. The Privacy page of the app says what
-others can see, and [`DECISIONS.md`](DECISIONS.md) (51 to 56) what that was read from.
+others can see, and [`PRIVACY.md`](PRIVACY.md) says it for every step, with what was measured.
 
 ## From private accounts
 
