@@ -202,6 +202,10 @@ QString WalletController::createWallet(const QString& configPath,
     if (creation.mnemonic.isEmpty()) {
         qWarning() << "WalletController: wallet creation failed"
                    << walletFailureCode(creation.failure);
+        if (creation.failure == WalletFailure::RestartNeeded || creation.failure == WalletFailure::RestoreRunning) {
+            m_state.syncError = walletFailureCode(creation.failure);
+            emit stateChanged();
+        }
         return {};
     }
 
@@ -451,11 +455,25 @@ QString WalletController::balance(const QString& accountId, bool isPublic)
     return {};
 }
 
+void WalletController::setReserved(const QStringList& accountIds)
+{
+    QStringList now;
+    for (const QString& id : accountIds)
+        now << id.toLower();
+    if (now == m_reserved)
+        return;
+    m_reserved = now;
+    const QString before = m_state.feePayerId;
+    selectFeePayer(m_accounts);
+    if (m_state.feePayerId != before)
+        emit stateChanged();
+}
+
 bool WalletController::setFeePayer(const QString& accountId)
 {
     const QString id = accountId.trimmed().toLower();
     for (const WalletAccount& account : m_accounts) {
-        if (account.address.toLower() != id || !canPayFees(account, m_minimumFeeBalance))
+        if (account.address.toLower() != id || !canPayFees(account, m_minimumFeeBalance) || m_reserved.contains(id))
             continue;
         QSettings(SETTINGS_ORG, m_settingsApplication).setValue(FEE_PAYER_KEY, id);
         if (m_state.feePayerId != id) {
@@ -475,7 +493,7 @@ void WalletController::selectFeePayer(const QVector<WalletAccount>& accounts)
         .value(FEE_PAYER_KEY).toString();
     const WalletAccount* best = nullptr;
     for (const WalletAccount& account : accounts) {
-        if (!canPayFees(account, m_minimumFeeBalance))
+        if (!canPayFees(account, m_minimumFeeBalance) || m_reserved.contains(account.address.toLower()))
             continue;
         if (account.address.toLower() == saved) {
             m_state.feePayerId = saved;

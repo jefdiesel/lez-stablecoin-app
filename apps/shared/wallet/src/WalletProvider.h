@@ -23,6 +23,8 @@ enum class WalletFailure {
     RestoreFailed,
     // An earlier try left the wallet open with another password; only a new start closes it.
     RestartNeeded,
+    // Another app or another running copy of it is restoring a wallet in the same place.
+    RestoreRunning,
 };
 
 QString walletFailureCode(WalletFailure failure);

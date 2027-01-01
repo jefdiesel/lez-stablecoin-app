@@ -34,6 +34,7 @@ public:
 
 private:
     bool sharedWalletIsOpen() const;
+    bool walletAnswers() const;
     WalletSnapshot loadSnapshot();
     void loadSnapshotAsync(quint64 generation,
                            SnapshotCallback callback,

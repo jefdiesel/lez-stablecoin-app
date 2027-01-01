@@ -38,6 +38,8 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("restore_failed");
     case WalletFailure::RestartNeeded:
         return QStringLiteral("restart_needed");
+    case WalletFailure::RestoreRunning:
+        return QStringLiteral("restore_running");
     }
     return QStringLiteral("wallet_unavailable");
 }

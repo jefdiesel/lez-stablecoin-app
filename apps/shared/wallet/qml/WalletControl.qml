@@ -861,7 +861,8 @@ Item {
                     if (mnemonic && mnemonic.length > 0)
                         createWalletDialog.mnemonic = mnemonic
                     else
-                        createWalletDialog.errorText = qsTr("Wallet could not be created.")
+                        createWalletDialog.errorText = ["restart_needed", "restore_running"].indexOf(createWalletDialog.restoreError) >= 0
+                            ? createWalletDialog.explainRestore(createWalletDialog.restoreError) : qsTr("Wallet could not be created.")
                 }, function(error) {
                     root.busy = false
                     createWalletDialog.errorText = qsTr("Wallet could not be created: %1").arg(error)

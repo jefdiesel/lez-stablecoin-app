@@ -404,10 +404,10 @@ struct RestoreCase {
     LogosModules modules;
     std::unique_ptr<LogosWalletProvider> provider = std::make_unique<LogosWalletProvider>(&modules);
 
-    bool write(const QString& path)
+    bool write(const QString& path, const QByteArray& text = "x")
     {
         QFile file(path);
-        return QDir().mkpath(QFileInfo(path).path()) && file.open(QIODevice::WriteOnly) && file.write("x") == 1;
+        return QDir().mkpath(QFileInfo(path).path()) && file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
     }
     WalletFailure run(const QString& phrase = PHRASE, const QString& password = QStringLiteral("secret"))
     {
@@ -566,6 +566,37 @@ void LogosWalletProviderTest::restoreStartsAgain()
     QCOMPARE(core.createAsyncCalls, 1);
     QVERIFY(!test.unfinished());
 
+    // A new wallet can't be made while the one of a failed search is open, and the mark that says
+    // it isn't whole stays.
+    RestoreCase instead;
+    auto& half = instead.modules.lez_core;
+    half.restores = { { 11, 0 } };
+    QCOMPARE(instead.run(), WalletFailure::RestoreFailed);
+    half.sequencerAddress = QStringLiteral("http://node");
+    QCOMPARE(instead.provider->createWallet(instead.paths, QStringLiteral("secret")).failure, WalletFailure::RestartNeeded);
+    QCOMPARE(half.createAsyncCalls, 1);
+    QVERIFY(instead.unfinished());
+    // Another copy of the app, with a wallet module of its own, leaves it alone too.
+    LogosModules otherModules;
+    LogosWalletProvider other(&otherModules);
+    QCOMPARE(other.createWallet(instead.paths, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
+    WalletFailure refused = WalletFailure::None;
+    other.restoreWalletAsync(instead.paths, QStringLiteral("secret"), PHRASE, [&refused](WalletFailure value) { refused = value; });
+    QTRY_COMPARE(refused, WalletFailure::RestoreRunning);
+    QCOMPARE(otherModules.lez_core.createAsyncCalls, 0);
+    // No answer doesn't mean that no wallet is open.
+    RestoreCase busy;
+    busy.modules.lez_core.silent = true;
+    QCOMPARE(busy.run(), WalletFailure::RestoreRunning);
+    QVERIFY(!busy.unfinished());
+    QCOMPARE(busy.modules.lez_core.createAsyncCalls, 0);
+    // After a new start it can be made, and then the mark goes.
+    instead.provider.reset();
+    QVERIFY(instead.write(instead.paths.storage));
+    QVERIFY(other.createWallet(instead.paths, QStringLiteral("secret")).ok());
+    QVERIFY(!instead.unfinished());
+    QCOMPARE(QFileInfo(instead.paths.storage).dir().entryList({ QStringLiteral("storage.json.unfinished-*") }).size(), 1);
+
     // After a new start what the last try left is kept beside the new wallet.
     RestoreCase later;
     later.modules.lez_core.lastSyncedBlock = 90;
@@ -590,14 +621,20 @@ void LogosWalletProviderTest::limitsBlocksPerRequest()
     QCOMPARE(written.value(QStringLiteral("seq_block_poll_max_amount")).toInt(), 7);
     QVERIFY(written.value(QStringLiteral("sequencer")).toObject().contains(QStringLiteral("sequencer_addr")));
 
+    // The command line wallet and other apps use these settings too.
+    const QByteArray own = R"({"sequencer":{"sequencer_addr":"http://mine"},"seq_block_poll_max_amount":100,"extra":1})";
     RestoreCase existing;
-    QVERIFY(existing.write(existing.paths.storage));
-    QFile file(existing.paths.config);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"({"sequencer":{"sequencer_addr":"http://mine"},"seq_block_poll_max_amount":100,"extra":1})");
-    file.close();
+    QVERIFY(existing.write(existing.paths.storage) && existing.write(existing.paths.config, own));
     existing.provider->connect(existing.paths);
-    const QJsonObject lowered = blocks(existing.paths.config);
+    QCOMPARE(QJsonDocument(blocks(existing.paths.config)), QJsonDocument::fromJson(own));
+
+    // A restore that is refused halfway has to start over, so there the number goes down.
+    RestoreCase restored;
+    QVERIFY(restored.write(restored.paths.config, own));
+    restored.modules.lez_core.lastSyncedBlock = 90;
+    restored.modules.lez_core.restores = { { 0, 1 } };
+    QCOMPARE(restored.run(), WalletFailure::None);
+    const QJsonObject lowered = blocks(restored.paths.config);
     QCOMPARE(lowered.value(QStringLiteral("seq_block_poll_max_amount")).toInt(), 7);
     QCOMPARE(lowered.value(QStringLiteral("extra")).toInt(), 1);
     QCOMPARE(lowered.value(QStringLiteral("sequencer")).toObject().value(QStringLiteral("sequencer_addr")).toString(),
@@ -1461,6 +1498,14 @@ void LogosWalletProviderTest::controllerSelectsFundedFeePayer()
     QVERIFY(!controller.setFeePayer(ACCOUNT_A));
     QVERIFY(!controller.setFeePayer(PROGRAM_ID));
     QVERIFY(controller.setFeePayer(ACCOUNT_B.toUpper()));
+    QCOMPARE(controller.state().feePayerId, ACCOUNT_B);
+
+    // One kept for something else is neither taken nor chosen, and is the payer again after.
+    controller.setReserved({ ACCOUNT_B.toUpper() });
+    QVERIFY(controller.state().feePayerId != ACCOUNT_B);
+    QVERIFY(!controller.state().feePayerId.isEmpty());
+    QVERIFY(!controller.setFeePayer(ACCOUNT_B));
+    controller.setReserved({});
     QCOMPARE(controller.state().feePayerId, ACCOUNT_B);
 
     // The choice survives a restart. A saved payer with a positive balance below

@@ -73,6 +73,9 @@ public:
     // Selects the fee payer; only a funded public wallet account is accepted.
     // The choice persists per app across restarts.
     bool setFeePayer(const QString& accountId);
+    // Accounts that never pay a fee for anything else, whatever they hold: a fee would show that
+    // they belong together with the account it is paid for.
+    void setReserved(const QStringList& accountIds);
     QString createDefaultWallet(const QString& password);
     QString createWallet(const QString& configPath,
                          const QString& storagePath,
@@ -119,5 +122,6 @@ private:
     bool m_started = false;
     QVector<WalletAccount> m_accounts;
     QStringList m_accountIdentities;
+    QStringList m_reserved;
     quint64 m_operationGeneration = 0;
 };

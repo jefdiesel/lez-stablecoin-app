@@ -8,8 +8,16 @@
 #include <QVariantList>
 
 #include <functional>
+#include <string>
 #include <utility>
 #include <vector>
+
+namespace logos {
+struct CallError {
+    std::string code;
+    bool ok() const { return code.empty(); }
+};
+}
 
 struct Timeout {
     explicit Timeout(int = 20000) { }
@@ -189,7 +197,14 @@ public:
             callback(syncResult);
     }
 
-    QString get_sequencer_addr() const { return sequencerAddress; }
+    // Busy with something long: the call ends without an answer.
+    bool silent = false;
+    QString get_sequencer_addr(logos::CallError* error = nullptr) const
+    {
+        if (silent && error)
+            error->code = "timeout";
+        return silent ? QString() : sequencerAddress;
+    }
 
     void get_sequencer_addrAsync(std::function<void(QString)> callback)
     {
