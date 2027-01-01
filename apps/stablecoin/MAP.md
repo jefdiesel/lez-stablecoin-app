@@ -46,10 +46,10 @@ actually tested is recorded in the README, not here.
 
 | # | What `stablecoin_module` already gives | What is missing | Covered |
 |---|---|---|---|
-| 01 Operations and maximums | `openPosition`, deposit, withdraw, mint, repay, close, one transaction each | Maximum withdraw and mint; open with mint as one flow; creating the stablecoin holding; the private path | **Part.** Public owner accounts only |
+| 01 Operations and maximums | `openPosition`, deposit, withdraw, mint, repay, close, one transaction each | Maximum withdraw and mint; open with mint as one flow; creating the stablecoin holding; the private path | **Yes.** From and to private accounts by default, on a public owner account made for the position |
 | 02 Repay in full and close | Repay accepts a maximum and burns at most the debt; `closePosition` for an empty position | One action for the three steps; the amount needed at inclusion; resuming after an interruption | **Yes,** as a resumable sequence, not atomically |
-| 03 List of positions | Reads one position when given its owner; health as yes or no | Finding positions; ratio and margin as numbers; the private path | **Part.** Public accounts of the open wallet |
-| 04 Recovery from seed | Nothing | All of it | **No** |
+| 03 List of positions | Reads one position when given its owner; health as yes or no | Finding positions; ratio and margin as numbers; the private path | **Yes,** for the accounts of the open wallet |
+| 04 Recovery from seed | Nothing | All of it | **Part.** The wallet is made again from its phrase in the app, and the positions are found from the chain alone. The wallet's tree doesn't take the program's address as an input, as RFP-013 asks. An interrupted search starts over |
 | 05 Protocol state | Parameters, accumulator, redemption price and rate, frozen flag; market price inside the rate quote | Annualised rate and fee; feed age while the feed is fresh; explanations | **Yes** |
 | 06 Preview | Nothing. Plans are built without telling the caller the result | Preview for each operation; price at the minimum; fee estimate; the snapshot it is for | **Part.** Redone at the click, and shown again if it changed. The fee is estimated for the first transaction of a sequence only, and not at all when that one creates the stablecoin holding |
 | 07 Projection | Current state at the clock account's time only | Projection over a horizon; time until the minimum | **Yes.** Rates constant; a falling redemption price is not counted on past its seven days |
@@ -62,17 +62,15 @@ actually tested is recorded in the README, not here.
 
 | Left out | Needs |
 |---|---|
-| Private path (01, 03) | RFP-013's design: a new public owner account for each position, funded from a private account through `lez_core`'s private transfers, with proceeds returned the same way. Needs proving time in the flow and the privacy document of deliverable 11 |
 | Positions *on* a private account | Out of scope on purpose. The program accepts one, but nobody else can reach it, so it could never be liquidated. The app offers public owner accounts only and says why |
-| Recovery from seed (04) | A fixed derivation rule for owner accounts shared by every client of the core module, and a scan with a stated gap limit. `lez_core` lists accounts the wallet already knows; it does not search the chain |
 | History | An indexer, or a local journal kept by the module. The sequencer has no query by account |
 | Liquidated position (10) | The RFP-014 programs: the liquidation record, the penalty, and the claim instruction |
 | CI, catalogue, a testnet release, usability rounds, privacy document | Standard deliverables of the RFP, not part of this version |
 
 ## The biggest gaps
 
-1. The private path is half of the RFP, and nothing for it exists in the module.
-2. Recovery from seed needs a rule all clients agree on, so it is a core module
-   decision and not a screen.
+1. No history and no liquidated position.
+2. Recovery relies on the wallet's own account tree, which every client of `lez_core` shares but
+   which doesn't know about this program.
 3. Atomic "repay and close" is not possible with the program as it is. Making it
    one transaction needs a new instruction in the program.

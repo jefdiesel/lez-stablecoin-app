@@ -9,8 +9,10 @@ arithmetic and lists the wallet's token accounts, and `token_module`, which crea
 - [`DECISIONS.md`](DECISIONS.md): why it works the way it does.
 - [`TESTNET.md`](TESTNET.md): one loan on the public testnet, with every transaction.
 
-It manages positions on **public** owner accounts only. A position on a private
-account can't be reached by anyone else, so its debt could never be cleared.
+The position itself is always on a **public** account: nobody else can reach one on a private
+account, so its debt could never be cleared. By default that account is made for the position
+alone, and paid into from private accounts and out to them. The Privacy page of the app says what
+others can see, and [`DECISIONS.md`](DECISIONS.md) (51 to 56) what that was read from.
 
 ## What it keeps on the device
 
@@ -21,10 +23,12 @@ In plain text, in the folder `Logos` of the user's configuration folder (on macO
 - in `StablecoinUI.transactions`, for each combination of wallet file, program and network, named by a hash of the three, a
   note about the transaction that isn't settled yet and about those the user stopped waiting
   for: which action, the position's account, the fee payer, the token accounts and amounts,
-  the transaction id, the signers' nonces and the time it was sent.
+  the transaction id, the signers' nonces and the time it was sent;
+- in the settings `StablecoinUI`, for a position opened from private accounts, which private
+  accounts belong to it.
 
-The amounts and accounts are public on the chain, but the note links them to this device and
-wallet. No key or password is in it. A note is removed when its transaction is settled. A
+The amounts and public accounts are on the chain anyway, but the note links them to this device and
+wallet, and a position to its private accounts. Whoever can read the folder can read that. No key or password is in it. A note is removed when its transaction is settled. A
 damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 
 ## Known limits
@@ -46,6 +50,11 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
   app doesn't guess.
 - **"If nothing changes" can be some minutes older than the rest of the page.** It is worked
   out again when the position or the protocol changes, and names its own time.
+
+- **The private way is slow.** The device proves each step that touches a private account. The app
+  has to stay open for an action, and goes on with it after a restart.
+- **The private way stops when a program is upgraded,** until this app knows the new version.
+- **A restore reads the whole chain, and starts over if it is interrupted.**
 
 ## Layout
 

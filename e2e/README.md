@@ -29,7 +29,7 @@ suite, `<program>-module`, drives a Logos core module and `lez_core` through a h
 | `token_mint_authority` | faucet claims into existing and fresh holdings, cooldown, refusals |
 | `token_mint_authority-private` | faucet claims by private claimants |
 | `stablecoin-app` | the stablecoin app in Basecamp, clicked through without a screen: open, mint, deposit, withdraw, repay, repay in full and close, the limits and one unit past them |
-| `stablecoin-app-private` | the same app from private accounts, with stand-in proofs: money goes to private accounts, a position is opened, changed and closed from them, and nothing is left on a public account |
+| `stablecoin-app-private` | the same app from private accounts, with stand-in proofs: money goes to private accounts, a position is opened, changed and closed from them, and nothing is left on a public account. A second Basecamp restores the wallet from its phrase in the app, finds the same position, and keeps no trace of the phrase |
 | `token-module` | `token_module`: create, initialize, transfer, burn, mint, the mint authority (also minting into its own holding), revocation; refusals before sending and in simulation |
 | `nft-module` | `nft_module`: create, initialize, print, transfer, burn; refusals before sending and in simulation |
 | `stablecoin-module` | `stablecoin_module`: two owners open, mint, deposit, withdraw and repay; one repays in full and closes; refusals, also while the protocol is frozen; the same position changed with `spel` |

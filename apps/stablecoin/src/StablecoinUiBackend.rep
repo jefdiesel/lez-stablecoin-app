@@ -40,6 +40,7 @@ class StablecoinUiBackend
     SLOT(void refreshBalances())
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
     SLOT(QString createNewDefault(QString password))
+    SLOT(bool restoreWallet(QString password, QString mnemonic))
     SLOT(QString createNew(QString configPath, QString storagePath, QString password))
     SLOT(bool openExisting())
     SLOT(bool openExistingWithPassword(QString password))

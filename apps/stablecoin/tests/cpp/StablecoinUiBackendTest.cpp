@@ -1425,6 +1425,29 @@ private slots:
         QCOMPARE(total(&FakeChain::Funds::collateral, false), 0);
     }
 
+    // An account that holds collateral and nothing to pay with. The wallet's public payer would
+    // be named beside it, so a private account pays, or nothing is sent.
+    void movingToPrivateIsNotPaidByAnotherPublicAccount()
+    {
+        const QString own = savings();
+        chain().funds[own] = { false, 0, 300, -1 };
+        chain().funds[QStringLiteral("payer")] = { false, 500, -1, -1 };
+        const QVariantMap request { { QStringLiteral("operation"), QStringLiteral("hide") }, { QStringLiteral("ownerId"), own },
+                                    { QStringLiteral("assets"), QStringList { QStringLiteral("collateral") } },
+                                    { QStringLiteral("fromPrivate"), true } };
+        App app(*logos);
+        chain().funds[QStringLiteral("saved")].native = 0;
+        QCOMPARE(app.start(request), QStringLiteral("private_native_none"));
+        QCOMPARE(chain().accepted.size(), 0);
+        chain().funds[QStringLiteral("saved")].native = 1000;
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 30000);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 1000);
+        QCOMPARE(chain().funds[own].collateral, 0);
+        QCOMPARE(chain().funds[QStringLiteral("payer")].native, 500);
+        QVERIFY(chain().funds[QStringLiteral("saved")].native < 1000);
+    }
+
     void whatIsShortIsSaidAndNothingIsSent()
     {
         const QString own = savings();

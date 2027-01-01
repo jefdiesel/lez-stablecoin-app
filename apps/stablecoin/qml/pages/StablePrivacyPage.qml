@@ -95,7 +95,7 @@ ColumnLayout {
                 objectName: "stablePublicFunds"
                 visible: root.known && (root.funds.exposed || []).length > 0
                 title: qsTr("In your public accounts")
-                Say { text: qsTr("Anyone can see these. Moving something names the private account it goes to, once. Spending from that account later doesn't.") }
+                Say { text: qsTr("Anyone can see these. Moving something shows this account, the amount and the private account it goes to. Spending from that account later doesn't name it.") }
 
                 Repeater {
                     model: root.funds.exposed || []
@@ -136,16 +136,16 @@ ColumnLayout {
             title: qsTr("What others can see")
             Say {
                 color: Theme.palette.text
-                text: qsTr("A position is always public: its account, collateral, debt, every change and when it was made. The private way hides whose it is, not what it is.")
+                text: qsTr("A position is always public: its account, collateral, debt, every change and when it was made. The private way leaves your other accounts out of it.")
             }
             Repeater {
                 model: [
-                    [qsTr("Hidden"), qsTr("Which private account the collateral, the stablecoins and the fees came from, and what that account holds.")],
-                    [qsTr("Visible"), qsTr("That the same amount arrived just before the position was opened. Few people use private transactions today, so equal amounts and close times can point to you.")],
-                    [qsTr("Visible"), qsTr("The new private accounts that minted stablecoins and returned collateral go to. They are used for one position only, and what you do with them later doesn't name them.")],
-                    [qsTr("Visible"), qsTr("That all transactions of one position belong together, closing included.")],
-                    [qsTr("Visible to your node"), qsTr("The network node this wallet asks sees your internet address and which public accounts you ask about. Run your own to avoid that.")],
-                    [qsTr("Not hidden"), qsTr("If a private account got its money from a public account of yours shortly before, that move is public. Wait, and move other amounts than you lock.")]
+                    [qsTr("Not shown"), qsTr("Which private accounts the collateral, the repaid stablecoins and the fees came from, and what those accounts hold.")],
+                    [qsTr("Shown"), qsTr("That all transactions of one position belong together, from opening to closing. Each names the position's account. Repaying also names a second public account made for it.")],
+                    [qsTr("Shown"), qsTr("The ID of every private account that receives something: minted stablecoins, returned collateral, unused fees. The app makes new ones for each position. Spending from them later doesn't name them.")],
+                    [qsTr("Amounts and times"), qsTr("Each amount shows when it reaches the position and when it leaves. If a public account of yours moved a similar amount to private shortly before, or receives one shortly after, people can guess that the position is yours. Few people use private transactions today, which makes the guess easier. Waiting and using other amounts helps, but doesn't rule it out.")],
+                    [qsTr("Without private money for fees"), qsTr("If no private account can pay a fee, the public account pays it itself. When a position closes that way, the unused part stays on its account, where anyone can see it. The app says how much and where. Sending it to a public account of yours shows that both are yours.")],
+                    [qsTr("Your network node"), qsTr("It sees your internet address and which accounts the wallet asks about. Running your own node avoids that.")]
                 ]
                 ColumnLayout {
                     id: line

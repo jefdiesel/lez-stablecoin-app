@@ -225,6 +225,26 @@ private slots:
         QCOMPARE(all.steps.first().request["amount"].toString(), QString("500"));
     }
 
+    // An account with nothing to pay with. Another public account isn't asked: the transaction
+    // would name both.
+    void aPrivateAccountPaysForOneThatCannot()
+    {
+        World world;
+        world.add(OWNER, false, "0", "300", {});
+        world.add("savings", true, "1000", {}, {});
+        QVariantMap request = ask("hide");
+        request["assets"] = QStringList { "collateral" };
+        request["payer"] = "savings";
+        for (const Step& step : PrivatePath::plan(request, world.accounts, world.chain).steps) {
+            QCOMPARE(step.request["feePayerId"].toString(), QString("savings"));
+            QCOMPARE(step.request["signerId"].toString(), OWNER);
+        }
+        world.add("savings", true, "9", {}, {});
+        QCOMPARE(PrivatePath::plan(request, world.accounts, world.chain).error, QString("private_native_short"));
+        world.add("savings", true, "1000", {}, {});
+        QCOMPARE(world.run(request), (QStringList { "back", "unlock" }));
+    }
+
     void lessThanItsOwnFeeIsLeftAndSaidSo()
     {
         World world;

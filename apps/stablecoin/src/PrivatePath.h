@@ -60,7 +60,7 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain);
 // close, or hide: what the account holds goes to private accounts, or only the `assets` named,
 // and of the native token no more than nativeAmount), ownerId, the amounts as for the public
 // way, maximumBurn for closing, feeEach: what the network sets aside for one proven transfer,
-// and estimatedFee: what that is likely to take. For hide a `payer` may be named, a public
+// and estimatedFee: what that is likely to take. For hide a `payer` may be named, a private
 // account that pays instead of the owner. `accounts` are the four above.
 Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& chain);
 

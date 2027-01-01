@@ -307,3 +307,77 @@ Newest last. Each entry is what was decided and why.
 50. **After an opening, a missing position is a late one.** The receipt can be there before the state
     is. The app used to say that the position no longer exists; it now says that the network
     hasn't shown it yet, and doesn't send the mint.
+51. **A private position has a public owner made for it alone.** The program accepts a position on a
+    private account, but then nobody else can name it, so its debt could never be cleared (RFP-013
+    describes the same). The owner is a fresh public account. Collateral, repayments and fees come
+    from private accounts, and go back to private ones. Every position has its own set: the owner,
+    a *till* (public, holds stablecoins on their way to a repayment), and three private accounts
+    that receive: *coins* (minted stablecoins), *back* (collateral) and *change* (unused fees).
+    None is used for a second position.
+52. **The owner signs every transaction of the private way.** So its nonce alone tells of each
+    whether it went through, and of two made at the same nonce only one can. What is left to do is
+    worked out from the chain each time, never from what was sent. An action cut off anywhere goes
+    on from there, and a transaction whose fate is unknown is never sent a second time beside it.
+53. **What the transactions name.** Read from the bytes of every transaction of one position on a
+    local chain, made with stand-in proofs: the format is the same with real ones.
+
+    | Step | Accounts named | Amount |
+    |---|---|---|
+    | Move to private (network token, collateral) | the public account, the private one that receives; the public fee payer if the account pays itself | shown |
+    | Fees and collateral to the position's account | owner | shown |
+    | Open, deposit | owner | shown |
+    | Mint | owner, *coins* | shown |
+    | Stablecoins for a repayment | owner, till | shown |
+    | Repay | owner, till | shown |
+    | Withdraw | owner, *back* | shown |
+    | Close | owner | |
+    | Unused stablecoins and fees back | owner, till, *coins*; owner, *change* | shown |
+
+    A private account that pays is in none of them. One that receives is in all of them, so several
+    withdrawals to *back* show as one receiver. Times and amounts are public, and with few private
+    transactions on the network they can be enough to guess who it is. The Privacy page says so.
+54. **A private account pays for the last step.** When the owner pays for sending its own rest, the
+    part of the fee that the network set aside and didn't use stays on it: 3,254,139 in the
+    measured closing, where sending that privately costs about 5,160,000. A public transfer costs
+    a few thousand but names the receiver beside the owner. If a private account holds enough, it
+    pays instead, the owner sends everything and ends at zero, and the payer isn't named. If none
+    does, the rest stays, and the page says how much, on which account, and what moving it shows.
+55. **No public account pays for another.** Moving collateral from a public account without the
+    network's token used to be paid by the account chosen for fees, and the transaction named both.
+    A private account pays now. Without one the app asks for the network's token to be moved first.
+56. **A private transaction runs only programs this version knows.** The device runs the program's
+    code to prove it, and gets that code from the same node that says which code is right. The
+    module therefore holds the published images of the stablecoin and the token program, and
+    refuses others. The price: if one of them is upgraded, the private way stops until the module
+    knows the new image. The public way goes on. The oracle is only read, and the clock program has
+    no published image.
+57. **Recovery is the wallet's own.** All accounts come from the recovery phrase, in the wallet's
+    tree: each layer is filled before the next, for public and private accounts apart. The app adds
+    no derivation of its own. The tree doesn't take the program's address as an input, which
+    RFP-013 asks for; that would have to come with the wallet. A restore searches 9 layers, 255
+    accounts of each kind. Accounts never used are dropped from the last one back to the first used
+    one, so gaps are kept, and so are the accounts of closed positions. If the last layer is in
+    use, it searches one deeper, up to 13.
+58. **A position is recognised without notes.** Its owner is a public account with its own holding
+    of the collateral. What the app noted on the old device (which till, which private accounts)
+    isn't on the chain in words, so after a restore these three are made anew. Nothing is lost by
+    it: an opening that was cut off shows as money on a public account that can be taken back, and
+    so do stablecoins left on an old till.
+59. **The wallet asks for 7 blocks at a time.** The sequencer refuses an answer above 10 MiB, which
+    100 blocks with proofs exceed (LEZ#1059), and a single refusal ends a restore. A block has at
+    most 1 MiB and travels as base64, so 7 always fit. The app lowers the number in the wallet's
+    settings before it opens it, and changes nothing else there.
+60. **A restore can't go on where it stopped.** `lez_core` searches in one call and starts at the
+    first block each time. The app shows how many blocks are read, marks a wallet whose restore
+    didn't finish, and doesn't open such a wallet as if it were whole. What an unfinished one left
+    is renamed, not deleted. A restore never replaces a wallet.
+61. **The phrase is kept as short as possible.** It is checked against the word list and its
+    checksum before anything is made. The field hides it unless asked, and is emptied when the
+    search starts, on a refusal and on closing. It is never written to a file, a setting or the
+    log, and a message names a wrong word by its place only. The backend overwrites its copy when
+    the search ends, fails or is given up. It needs it until then, because a deeper search asks for
+    it again. What it can't reach stays until that memory is used again: the text field's and the
+    view's own copies, those made for the local sockets between the view, the backend and
+    `lez_core`, and those inside `lez_core`. The suite `stablecoin-app-private` restores a
+    published test phrase and then looks for any two neighbouring words of it in everything that
+    Basecamp, the app and the wallet wrote.

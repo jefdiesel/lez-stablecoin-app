@@ -45,7 +45,7 @@ struct Planner {
     const QVariantMap& accounts;
     const PrivatePath::Chain& chain;
     QString owner;
-    // The owner, unless the request names another public account.
+    // The owner, unless the request names a private account.
     QString payer;
     Amount feeEach;
     PrivatePath::Plan plan;
@@ -198,9 +198,17 @@ struct Planner {
             halves += text(step.request, QStringLiteral("feePayerId")) != payer ? 0 : !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
         const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
         const Amount need = (likely == 0 ? feeEach : likely) * halves / 2 + feeEach;
-        const Amount have = held(payer, NATIVE);
+        Amount have = held(payer, NATIVE);
+        if (payer != owner)
+            for (const QVariantMap& saved : chain.savings)
+                if (text(saved, QStringLiteral("accountId")) == payer)
+                    have = amount(text(saved, NATIVE));
         if (plan.steps.isEmpty() || have >= need || !plan.error.isEmpty())
             return;
+        if (payer != owner) {
+            fail(QStringLiteral("private_native_short"), need - have);
+            return;
+        }
         const Amount best = need + feeEach * Amount(SPARE);
         const QList<QVariantMap> savings = largestFirst(NATIVE);
         const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));

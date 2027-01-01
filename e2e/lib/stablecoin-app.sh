@@ -13,7 +13,7 @@ leave() {
   local status=$?
   if [ -n "$basecamp_pid" ]; then kill_tree "$basecamp_pid"; wait "$basecamp_pid" 2>/dev/null || true; fi
   [ "$status" = 0 ] || tail -60 "$output/basecamp.log" 2>/dev/null || true
-  chmod -R u+w "$work"
+  chmod -R u+w "$work" 2>/dev/null || true
   rm -rf "$work"
   exit "$status"
 }
@@ -76,14 +76,30 @@ echo "# The app"
 export STABLECOIN_PROGRAM_ID="$stablecoin" TWAP_ORACLE_PROGRAM_ID="$twap_oracle" TOKEN_PROGRAM_ID="$token"
 STABLECOIN_SEQUENCER_RPC_URL="$(jq -r .sequencer.sequencer_addr "$LEE_WALLET_HOME_DIR/wallet_config.json")"
 export STABLECOIN_SEQUENCER_RPC_URL QML_INSPECTOR_PORT="$port"
-env XDG_CONFIG_HOME="$work/config" QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 \
-  LD_LIBRARY_PATH="$bundle/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  "$bundle/bin/LogosBasecamp" --user-dir "$user" -platform offscreen >"$output/basecamp.log" 2>&1 &
-basecamp_pid=$!
-for _ in $(seq 120); do
-  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
-  kill -0 "$basecamp_pid" 2>/dev/null || { echo "Basecamp ended before it was ready" >&2; exit 1; }
-  sleep 1
-done
-LEE_WALLET_HOME_DIR="$chain/wallet" STABLECOIN_E2E_WALLET="$(command -v wallet)" STABLECOIN_E2E_PASSWORD="${LEE_WALLET_PASSWORD:-}" \
-  STABLECOIN_E2E_OUTPUT="$output" node "$repo_root/apps/stablecoin/tests/$tests"
+# start_basecamp <folder> <wallet folder>: everything it writes goes under the first, or to its log.
+start_basecamp() {
+  mkdir -p "$1/home"
+  [ -d "$1/user" ] || cp -R "$user" "$1/user"
+  env HOME="$1/home" XDG_CONFIG_HOME="$1/config" XDG_DATA_HOME="$1/data" XDG_CACHE_HOME="$1/cache" \
+    XDG_STATE_HOME="$1/state" TMPDIR="${TMPDIR:-/tmp}" LEE_WALLET_HOME_DIR="$2" \
+    QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 LD_LIBRARY_PATH="$bundle/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$bundle/bin/LogosBasecamp" --user-dir "$1/user" -platform offscreen >>"$output/basecamp.log" 2>&1 &
+  basecamp_pid=$!
+  for _ in $(seq 120); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && return
+    kill -0 "$basecamp_pid" 2>/dev/null || { echo "Basecamp ended before it was ready" >&2; exit 1; }
+    sleep 1
+  done
+}
+stop_basecamp() {
+  kill_tree "$basecamp_pid"
+  wait "$basecamp_pid" 2>/dev/null || true
+  basecamp_pid=""
+}
+# journey <file> <wallet folder>: one of apps/stablecoin/tests, over the Basecamp that runs.
+journey() {
+  LEE_WALLET_HOME_DIR="$2" STABLECOIN_E2E_WALLET="$(command -v wallet)" STABLECOIN_E2E_PASSWORD="${LEE_WALLET_PASSWORD:-}" \
+    STABLECOIN_E2E_OUTPUT="$output" node "$repo_root/apps/stablecoin/tests/$1"
+}
+start_basecamp "$work/first" "$chain/wallet"
+journey "$tests" "$chain/wallet"

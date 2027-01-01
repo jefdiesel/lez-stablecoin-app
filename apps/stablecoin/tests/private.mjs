@@ -94,9 +94,11 @@ test("private: money moves to private accounts", async (app) => {
   await note({ funds: before });
   const holder = before.exposed.find((row) => row.collateral !== "" && row.collateral !== "0");
   const payer = before.exposed.slice().sort((a, b) => b.native.length - a.native.length || (b.native > a.native ? 1 : -1))[0];
-  await hide(app, holder.id, "collateral");
-  await settled(app);
+  // The network's token first: a private account then pays for the collateral's move, so that
+  // no transaction names both public accounts.
   await hide(app, payer.id, "native", String(BigInt(payer.native) / 2n));
+  await settled(app);
+  await hide(app, holder.id, "collateral");
   const after = await settled(app);
   await note({ funds: after });
   equal(after.collateral, holder.collateral, "the private collateral");
