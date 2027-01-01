@@ -32,7 +32,8 @@ one position belong together for anybody to see. An account that is emptied show
 it held. Matching amounts or times can give away who it is.
 
 This is what the chain shows. The network node that the wallet uses can tell more: which payment is
-being spent, and all public accounts of the wallet together. Running your own node avoids that.
+being spent, and all public accounts of the wallet together. Restoring a wallet also asks it about public
+accounts that were never used yet. Running your own node avoids that, if it is set up before the restore.
 Only this app keeps a position's accounts out of public actions. Another app that uses the same
 wallet doesn't know them and may offer them to pay a fee.
 
@@ -69,14 +70,19 @@ In plain text, in the folder `Logos` of the user's configuration folder (on macO
   hash of the three, a note about the transaction that isn't settled yet and about those the user stopped waiting
   for: which action, the position's account, the fee payer, the token accounts and amounts,
   the transaction id, the signers' nonces and the time it was sent;
-- in the settings `StablecoinUI`, for a position opened from private accounts, which private
-  accounts belong to it. Its two public accounts stay listed there after closing, so that they are never
-  used in public;
-- in the same settings, the accounts this app has used in public, and whether the wallet was restored.
+- in the settings `StablecoinUI`, whether the wallet was restored.
+
+And in the core module's own folder, in `private-positions-<hash>.json`, one file for each program
+and network:
+
+- for a position opened from private accounts, which private accounts belong to it, the amounts it was begun
+  with, and the transaction that isn't settled yet;
+- the two public accounts of each such position, also after closing, so that they are never used in public;
+- the accounts this app has used in public.
 
 The amounts and public accounts are on the chain anyway, but the note links them to this device and
 wallet, and a position to its private accounts. Whoever can read the folder can read that. No key or password is in it. A note is removed when its transaction is settled. A
-damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
+damaged file is kept, as `StablecoinUI.transactions.damaged-<time>` or with a similar ending beside the module's.
 
 ## Known limits
 

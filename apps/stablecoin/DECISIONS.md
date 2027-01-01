@@ -316,7 +316,7 @@ Newest last. Each entry is what was decided and why.
     Each is made when a step needs it: one that is never used counts as a gap in a restore (57).
     None is used for a second position.
 52. **The owner signs every transaction of the private way.** So its nonce alone tells of each
-    whether it went through, and of two made at the same nonce only one can. What is left to do is
+    whether it went through, and of two made at the same nonce only one can (82). What is left to do is
     worked out from the chain each time, never from what was sent. An action cut off anywhere goes
     on from there, and a transaction whose fate is unknown is never sent a second time beside it.
 53. **What the transactions name.** Read from the bytes of every transaction of one position on a
@@ -570,8 +570,8 @@ Newest last. Each entry is what was decided and why.
     random ones gave the same plans in both places before the app's copy was deleted.
     The module can know of a transaction that the app has no record of, sent by another app or
     before its record was lost. It isn't given up silently: for fifteen minutes the app refuses, then it
-    says so, and only a second press sends another one. Both have the same nonce, so only one goes
-    through, and the app says when it was the earlier one.
+    says so, and only a second press sends another one. It goes out
+    only with the nonce of the first (82), and the app says when it was the earlier one.
     The module's notes are a file in its own folder, one for each program and chain, so two apps on
     this device see the same. They name accounts and amounts, never a key or a phrase, and aren't
     encrypted. Whoever can read that folder learns which public accounts belong to one private position. The suite `stablecoin-module-private` goes through it
@@ -585,3 +585,14 @@ Newest last. Each entry is what was decided and why.
 81. **An amount that would be ignored is refused.** The module's private calls answer `bad_request` to
     an amount that the operation doesn't take, unless it is zero. Hiding moves all of a token, and a
     caller who asked for a part of it found all of it moved.
+82. **What is sent in place of a transaction has its nonce, or isn't sent.** Two at the same nonce can't
+    both go through. But the wallet picks the nonce when it makes the transaction, so a given-up
+    one that landed shortly before had the next nonce for its successor, and both went through: a
+    second withdrawal, or a second mint. Now the nonce of the given-up one is kept, and compared when
+    the next is planned and again right before the wallet makes it, after the trial. A gap of moments
+    stays there, because the wallet takes no expected nonce (logged for Logos). Going on with one
+    position gives up what is out for that one only.
+83. **An end that nobody saw isn't called done.** If the nonce has moved and no receipt says why, the last
+    transaction went through, failed, or was overtaken. In the middle of an action the chain shows which,
+    because the next step is worked out from it. At the end the module answers `unsure`. A closing is
+    done when the position is gone; otherwise it stays noted as begun.

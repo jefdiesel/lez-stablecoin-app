@@ -77,6 +77,7 @@ StableCard {
         steps: root.plan ? root.plan.steps : []
         money: root.plan
         proofSeconds: root.backend ? root.backend.proofSeconds : 0
+        programsKnown: !root.backend || root.backend.protocol.programsKnown !== false
     }
     LogosNotice {
         Layout.fillWidth: true

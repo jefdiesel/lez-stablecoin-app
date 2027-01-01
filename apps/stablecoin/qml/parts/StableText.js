@@ -151,9 +151,9 @@ function explain(code, reason) {
     case "earlier_elsewhere":
         return qsTr("Something was sent for this position before and has no result yet. This app has no note of it, so another app sent it or the note is gone. Nothing was sent now. Try again when fifteen minutes have passed since it was sent.")
     case "earlier_give_up":
-        return qsTr("Something was sent for this position more than fifteen minutes ago and has no result. This app has no note of it. It may still go through. Nothing was sent now. Press again to send this one anyway: the network takes only one of the two, and the app says if it was the earlier one.")
+        return qsTr("Something was sent for this position more than fifteen minutes ago and has no result. This app has no note of it. It may still go through. Nothing was sent now. Press again to send this one in its place. Right before it does, the app looks whether the earlier one went through, and then sends nothing.")
     case "earlier_went_first":
-        return qsTr("The earlier transaction for this position most likely went through after all, so this one can no longer go through and did nothing.")
+        return qsTr("The earlier transaction for this position most likely went through after all. So this one was not sent, or can no longer go through.")
             + (clean(reason) !== "" ? " " + qsTr("The earlier one is %1.").arg(breakable(clean(reason))) : "") + " " + qsTr("Check the position, then start what is left if you still want it.")
     case "earlier_settled":
         return qsTr("Nothing new was sent. A transaction you stopped waiting for isn't waiting any more. Read the notice about it first.")
@@ -200,7 +200,7 @@ function explain(code, reason) {
     case "restored":
         return qsTr("This was sent earlier, and the app has no result for it yet. It is checking what became of it, and sends nothing else until it knows.")
     case "untouched":
-        return qsTr("Most likely this was never sent. At least ten blocks have come since, and none of the accounts that sign it has sent anything. You can press \"Stop waiting\" and do it again with the same accounts: if the first one was sent after all, the network takes only one of the two.")
+        return qsTr("Most likely this was never sent. At least ten blocks have come since, and none of the accounts that sign it has sent anything. You can press \"Stop waiting\" and do it again with the same accounts. Right before it sends, the app looks whether the first one went through after all.")
     case "receipt_unavailable":
         return qsTr("This wallet runs its own sequencer, which can't be asked whether a transaction succeeded. The app can only see when it is no longer waiting.")
     case "outcome_unreadable":
@@ -330,12 +330,12 @@ function becomesPublic(name) {
     case "open": return qsTr("Public: the position and its collateral.")
     case "purse":
     case "back": return qsTr("Public: that the position's account paid for a private account. Not which one.")
-    case "mint": return qsTr("Public: the amount, and the new private account it goes to.")
+    case "mint": return qsTr("Public: the amount, and the position's private account for stablecoins it goes to, the same one each time.")
     case "till": return qsTr("Public: a second account, paid for by the position's.")
     case "settle": return qsTr("Public: the amount set ready for the repayment. Not where it came from.")
     case "repay": return qsTr("Public: the repayment.")
     case "deposit": return qsTr("Public: the added collateral.")
-    case "withdraw": return qsTr("Public: the amount, and the new private account it goes to.")
+    case "withdraw": return qsTr("Public: the amount, and the position's private account for collateral it goes to, the same one each time.")
     case "close": return qsTr("Public: that the position is closed.")
     case "claim": return qsTr("Public: the amount, and that it goes to the position's own account.")
     case "sweep":

@@ -419,6 +419,11 @@ Item {
             compare(shown("stableMoneyLeaves").full, "15")
             compare(shown("stableClaimFee"), null)
             check(app, app, 390, "a claim in two steps")
+            compare(shown("stableUnknownPrograms"), null)
+            fake.protocol = Object.assign({}, fake.protocol, { programsKnown: false })
+            tryVerify(function() { return shown("stableUnknownPrograms") !== null })
+            wait(300)
+            check(app, app, 390, "a claim with an unknown program")
             press("stableClaim")
             tryVerify(function() { return fake.started !== null })
             compare(fake.started.agreedFee.transactions, "2")
@@ -1368,7 +1373,7 @@ Item {
                 fake.flow = Object.assign({}, flow, { error: error, blocks: "10", untouched: true })
                 wait(20)
                 const said = shown("stableFlowError").message
-                verify(said.indexOf("never sent") > 0 && said.indexOf("only one of the two") > 0, said)
+                verify(said.indexOf("never sent") > 0 && said.indexOf("Right before it sends") > 0, said)
             }
             // One that is known to have been sent says what it said before.
             fake.flow = Object.assign({}, flow, { error: "inclusion_timeout", blocks: "12" })

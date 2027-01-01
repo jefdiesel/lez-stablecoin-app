@@ -27,8 +27,8 @@ Everything in this table can be read by anybody, at any time.
 | Move to private, or back from a position | the public account, the amount, and the private account that receives. If a private account pays the fee, it isn't named | |
 | Open | the owner, the money it gets for fees, the collateral | your account, its token account, the collateral, who pays the fee |
 | Add collateral | the owner, the amount | your account, its token account, the amount, who pays the fee |
-| Mint | the owner, the amount, the new private account it goes to | your account, its token account, the amount, who pays the fee |
-| Withdraw | the owner, the amount, the private account it goes to | your account, its token account, the amount, who pays the fee |
+| Mint | the owner, the amount, the position's private account for stablecoins (the same one each time) | your account, its token account, the amount, who pays the fee |
+| Withdraw | the owner, the amount, the position's private account for collateral (the same one each time) | your account, its token account, the amount, who pays the fee |
 | Repay | the owner, the till, the amount set ready and the amount repaid | your account, its token account, the amount, who pays the fee |
 | Close | the owner and the till, what goes back, and the private accounts that receive it | your account, its token accounts, who pays the fee |
 | Claim after a liquidation | the amount, and that it goes to the position's own account | the same, and who pays the fee |
@@ -36,8 +36,10 @@ Everything in this table can be read by anybody, at any time.
 
 Times are always public, and so is the fee.
 
-Never shown on the private way: which private account paid, and what it holds. One exception: an
-account that is emptied shows by the amount what it held.
+Not shown on the private way: which private account paid, and what it holds. But that a private account
+took part can be seen: such a transaction carries a proof and is much larger. And an account that is
+emptied shows by the amount what it held. That happens with Max, and when one account isn't enough and the
+next is used too.
 
 ## Measured
 
@@ -76,13 +78,19 @@ times (see below), and what the operations name on the way from public accounts.
 
 The wallet asks one network node for everything. Whoever runs that node sees more than the chain shows:
 
-- your internet address;
+- your internet address, and every transaction you send, because the wallet hands it over;
 - all your public accounts, because the wallet asks about them together, the owners of your positions among them;
+- a new owner or till before the chain shows it, because the app checks that it is unused;
+- **when you restore a wallet, all public accounts of the phrase one by one, also those never used yet.** Owners
+  and tills that the app makes later come from the same list. So this node knows them beforehand;
 - for a private payment, which earlier payment it spends. The wallet asks for the place of that
   account's state by its exact commitment, also while a fee is only worked out;
-- when you look at the app and when you are about to send something.
+- when you look at the app and when you are about to send something;
+- with RFP-014's auction app, that you look for liquidations, and the blocks it reads for that.
 
-So towards the node the private way doesn't hide that the positions are yours. Running your own node avoids this.
+So towards the node the private way doesn't hide that the positions are yours. Running your own node
+avoids this from then on. It doesn't undo what another node saw before: set it up before you restore a wallet or
+open the first position.
 
 ## What depends on the app
 
@@ -94,8 +102,19 @@ The chain doesn't enforce the following. This app does it:
 - no public account pays the fee of another one, when something is moved to private;
 - what becomes public is shown before each confirmation.
 
-The app keeps a note of which accounts belong to which position. It isn't encrypted and holds no
-keys. Whoever can read your files can read it.
+## What is kept on your device
+
+None of it is encrypted, and none of it holds keys. Whoever can read your files can read it:
+
+- the module's note of which accounts belong to which position. The owners and tills stay listed for good, also
+  after closing, so that they are never offered in public;
+- the app's list of transactions that aren't settled, with accounts, amounts and times;
+- copies of either file if it was ever damaged;
+- that the wallet was restored. After that the app asks before it uses an account it doesn't know. The mark is
+  kept with the app's settings for that wallet file: a wallet file copied to another device has none.
+
+Notes belong to one program on one network. With another network the app doesn't know the accounts
+of the first. What you copy, such as an account or a transaction ID, other programs can read from the clipboard.
 
 ## If you go around the app
 
@@ -107,6 +126,8 @@ Positions can be used from any program that uses the same wallet, such as the co
 - **You send from the owner straight to a public account of yours.** That shows that both are yours.
 - **You use the same private account to receive for two positions.** Both transactions name it, so the
   positions can be tied together.
+- **You give up on a transaction and send it again from another program.** The app and its module check
+  that the first one can't go through as well. Another program may not, and then both can.
 - **You move a sum to private and open with the same sum right after.** The app can't stop that
   either. See below.
 
@@ -121,7 +142,7 @@ None of it can be undone, and no later step of the app hides it again.
 | Equal or similar amounts: 900 moved to private, then 900 in a new position | amounts are public on both sides | says so on the Privacy page | use other amounts, move in several parts |
 | Little time between two steps | times are public | nothing. It doesn't wait on its own, because a position may be in a hurry | wait between moving to private and opening |
 | Few people use private payments | the smaller the crowd, the easier the guess | says so on the Privacy page | nothing |
-| The money for later fees is one of three amounts | the owner has to pay its own fees | gives enough for everything up to closing if it can, so most positions look alike | keep enough of the network's token private |
+| The money for later fees is mostly one of three amounts | the owner has to pay its own fees, and with little money it gets less, which hints at what the payer holds | gives enough for everything up to closing if it can, so most positions look alike | keep enough of the network's token private |
 | What is left after closing | without a private account that can pay, the rest stays on the owner | lets a private account pay if one can, else says how much stays and where | keep enough of the network's token private |
 | The node knows which accounts were asked about together | the wallet has one node | says so on the Privacy page | run your own node |
 

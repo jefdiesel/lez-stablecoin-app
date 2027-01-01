@@ -197,6 +197,7 @@ ColumnLayout {
                     steps: card.funded ? card.plan.steps : []
                     money: card.funded ? card.plan : null
                     proofSeconds: root.backend ? root.backend.proofSeconds : 0
+                    programsKnown: !root.backend || root.backend.protocol.programsKnown !== false
                 }
                 StableValue {
                     visible: !card.funded

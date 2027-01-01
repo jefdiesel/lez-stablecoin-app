@@ -175,7 +175,7 @@ LogosDialog {
                     ? qsTr("Looks further, until %1 accounts in a row were never used. It reads the whole chain again and takes several times as long as the first search. If it is cut off, you start again from your phrase.")
                         .arg(root.unusedInARow[root.searches + 1])
                     : root.restoreMode
-                    ? qsTr("Restoring downloads the whole chain. At the end of 2026 that was 1.5 GB and about 25 minutes on the public testnet, and it grows. The time left is shown after half a minute. If Basecamp is closed meanwhile, it starts over.")
+                    ? qsTr("Restoring downloads the whole chain. At the end of 2026 that was 1.5 GB and about 25 minutes on the public testnet, and it grows. The time left is shown after half a minute. If Basecamp is closed meanwhile, it starts over. The network node is asked about all public accounts of this phrase, also ones you'll only use later. For privacy, set up your own node first.")
                     : root.walletHome.length > 0
                     ? qsTr("Wallet will be stored at %1").arg(root.walletHome)
                     : qsTr("Wallet will use default storage")
