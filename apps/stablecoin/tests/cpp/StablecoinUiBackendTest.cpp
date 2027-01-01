@@ -1108,7 +1108,8 @@ private slots:
                 = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
             chain().refuseNext = QStringLiteral("submission_unknown");
             QCOMPARE(app.start(request), QString());
-            QTRY_VERIFY(!chain().refuseNext.isEmpty() || app.state() != QStringLiteral("running"));
+            QTRY_VERIFY(app.state() != QStringLiteral("running"));
+            QCOMPARE(app.state() + QLatin1Char(' ') + app.error(), QStringLiteral("unknown submission_unknown"));
         }
         // Perhaps used, so never again.
         QVERIFY(made() != other);
