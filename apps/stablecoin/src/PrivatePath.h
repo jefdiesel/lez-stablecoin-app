@@ -49,6 +49,11 @@ struct Plan {
     // not_worth_moving, or empty; and by how much.
     QString error;
     QString shortBy;
+    // Of the native token, about: what all steps take in fees, what leaves private accounts for
+    // that, and what then stays on the owner for later actions. Empty when the owner is emptied.
+    QString fees;
+    QString leaves;
+    QString stays;
     QStringList names() const;
     int proofs() const;
 };

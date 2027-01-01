@@ -501,3 +501,19 @@ Newest last. Each entry is what was decided and why.
     chain). Now 5 % is counted on top, the position's account is measured as soon as it can pay for
     itself, and it is given a tenth of a fee more than the next look asks for. A fee that rises by
     more than that during the action can still stop it.
+76. **Two gaps with fee money, closed before the first release of the private way.**
+    *What the page didn't say.* It named the amount that goes to the position, and next to it the
+    fee of one transaction out of several. Nobody could see that most of that amount isn't spent.
+    Now the page says before the button what leaves the private accounts, the fees of all
+    transactions together, and what stays with the position for later and comes back on closing.
+    An opening takes clearly more than it spends, because each later top-up would be one more
+    public payment to the position. Fees are estimated from the kind of each step, a little high.
+    *What didn't come back.* A closing that first had to be given money for its fees didn't plan to
+    return the rest: it stayed on the position's public account. Now it goes back to a private
+    account, and a closing is given only what it needs.
+    If fees rise while an action runs, the margin covers it, or the action stops before the next
+    step is proven or sent, says so, and goes on once the new numbers are confirmed. A fixed test
+    goes through 90 cases: prices up to four times as high, from each of the first five steps on, with the least an
+    action can begin with and with more. Up to a quarter more none stopped; from one and a half times the
+    price the tightest did. All went on, and after closing exactly nothing was left on the public
+    account. That test is a calculation with fees measured with stand-in proofs, not a run on a chain.

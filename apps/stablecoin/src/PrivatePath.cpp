@@ -189,13 +189,38 @@ struct Planner {
         else if (plan.steps.isEmpty() && only == QStringList { NATIVE })
             fail(QStringLiteral("not_worth_moving"));
     }
+    // What a step is likely to take, in halves of a plain proven transfer. Measured on a local
+    // chain; see DECISIONS.md.
+    static Amount halvesOf(const PrivatePath::Step& step)
+    {
+        return !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
+    }
+    // What the person is told about the money before it moves.
+    void count()
+    {
+        const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
+        const Amount each = likely == 0 ? feeEach : likely;
+        Amount fees = 0, leaves = 0, comes = 0, goes = 0;
+        for (const PrivatePath::Step& step : std::as_const(plan.steps)) {
+            const Amount fee = each * halvesOf(step) / 2;
+            fees += fee;
+            (text(step.request, QStringLiteral("feePayerId")) == owner ? goes : leaves) += fee;
+            if (step.name == QStringLiteral("fund"))
+                comes += amount(text(step.request, QStringLiteral("amount")));
+        }
+        plan.fees = text(fees);
+        plan.leaves = text(leaves + comes);
+        const QString operation = text(request, QStringLiteral("operation"));
+        const Amount has = held(owner, NATIVE) + comes;
+        if (operation != QStringLiteral("close") && operation != QStringLiteral("hide"))
+            plan.stays = text(has > goes ? has - goes : 0);
+    }
     void fund()
     {
-        // What each is likely to take, in halves of a plain proven transfer, and what the network
-        // sets aside beyond that for the last one. Measured on a local chain; see DECISIONS.md.
+        // What they are likely to take, and what the network sets aside beyond that for the last one.
         Amount halves = 0;
         for (const PrivatePath::Step& step : std::as_const(plan.steps))
-            halves += text(step.request, QStringLiteral("feePayerId")) != payer ? 0 : !step.proof ? 1 : step.name == QStringLiteral("mint") || step.name == QStringLiteral("withdraw") ? 3 : 2;
+            halves += text(step.request, QStringLiteral("feePayerId")) != payer ? 0 : halvesOf(step);
         // Private accounts pay for all of them, each checked when its step was made.
         if (halves == 0)
             return;
@@ -224,7 +249,9 @@ struct Planner {
         // The payer needs its own fee on top, and keeps another for the last step if it can. The
         // amount is public, so it is one of three and never the payer's balance less something.
         const Amount most = saved > feeEach ? saved - feeEach : 0;
-        const Amount much = best + lastFee() <= most ? best
+        // After a closing there is no later. It gets what it needs, and what isn't used comes back.
+        const bool ends = text(request, QStringLiteral("operation")) == QStringLiteral("close");
+        const Amount much = !ends && best + lastFee() <= most ? best
             : enough + feeEach * 3 - have + lastFee() <= most ? enough + feeEach * 3 - have : enough - have;
         if (much > most) {
             fail(QStringLiteral("private_native_short"), much - most);
@@ -235,6 +262,9 @@ struct Planner {
         transfer(QStringLiteral("fund"), NATIVE, source, payer, much,
                  { { QStringLiteral("feePayerId"), source } });
         plan.steps << rest;
+        // What is left of it in the end. The account held too little to plan that before.
+        if (ends && !plan.names().contains(QStringLiteral("refund")))
+            transfer(QStringLiteral("refund"), NATIVE, owner, account(PrivatePath::CHANGE), feeEach);
     }
 
     void run()
@@ -343,6 +373,8 @@ Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& 
     Planner planner { request, accounts, chain, owner, payer.isEmpty() ? owner : payer,
                       amount(text(request, QStringLiteral("feeEach"))), {} };
     planner.run();
+    if (planner.plan.error.isEmpty())
+        planner.count();
     return planner.plan;
 }
 

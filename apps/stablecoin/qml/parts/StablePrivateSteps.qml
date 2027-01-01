@@ -15,8 +15,9 @@ ColumnLayout {
 
     // [{ name, proof }] from estimateFee.
     property var steps: []
-    // What the position's account is given for fees, or empty.
-    property string setAside: ""
+    // The answer of estimateFee: what leaves private accounts of the network's token, how much of
+    // it is fees, and what stays with the position.
+    property var money: null
     // Of the last proof on this device; 0 before the first.
     property int proofSeconds: 0
 
@@ -39,13 +40,45 @@ ColumnLayout {
             : qsTr("%1 transactions. This computer has to prove %2 of them: %3 in all, plus the blocks.")
                 .arg(root.steps.length).arg(root.proofs).arg(T.proofTime(root.proofs, root.proofSeconds))
     }
+    readonly property bool funds: root.money !== null && !T.isZero(root.money.setAside)
+    readonly property bool stays: root.money !== null && !T.isZero(root.money.stays)
+
     LogosText {
         Layout.fillWidth: true
-        visible: root.setAside !== ""
-        objectName: "stablePrivateSetAside"
+        visible: root.money !== null
+        text: qsTr("The network's own token")
+        font.weight: Theme.typography.weightBold
+        wrapMode: Text.WordWrap
+    }
+    StableValue {
+        objectName: "stableMoneyLeaves"
+        visible: root.money !== null && !T.isZero(root.money.leaves)
+        label: qsTr("Leaves your private accounts, about")
+        value: root.money ? T.owed(root.money.leaves) : ""
+        full: root.money ? T.clean(root.money.leaves) : ""
+        strong: true
+    }
+    StableValue {
+        objectName: "stableMoneyFees"
+        visible: root.money !== null && T.clean(root.money.fees) !== ""
+        label: root.steps.length === 1 ? qsTr("Network fee, about") : qsTr("Network fees of all %1 transactions, about").arg(root.steps.length)
+        value: root.money ? T.owed(root.money.fees) : ""
+        full: root.money ? T.clean(root.money.fees) : ""
+    }
+    StableValue {
+        objectName: "stableMoneyStays"
+        visible: root.stays
+        label: qsTr("Stays with the position for later fees, about")
+        value: root.money ? T.amount(root.money.stays) : ""
+        full: root.money ? T.clean(root.money.stays) : ""
+    }
+    LogosText {
+        Layout.fillWidth: true
+        visible: root.stays || root.funds
+        objectName: "stableMoneyBack"
         wrapMode: Text.WordWrap
         color: Theme.palette.textSecondary
-        text: qsTr("%1 of the network's token goes to the position's account to pay its fees, now and later. Closing sends what is left back to you. A last small part stays if no private account can pay that fee.").arg(T.amount(root.setAside))
+        text: qsTr("The position pays its fees from its own account. What is left there comes back to a private account when you close the position, less the fee for moving it. If no private account can pay that fee, a last small part stays.")
     }
 
     Repeater {

@@ -226,7 +226,7 @@ ColumnLayout {
                 objectName: "stablePrivateSteps"
                 visible: previewer.steps.length > 0
                 steps: previewer.steps
-                setAside: previewer.setAside
+                money: previewer.money
                 proofSeconds: root.backend ? root.backend.proofSeconds : 0
             }
 

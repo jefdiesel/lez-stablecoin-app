@@ -20,7 +20,7 @@ QtObject {
     property bool estimating: false
     // Of the private way: its transactions, and what goes to the position's account for fees.
     property var steps: []
-    property string setAside: ""
+    property var money: null
     // What the person sees of the price. The backend asks again before it takes much more.
     property var agreedFee: ({})
     // The request that `preview` answers. Only that one may be submitted.
@@ -62,7 +62,7 @@ QtObject {
         root.estimating = false
         root.tested = false
         root.steps = []
-        root.setAside = ""
+        root.money = null
         root.agreedFee = ({})
         if (root.request && root.backend && root.runtime)
             delay.restart()
@@ -130,15 +130,15 @@ QtObject {
             root.tested = true
             if (asked.fromPrivate === true) {
                 root.steps = result.steps || []
-                root.setAside = String(result.setAside || "")
-                root.fee = String(result.estimatedFee || "")
+                root.money = result.status === "ok" ? result : null
+                root.fee = String(result.fees || result.estimatedFee || "")
                 root.agreedFee = T.priceOf(result)
                 if (result.status !== "ok") {
                     root.error = String(result.error || "backend_error")
                     root.reason = String(result.shortBy || "")
                     root.answered = null
                 } else if (root.fee !== "" && result.transactions !== "1") {
-                    root.feeNote = qsTr("The fee is for one transaction; there are %1.").arg(result.transactions)
+                    root.feeNote = qsTr("The fee is for all %1 transactions together.").arg(result.transactions)
                 }
                 return
             }

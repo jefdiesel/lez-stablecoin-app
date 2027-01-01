@@ -238,6 +238,8 @@ function explain(code, reason) {
         return qsTr("This opening has had something from your private accounts. Finish it from there, or take it back first.")
     case "fee_rose":
         return qsTr("The fee, or the number of transactions, went up since it was shown. Nothing was sent. Look at the new numbers and confirm again.")
+    case "fees_went_up":
+        return qsTr("Network fees went up while this ran, and the position's account no longer has enough for the rest. Nothing was sent for this step, and what is done stays. Continue from here: the app first shows the new numbers.")
     case "position_is_private":
         return qsTr("This position was opened from private accounts. Doing this from public ones would show that both are yours, so it wasn't sent. The page is being read again and then offers the private way.")
     case "position_unsure":

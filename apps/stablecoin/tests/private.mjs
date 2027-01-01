@@ -172,10 +172,20 @@ async function open(app, name) {
   await shot(app, `${name}-amounts`);
   await reveal(app, "stablePrivateSteps");
   await shot(app, `${name}-steps`);
+  const said = {};
+  for (const what of ["Leaves", "Fees", "Stays"]) {
+    const id = await shown(app, `stableMoney${what}`);
+    said[what] = id === null ? 0n : BigInt(await evaluate(app, id, "full"));
+  }
   await click(app, "stableOpenSubmit", 300000);
   await done(app, "open");
   await shot(app, `${name}-done`);
   const now = await settled(app);
+  // What was said about the money before the button, to a twentieth.
+  const left = BigInt(before.native) - BigInt(now.native);
+  await note({ said: Object.fromEntries(Object.entries(said).map(([what, much]) => [what, String(much)])), left: String(left) });
+  const off = left > said.Leaves ? left - said.Leaves : said.Leaves - left;
+  if (!begun && (said.Fees === 0n || off * 20n > left)) throw new Error(`said ${said.Leaves} would leave, and ${left} did`);
   await note({ funds: now, positions: await backend(app, "backend.positions") });
   if (!begun) equal(BigInt(now.stablecoin), BigInt(before.stablecoin) + BigInt(MINT), "the private stablecoins");
   const owner = now.owners.find((id) => !before.owners.includes(id)) || now.owners[0];

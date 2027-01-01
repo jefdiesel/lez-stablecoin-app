@@ -234,6 +234,30 @@ Item {
             compare(fake.started.fromPrivate, true)
             compare(fake.started.userCollateralHoldingId, undefined)
         }
+        function test_what_leaves_what_is_fees_and_what_stays_is_said_first() {
+            fake.estimate = Object.assign({}, privatePlan, { leaves: "64000", fees: "25000", stays: "39000" })
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            tryVerify(function() { return shown("stableOpenSubmit").enabled })
+            compare(shown("stableMoneyLeaves").full, "64000")
+            compare(shown("stableMoneyFees").full, "25000")
+            verify(shown("stableMoneyFees").label.indexOf("4 transactions") > 0, shown("stableMoneyFees").label)
+            compare(shown("stableMoneyStays").full, "39000")
+            verify(shown("stableMoneyBack").text.indexOf("comes back to a private account when you close") > 0)
+            // The preview says the same and not the fee of one transaction.
+            compare(shown("stablePreviewFee").after, "25,000")
+        }
+        function test_nothing_is_said_to_stay_when_nothing_does() {
+            fake.estimate = Object.assign({}, privatePlan, { setAside: "0", leaves: "0", fees: "25000", stays: "" })
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            tryVerify(function() { return shown("stableOpenSubmit").enabled })
+            compare(shown("stableMoneyLeaves"), null)
+            compare(shown("stableMoneyStays"), null)
+            compare(shown("stableMoneyBack"), null)
+        }
         function test_what_private_accounts_lack_is_said_with_its_payer() {
             fake.estimate = { status: "error", error: "private_native_short", shortBy: "12", estimatedFee: "5", transactions: "0", proofs: "0", steps: [] }
             open()

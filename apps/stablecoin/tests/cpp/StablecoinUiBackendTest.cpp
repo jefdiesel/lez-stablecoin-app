@@ -1873,6 +1873,27 @@ private slots:
         QCOMPARE(app.start(with(nullptr, {})), QString());
     }
 
+    // More money for a step that is already running takes the person's word again.
+    void feesThatRiseInBetweenStopItBeforeTheNextStep()
+    {
+        const QString own = savings();
+        chain().beforeSend = [this, own] {
+            if (chain().accepted.size() == 1) chain().funds[own].native = 15;
+        };
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("failed"), 30000);
+        QCOMPARE(app.error(), QStringLiteral("fees_went_up"));
+        const int sent = chain().accepted.size();
+        chain().beforeSend = nullptr;
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 30000);
+        QCOMPARE(chain().positions[own].collateral, 300);
+        // It went on: what had gone through wasn't sent again.
+        QCOMPARE(chain().accepted[sent].step, QStringLiteral("transfer"));
+        QCOMPARE(chain().accepted[sent].amount > 15, true);
+    }
+
     // Found out by trying, when nothing can have been sent. So it isn't an unknown outcome.
     void aFeeThePrivateAccountCannotPayIsNotALostTransaction()
     {

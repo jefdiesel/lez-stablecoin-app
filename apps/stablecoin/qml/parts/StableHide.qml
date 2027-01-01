@@ -90,7 +90,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.plan !== null
         steps: root.plan ? root.plan.steps : []
-        setAside: root.plan ? T.clean(root.plan.setAside) : ""
+        money: root.plan
         proofSeconds: root.backend ? root.backend.proofSeconds : 0
     }
     LogosNotice {

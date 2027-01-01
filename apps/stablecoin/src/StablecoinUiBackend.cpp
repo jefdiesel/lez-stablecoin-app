@@ -1657,6 +1657,9 @@ QVariantMap StablecoinUiBackend::estimatePrivately(QVariantMap request)
         steps << QVariantMap { { QStringLiteral("name"), step.name }, { QStringLiteral("proof"), step.proof } };
     if (const QString much = setAside(plan); !PrivatePath::isZero(much))
         result[QStringLiteral("setAside")] = much;
+    result[QStringLiteral("fees")] = plan.fees;
+    result[QStringLiteral("leaves")] = plan.leaves;
+    result[QStringLiteral("stays")] = plan.stays;
     result[QStringLiteral("steps")] = steps;
     return result;
 }
@@ -1685,7 +1688,9 @@ QVariantMap StablecoinUiBackend::checkPrivately(const QString& step, const QVari
         // The receipt is there, and the node that was asked can still be a block behind.
         if (tries == CHAIN_TRIES) {
             QVariantMap result = errorResult(!problem.isEmpty() ? problem
-                : !plan.error.isEmpty() ? plan.error : QStringLiteral("position_changed"));
+                : !plan.error.isEmpty() ? plan.error
+                // More money for the rest: that takes the person's word, at the new numbers.
+                : plan.names().value(0) == QStringLiteral("fund") ? QStringLiteral("fees_went_up") : QStringLiteral("position_changed"));
             result[QStringLiteral("shortBy")] = plan.shortBy;
             return result;
         }

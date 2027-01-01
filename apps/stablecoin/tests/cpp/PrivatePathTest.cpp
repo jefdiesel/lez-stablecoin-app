@@ -324,6 +324,148 @@ private slots:
         }
     }
 
+    // An account with nothing for its closing gets it, and gives back what wasn't used.
+    void aClosingThatNeedsFeesGivesTheRestBack()
+    {
+        for (const char* has : { "0", "1", "40", "200" }) {
+            World world;
+            world.add("savings", true, "1000", "0", "500");
+            world.add(OWNER, false, has, "0", {});
+            world.chain.hasPosition = true;
+            world.chain.collateral = "300";
+            world.chain.debt = "100";
+            QVariantMap request = ask("close");
+            request["maximumBurn"] = "110";
+            const QStringList steps = world.run(request);
+            QVERIFY2(steps.last() == "refund", qPrintable(steps.join(' ')));
+            QVERIFY2(word(world.all[OWNER], "native").toInt() <= 3, qPrintable(word(world.all[OWNER], "native")));
+        }
+    }
+
+    // What the person is told before it starts is what then happens, if the fees are as expected.
+    void whatIsSaidAboutTheMoneyIsWhatHappens()
+    {
+        const QMap<QString, QString> usual { { "fund", "20" }, { "keep", "10" }, { "supply", "20" }, { "open", "10" },
+            { "purse", "20" }, { "mint", "30" }, { "deposit", "10" }, { "back", "20" }, { "withdraw", "30" } };
+        World world;
+        world.costs = usual;
+        world.add("savings", true, "100000", "900", {});
+        const auto funds = [&] { return word(world.all["savings"], "native").toInt(); };
+        const auto stays = [&] { return word(world.all[OWNER], "native").toInt(); };
+        for (QVariantMap request : { ask("open", "300", "100"), ask("deposit", "100"), ask("withdraw", "50") }) {
+            request["feeEach"] = "32";
+            request["estimatedFee"] = "20";
+            const Plan plan = PrivatePath::plan(request, world.accounts, world.chain);
+            const int had = funds(), owned = stays();
+            QVERIFY(world.run(request).size() > 1);
+            QCOMPARE(plan.leaves.toInt(), had - funds());
+            QCOMPARE(plan.stays.toInt(), stays());
+            QCOMPARE(plan.fees.toInt(), had + owned - funds() - stays());
+        }
+        // Nothing is said to stay where everything is taken away.
+        QCOMPARE(PrivatePath::plan(ask("close"), world.accounts, world.chain).stays, QString());
+        // A plan that can't begin promises nothing.
+        World poor;
+        poor.add("savings", true, "1", "900", {});
+        QCOMPARE(PrivatePath::plan(ask("open", "300"), poor.accounts, poor.chain).leaves, QString());
+    }
+
+    // The price of a fee rises while an action runs. Before each step the network's refusal, or the
+    // module's, comes before anything is proven or sent if the payer can't cover what is set aside.
+    // Then the action goes on from there at the new price, and everything comes back at the end.
+    // Always the same 90 cases: nothing in them is drawn by chance.
+    void aFeeThatRisesInBetweenStrandsNothing()
+    {
+        const QMap<QString, int> measured { { "fund", 5180288 }, { "keep", 337592 }, { "supply", 5275680 }, { "open", 1317664 },
+            { "purse", 5308544 }, { "mint", 7157640 }, { "till", 340000 }, { "settle", 5293696 }, { "repay", 2285000 },
+            { "back", 5308384 }, { "unlock", 5294000 }, { "withdraw", 6792000 }, { "close", 147000 }, { "sweep", 5293000 },
+            { "hidecoins", 5294000 }, { "refund", 5181000 } };
+        int stopped = 0, through = 0;
+        QMap<QString, int> ends;
+        for (const int percent : { 100, 110, 125, 150, 200, 400 })
+            for (int rises = 1; rises < 6; ++rises) // before which step
+                for (const int room : { 0, 20'000'000, 200'000'000 }) {
+                    World world;
+                    world.add("bought", true, "0", {}, "200");
+                    QVariantMap request = ask("open", "300", "100");
+                    request["feeEach"] = "8348000";
+                    request["estimatedFee"] = "5180024";
+                    // The least it can begin with, and more.
+                    int held = 20'000'000;
+                    for (;; held += 50'000) {
+                        world.add("savings", true, QByteArray::number(held).constData(), "500", {});
+                        if (PrivatePath::plan(request, world.accounts, world.chain).error.isEmpty()) break;
+                    }
+                    world.add("savings", true, QByteArray::number(held + room).constData(), "500", {});
+                    qint64 put = held + room, paid = 0;
+                    // As the app does it: the steps are fixed at the start, and each is sent only
+                    // if it is still the next one.
+                    const auto run = [&](QVariantMap asked, int& sent) {
+                        QStringList planned = PrivatePath::plan(asked, world.accounts, world.chain).names();
+                        while (true) {
+                            const Plan now = PrivatePath::plan(asked, world.accounts, world.chain);
+                            if (!now.error.isEmpty() || planned.isEmpty()) return now.error;
+                            static const QStringList cleaning { "purse", "sweep", "refund" };
+                            const QString step = planned.takeFirst();
+                            if (now.names().value(0) != step) {
+                                if (cleaning.contains(step) && !now.names().contains(step)
+                                    && (now.steps.isEmpty() || cleaning.contains(now.names().first()))) continue;
+                                return now.names().value(0) == "fund" ? QStringLiteral("fees_went_up") : QStringLiteral("DIFFERENT ") + step + " " + now.names().join(",");
+                            }
+                            const int price = sent >= rises ? percent : 100;
+                            const Step& next = now.steps.first();
+                            const qint64 has = word(world.all[word(next.request, "feePayerId")], "native").toLongLong();
+                            const bool moves = word(next.request, "asset") == "native" && next.method == "transferFunds"
+                                && word(next.request, "fromId") == word(next.request, "feePayerId");
+                            if (has - (moves ? word(next.request, "amount").toLongLong() : 0) < (word(next.request, "feePayerId") == OWNER ? 8434163LL : 8348000LL) * price / 100)
+                                return QStringLiteral("fee_payer_short");
+                            const qint64 fee = qint64(measured.value(next.name)) * price / 100;
+                            world.costs[next.name] = QString::number(fee);
+                            world.apply(next);
+                            paid += fee;
+                            ++sent;
+                            if (QTest::currentTestFailed()) return QStringLiteral("FAILED");
+                        }
+                    };
+                    int step = 0;
+                    QString why = run(request, step);
+                    QVERIFY2(why.isEmpty() || why == "fee_payer_short" || why == "private_native_short" || why == "fees_went_up", qPrintable(why));
+                    ++ends[why.isEmpty() ? why : QStringLiteral("%1 at %2 %").arg(why).arg(percent)];
+                    why.isEmpty() ? ++through : ++stopped;
+                    // At the new price, with more money if there isn't enough; first the opening,
+                    // then the closing.
+                    request["feeEach"] = QString::number(8434163LL * percent / 100);
+                    request["estimatedFee"] = QString::number(5180024LL * percent / 100);
+                    world.add("later", true, "400000000");
+                    put += 400'000'000;
+                    const QString afterwards = run(request, step);
+                    QVERIFY2(afterwards.isEmpty(), qPrintable(afterwards));
+                    QCOMPARE(world.chain.collateral, QString("300"));
+                    QCOMPARE(world.chain.debt, QString("100"));
+                    QVariantMap closing = request;
+                    closing["operation"] = "close";
+                    closing["collateralAmount"] = "0";
+                    closing["maximumBurn"] = "100";
+                    const QString closed = run(closing, step);
+                    QVERIFY2(closed.isEmpty(), qPrintable(closed));
+                    QVERIFY(!world.chain.hasPosition);
+                    qint64 left = 0, back = 0, coins = 0;
+                    for (const QString& id : std::as_const(world.privates)) {
+                        left += word(world.all[id], "native").toLongLong();
+                        back += word(world.all[id], "collateral").toLongLong();
+                        coins += word(world.all[id], "stablecoin").toLongLong();
+                    }
+                    QCOMPARE(back, 500);
+                    QCOMPARE(coins, 200);
+                    // All but the fees, and nothing waits on the position's account.
+                    const qint64 rest = word(world.all[OWNER], "native").toLongLong();
+                    QCOMPARE(left + rest + paid, put);
+                    QCOMPARE(rest, 0);
+                }
+        QVERIFY(stopped > 0 && through > 0);
+        qInfo() << through << "went through," << stopped << "stopped before a step and went on" << ends;
+    }
+
     // The amount is public. With the payer's balance in it, it would tell that balance.
     void whatThePositionGetsForFeesDoesNotFollowWhatThePayerHolds()
     {
