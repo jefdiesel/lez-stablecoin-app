@@ -75,11 +75,15 @@ test("restore: the phrase alone finds it again", async (app) => {
 
   await type(app, "walletPhraseField", phrase);
   await click(app, "createWalletButton");
-  const restored = () => app.waitFor(async () => {
-    if ((await shown(app, "walletRestored")) !== null) return;
-    if ((await shown(app, "walletCreateError")) !== null) throw Object.assign(new Error(await said()), { fatal: true });
-    throw new Error("still searching");
-  }, { timeout: Number(process.env.RESTORE_TIMEOUT || 900000), interval: 500, description: "the restore" });
+  const restored = async () => {
+    let refused = "";
+    await app.waitFor(async () => {
+      if ((await shown(app, "walletRestored")) !== null) return;
+      if ((await shown(app, "walletCreateError")) === null) throw new Error("still searching");
+      refused = await said();
+    }, { timeout: Number(process.env.RESTORE_TIMEOUT || 900000), interval: 500, description: "the restore" });
+    if (refused !== "") throw new Error(refused);
+  };
   await restored();
   await shot(app, "restore-found");
   if (process.env.RESTORE_DEEPER) {

@@ -681,8 +681,11 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
                                          ? WalletFailure::InvalidPhrase : WalletFailure::RestoreFailed);
                 // A call that got no answer also gives 0. A wallet that was searched is synced.
                 // The chain grew while it searched, so what it read is at least what was there then.
-                if (*height <= 0)
-                    *height = m_impl->logos->lez_core.get_current_block_height() - RESTORE_BLOCKS_BEHIND;
+                if (*height <= 0) {
+                    const int now = m_impl->logos->lez_core.get_current_block_height();
+                    // A chain younger than that gap has to be read too.
+                    *height = now > 0 ? qMax(1, now - RESTORE_BLOCKS_BEHIND) : 0;
+                }
                 const int synced = m_impl->logos->lez_core.get_last_synced_block();
                 if (*height <= 0 || synced < *height)
                     return (*finish)(WalletFailure::RestoreFailed);

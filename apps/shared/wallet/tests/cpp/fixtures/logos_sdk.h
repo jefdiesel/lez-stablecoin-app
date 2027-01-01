@@ -175,9 +175,12 @@ public:
         deliver(QStringLiteral("get_last_synced_block"), std::move(callback), get_last_synced_block());
     }
 
+    // The wallet is busy for longer than a call waits.
+    bool heightUnanswered = false;
     void get_current_block_heightAsync(std::function<void(int)> callback)
     {
-        deliver(QStringLiteral("get_current_block_height"), std::move(callback), get_current_block_height());
+        deliver(QStringLiteral("get_current_block_height"), std::move(callback),
+                heightUnanswered ? 0 : get_current_block_height());
     }
 
     // The node refuses an answer with more blocks than this. 0: it never does.

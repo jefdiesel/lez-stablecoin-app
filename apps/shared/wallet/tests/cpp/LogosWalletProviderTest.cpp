@@ -22,6 +22,7 @@
 
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 #include "FakeWalletProvider.h"
@@ -504,6 +505,17 @@ void LogosWalletProviderTest::restoresWallet()
     none.modules.lez_core.lastSyncedBlock = 90;
     none.modules.lez_core.restores = { { 0, 0 } };
     QCOMPARE(none.run(), WalletFailure::RestoreFailed);
+
+    // How high the chain was at the start stays unknown: what it read is held against now.
+    for (const auto& [now, read, good] : { std::tuple(90, 90, true), std::tuple(90, 0, false), std::tuple(1000, 801, true),
+                                           std::tuple(1000, 799, false), std::tuple(0, 90, false) }) {
+        RestoreCase busy;
+        busy.modules.lez_core.heightUnanswered = true;
+        busy.modules.lez_core.currentBlockHeight = now;
+        busy.modules.lez_core.lastSyncedBlock = read;
+        busy.modules.lez_core.restores = { { 0, 3 } };
+        QCOMPARE(busy.run(), good ? WalletFailure::ReopenNeeded : WalletFailure::RestoreFailed);
+    }
 
     // Somebody misses an account, and looks deeper in the wallet that was just found.
     auto& again = test.modules.lez_core;
