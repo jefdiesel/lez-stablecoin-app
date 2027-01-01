@@ -82,6 +82,7 @@ public:
                          const QString& password);
     // Makes the wallet of a recovery phrase. The state says "restoring" until it is found, then
     // goes on like an opening, or "closed" with the reason in syncError.
+    // Without a password after a restore that found its wallet: searches that one deeper.
     bool restoreWallet(const QString& password, const QString& mnemonic);
     bool open(const QString& password = {}, bool requirePasswordCheck = false);
     void cancelSync();
@@ -120,6 +121,8 @@ private:
     bool m_paused = false;
     bool m_refreshInFlight = false;
     bool m_started = false;
+    // A restore found the wallet, and the next start opens it.
+    bool m_restored = false;
     QVector<WalletAccount> m_accounts;
     QStringList m_accountIdentities;
     QStringList m_reserved;

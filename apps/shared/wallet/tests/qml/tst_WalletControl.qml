@@ -258,7 +258,7 @@ Item {
             const dialog = findChild(fixture.control, "createWalletDialog")
             const seen = []
             for (const code of ["phrase_word:3", "phrase_length", "phrase_checksum", "restore_unfinished", "wallet_exists",
-                                "restart_needed", "restore_running", "reopen_needed", "restore_failed", "capability_unavailable", "other"]) {
+                                "restart_needed", "restore_running", "reopen_needed", "restore_failed", "capability_unavailable", "other_phrase", "other"]) {
                 const words = dialog.explainRestore(code)
                 verify(words.length > 20 && seen.indexOf(words) < 0, code)
                 seen.push(words)
@@ -287,6 +287,23 @@ Item {
             compare(findChild(dialog, "walletPhraseField").text, "")
             verify(!findChild(dialog, "walletCreateError").shown)
             verify(!findChild(dialog, "createWalletButton").visible)
+            // It says how far it looked, and looks further when asked, without a new password.
+            const reach = findChild(dialog, "walletSearchedTo")
+            verify(reach.visible && reach.text.indexOf("32 accounts in a row") > 0)
+            const deeper = findChild(dialog, "walletSearchDeeperButton")
+            for (const next of ["128", "512"]) {
+                verify(deeper.visible)
+                mouseClick(deeper)
+                verify(!found.shown && !reach.visible && !findChild(dialog, "walletPasswordField").visible)
+                findChild(dialog, "walletPhraseField").text = "a b c d e f g h i j k l"
+                mouseClick(findChild(dialog, "createWalletButton"))
+                compare(findChild(dialog, "walletPhraseField").text, "")
+                fixture.backend.syncError = "reopen_needed"
+                fixture.backend.syncStatus = "closed"
+                tryCompare(found, "shown", true)
+                verify(reach.text.indexOf(next + " accounts in a row") > 0, reach.text)
+            }
+            verify(!deeper.visible)
             dialog.close()
             tryCompare(dialog, "opened", false)
         }

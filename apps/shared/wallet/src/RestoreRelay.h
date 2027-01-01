@@ -14,7 +14,7 @@ class QTcpSocket;
 
 // Passes what a wallet reads during a restore on to its node. The wallet gives up the whole
 // search at the first request without an answer; this asks again meanwhile. It listens on
-// 127.0.0.1 only, under a path that only its wallet is told, answers only the reads that a
+// 127.0.0.1 only, under a random path that it tells its wallet alone, answers only the reads that a
 // search makes, and talks to the one node it was made for. It keeps no log: requests name
 // accounts. Blocks it reads ahead of the wallet, in memory, so that a network that is gone for
 // some minutes doesn't end the search.

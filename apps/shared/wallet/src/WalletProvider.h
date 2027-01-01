@@ -28,6 +28,7 @@ enum class WalletFailure {
     // A restore found everything. The open wallet only knows the address it was restored
     // through, so it can be used after the next start.
     ReopenNeeded,
+    OtherPhrase,
 };
 
 QString walletFailureCode(WalletFailure failure);

@@ -216,9 +216,14 @@ public:
         deliver(QStringLiteral("get_sequencer_addr"), std::move(callback), get_sequencer_addr());
     }
 
-    QVariantList list_accounts()
+    bool listUnanswered = false;
+    QVariantList list_accounts(logos::CallError* error = nullptr)
     {
         ++listCalls;
+        if (listUnanswered && error) {
+            error->code = "timeout";
+            return {};
+        }
         return accounts;
     }
 

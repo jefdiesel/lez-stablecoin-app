@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
@@ -12,12 +13,14 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QLockFile>
+#include <QMessageAuthenticationCode>
 #include <QObject>
 #include <QPointer>
 #include <QSaveFile>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtEndian>
@@ -52,6 +55,8 @@ constexpr int WALLET_FFI_INVALID_PHRASE = 17;
 constexpr unsigned RESTORE_DEPTH = 7;
 constexpr unsigned RESTORE_SECOND_DEPTH = 9;
 constexpr unsigned RESTORE_MAX_DEPTH = 13;
+// Only when nobody knows how high the chain was at the start: blocks that come during the search.
+constexpr int RESTORE_BLOCKS_BEHIND = 200;
 // The wallet asks for 100 blocks at once. The sequencer refuses an answer above 10 MiB, which
 // a stretch of private transactions reaches (LEZ#1059), and the wallet then never catches up.
 // It can't ask for fewer after a refusal, and one refusal ends a restore. A block is 1 MiB at
@@ -322,6 +327,17 @@ struct LogosWalletProvider::Impl {
     LogosModules* logos = nullptr;
     // The password of the wallet an unfinished restore left open.
     QString restorePassword;
+    // What a restore found, until this app is gone: how deep it looked, and a mark of its phrase,
+    // so that a deeper search can't turn the wallet into another one.
+    unsigned foundDepth = 0;
+    QByteArray foundSalt, foundPhrase;
+    QByteArray markOf(const QString& phrase) const
+    {
+        QByteArray text = phrase.toUtf8();
+        const QByteArray mark = QMessageAuthenticationCode::hash(text, foundSalt, QCryptographicHash::Sha256);
+        text.fill('\0');
+        return mark;
+    }
     // Held from the start of a restore until it is found, or until this app is gone: a search that
     // failed still has the wallet open.
     std::unique_ptr<QLockFile> restoreLock;
@@ -620,11 +636,14 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
         });
 
     // Searches to a depth, and one deeper if that wasn't deep enough.
-    const auto startWatch = [this, alive, storage = paths.storage, progress, watch] {
+    // As high as the chain was when the search began. A wallet that read less misses accounts.
+    const auto height = std::make_shared<int>(0);
+    const auto startWatch = [this, alive, storage = paths.storage, progress, watch, height] {
         m_impl->logos->lez_core.get_current_block_heightAsync(
-            [alive, storage, progress, watch = QPointer<QTimer>(watch)](int height) {
+            [alive, storage, progress, watch = QPointer<QTimer>(watch), known = height](int height) {
                 if (!alive || !watch || height <= 0)
                     return;
+                *known = height;
                 QObject::connect(watch, &QTimer::timeout, watch, [storage, progress, height] {
                     reportSyncProgress(progress, blocksRead(storage), quint64(height));
                 });
@@ -641,20 +660,28 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
     const auto phrase = std::make_shared<Phrase>(tidyPhrase(mnemonic));
     const auto search = std::make_shared<std::function<void(unsigned)>>();
     const std::weak_ptr<std::function<void(unsigned)>> again = search;
-    *search = [this, alive, generation, phrase, marker, finish, again](unsigned depth) {
+    *search = [this, alive, generation, phrase, marker, finish, again, height](unsigned depth) {
         const auto keep = again.lock();
         m_impl->logos->lez_core.restore_storageAsync(phrase->text, depth,
-            [this, alive, generation, marker, finish, keep, depth](int result) {
+            [this, alive, generation, phrase, marker, finish, keep, height, depth](int result) {
                 if (!alive || generation != m_generation)
                     return;
                 if (result != WALLET_FFI_SUCCESS)
                     return (*finish)(result == WALLET_FFI_INVALID_PHRASE
                                          ? WalletFailure::InvalidPhrase : WalletFailure::RestoreFailed);
                 // A call that got no answer also gives 0. A wallet that was searched is synced.
-                if (m_impl->logos->lez_core.get_last_synced_block() <= 0)
+                // The chain grew while it searched, so what it read is at least what was there then.
+                if (*height <= 0)
+                    *height = m_impl->logos->lez_core.get_current_block_height() - RESTORE_BLOCKS_BEHIND;
+                const int synced = m_impl->logos->lez_core.get_last_synced_block();
+                if (*height <= 0 || synced < *height)
                     return (*finish)(WalletFailure::RestoreFailed);
                 int used[2] = { 0, 0 };
-                const QVariantList accounts = m_impl->logos->lez_core.list_accounts();
+                logos::CallError listError;
+                const QVariantList accounts = m_impl->logos->lez_core.list_accounts(&listError);
+                // Every wallet has at least the first account of its phrase.
+                if (!listError.ok() || accounts.isEmpty())
+                    return (*finish)(WalletFailure::RestoreFailed);
                 for (const QVariant& account : accounts)
                     ++used[account.toMap().value(QStringLiteral("is_public")).toBool() ? 1 : 0];
                 // The wallet drops unused accounts from the last one back to the first used one,
@@ -665,6 +692,9 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
                     return (*finish)(WalletFailure::SaveFailed);
                 m_impl->restorePassword.clear();
                 m_impl->restoreLock.reset();
+                m_impl->foundDepth = depth;
+                m_impl->foundSalt = QUuid::createUuid().toRfc4122();
+                m_impl->foundPhrase = m_impl->markOf(phrase->text);
                 // The wallet keeps asking the relay until the next start opens it with the user's
                 // own settings. Nothing is read or sent through it before that.
                 (*finish)(WalletFailure::ReopenNeeded);
@@ -684,8 +714,20 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
     const bool unfinished = QFileInfo::exists(marker);
     if (sharedWalletIsOpen()) {
         if (!unfinished) {
-            m_impl->restoreLock.reset();
-            return (*finish)(WalletFailure::WalletExists);
+            // Without a password: a deeper search in the wallet that was found here just now.
+            const unsigned depth = qMin(qMax(m_impl->foundDepth + 2, RESTORE_SECOND_DEPTH), RESTORE_MAX_DEPTH);
+            const bool deeper = password.isEmpty() && m_impl->foundDepth > 0 && m_impl->relay;
+            const bool same = deeper && m_impl->markOf(phrase->text) == m_impl->foundPhrase;
+            QFile mark(marker);
+            if (!same || !m_impl->relay->start() || !mark.open(QIODevice::WriteOnly)) {
+                m_impl->restoreLock.reset();
+                return (*finish)(!deeper ? WalletFailure::WalletExists
+                                 : same ? WalletFailure::RestartNeeded : WalletFailure::OtherPhrase);
+            }
+            mark.close();
+            m_impl->foundDepth = 0;
+            startWatch();
+            return (*search)(depth);
         }
         if (m_impl->restorePassword.isEmpty() || password != m_impl->restorePassword
             || !m_impl->relay || !m_impl->relay->start())

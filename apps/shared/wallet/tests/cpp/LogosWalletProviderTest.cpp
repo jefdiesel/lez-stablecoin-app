@@ -418,6 +418,7 @@ struct RestoreCase {
     LogosModules modules;
     std::unique_ptr<LogosWalletProvider> provider = std::make_unique<LogosWalletProvider>(&modules);
 
+    RestoreCase() { modules.lez_core.currentBlockHeight = 90; }
     bool write(const QString& path, const QByteArray& text = "x")
     {
         QFile file(path);
@@ -455,6 +456,37 @@ void LogosWalletProviderTest::restoresWallet()
     deep.modules.lez_core.restores = { { 0, 32 }, { 0, 200 }, { 0, 200 } };
     QCOMPARE(deep.run(), WalletFailure::ReopenNeeded);
     QCOMPARE(deep.modules.lez_core.restoredDepths, std::vector<unsigned>({ 7, 9, 10 }));
+
+    // Stopped before the end of the chain, or nobody says what it found: not a wallet to trust.
+    RestoreCase early, silent, none;
+    early.modules.lez_core.lastSyncedBlock = 89;
+    early.modules.lez_core.restores = { { 0, 3 } };
+    QCOMPARE(early.run(), WalletFailure::RestoreFailed);
+    QVERIFY(early.unfinished());
+    silent.modules.lez_core.lastSyncedBlock = 90;
+    silent.modules.lez_core.restores = { { 0, 3 } };
+    silent.modules.lez_core.listUnanswered = true;
+    QCOMPARE(silent.run(), WalletFailure::RestoreFailed);
+    none.modules.lez_core.lastSyncedBlock = 90;
+    none.modules.lez_core.restores = { { 0, 0 } };
+    QCOMPARE(none.run(), WalletFailure::RestoreFailed);
+
+    // Somebody misses an account, and looks deeper in the wallet that was just found.
+    auto& again = test.modules.lez_core;
+    again.sequencerAddress = QStringLiteral("http://node");
+    again.restores = { { 0, 31 }, { 0, 31 }, { 11, 0 } };
+    const QString zoo = QStringLiteral("zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong");
+    QCOMPARE(test.run(zoo, {}), WalletFailure::OtherPhrase);
+    QCOMPARE(test.run(PHRASE, QStringLiteral("secret")), WalletFailure::WalletExists);
+    QCOMPARE(again.restoredDepths, std::vector<unsigned>({ 7 }));
+    QVERIFY(!test.unfinished());
+    QCOMPARE(test.run(PHRASE, {}), WalletFailure::ReopenNeeded);
+    QCOMPARE(again.restoredDepths, std::vector<unsigned>({ 7, 9 }));
+    QVERIFY(!test.unfinished());
+    // One that fails leaves half a wallet, and that is marked.
+    QCOMPARE(test.run(PHRASE, {}), WalletFailure::RestoreFailed);
+    QCOMPARE(again.restoredDepths, std::vector<unsigned>({ 7, 9, 11 }));
+    QVERIFY(test.unfinished());
 
     for (const char* phrase : { "", "abandon abandon about", "zebra zebra zebra zebra zebra zebra zebra zebra zebra zebra zebra zebra" }) {
         RestoreCase wrong;
@@ -972,9 +1004,19 @@ void LogosWalletProviderTest::controllerRestoresWallet()
 
     // Found, and not open: there is a wallet, and what to do is said.
     QVERIFY(controller.restoreWallet(QStringLiteral("secret"), PHRASE));
+    QVERIFY(!controller.restoreWallet({}, PHRASE));
     provider.pendingRestore(WalletFailure::ReopenNeeded);
     QCOMPARE(controller.state().syncStatus, QStringLiteral("closed"));
     QCOMPARE(controller.state().syncError, QStringLiteral("reopen_needed"));
+    // Only the deeper search goes on from here, and another phrase doesn't end that.
+    QVERIFY(!controller.restoreWallet(QStringLiteral("secret"), PHRASE));
+    QVERIFY(controller.restoreWallet({}, PHRASE));
+    provider.pendingRestore(WalletFailure::OtherPhrase);
+    QCOMPARE(controller.state().syncError, QStringLiteral("other_phrase"));
+    QVERIFY(controller.state().walletExists);
+    QVERIFY(controller.restoreWallet({}, PHRASE));
+    provider.pendingRestore(WalletFailure::ReopenNeeded);
+
     QVERIFY(controller.state().walletExists);
     QVERIFY(!controller.state().isWalletOpen);
     QVERIFY(!controller.state().canSubmit());

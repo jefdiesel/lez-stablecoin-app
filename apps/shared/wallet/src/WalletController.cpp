@@ -273,7 +273,7 @@ void WalletController::syncNewWallet()
 
 bool WalletController::restoreWallet(const QString& password, const QString& mnemonic)
 {
-    if (m_state.isWalletOpen || password.isEmpty()
+    if (m_state.isWalletOpen || password.isEmpty() != m_restored
         || m_state.syncStatus == QStringLiteral("opening")
         || m_state.syncStatus == QStringLiteral("syncing")
         || m_state.syncStatus == QStringLiteral("restoring"))
@@ -300,6 +300,12 @@ bool WalletController::restoreWallet(const QString& password, const QString& mne
             if (generation != m_operationGeneration)
                 return;
             if (failure != WalletFailure::None) {
+                if (failure != WalletFailure::OtherPhrase) {
+                    m_restored = failure == WalletFailure::ReopenNeeded;
+                    // Half a wallet isn't one.
+                    if (QFileInfo::exists(unfinishedRestorePath(storage)))
+                        m_state.walletExists = false;
+                }
                 if (failure == WalletFailure::ReopenNeeded) {
                     m_state.configPath = config;
                     m_state.storagePath = storage;
