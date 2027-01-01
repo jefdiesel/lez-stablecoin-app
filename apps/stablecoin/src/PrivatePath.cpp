@@ -200,7 +200,10 @@ struct Planner {
         if (halves == 0)
             return;
         const Amount likely = amount(text(request, QStringLiteral("estimatedFee")));
-        const Amount need = (likely == 0 ? feeEach : likely) * halves / 2 + feeEach;
+        const Amount each = likely == 0 ? feeEach : likely;
+        // Steps that name more accounts take up to 2.5 % more than the transfer measured. Without
+        // room for that, an action begun with just enough stopped after its first payments.
+        const Amount need = (each + each / 20) * halves / 2 + feeEach;
         Amount have = held(payer, NATIVE);
         if (payer != owner)
             for (const QVariantMap& saved : chain.savings)
@@ -212,14 +215,17 @@ struct Planner {
             fail(QStringLiteral("private_native_short"), need - have);
             return;
         }
-        const Amount best = need + feeEach * Amount(SPARE);
+        // More than the next look asks for: by then the account pays itself, for which the network
+        // sets aside a little more than for a private one, and the price may have risen.
+        const Amount enough = need + feeEach / 10;
+        const Amount best = enough + feeEach * Amount(SPARE);
         const QList<QVariantMap> savings = largestFirst(NATIVE);
         const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
         // The payer needs its own fee on top, and keeps another for the last step if it can. The
         // amount is public, so it is one of three and never the payer's balance less something.
         const Amount most = saved > feeEach ? saved - feeEach : 0;
         const Amount much = best + lastFee() <= most ? best
-            : need + feeEach * 3 - have + lastFee() <= most ? need + feeEach * 3 - have : need - have;
+            : enough + feeEach * 3 - have + lastFee() <= most ? enough + feeEach * 3 - have : enough - have;
         if (much > most) {
             fail(QStringLiteral("private_native_short"), much - most);
             return;

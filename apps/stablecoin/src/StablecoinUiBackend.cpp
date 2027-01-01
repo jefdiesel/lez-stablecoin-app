@@ -1592,8 +1592,10 @@ QString StablecoinUiBackend::feeForEach(const PrivatePath::Chain& chain, QVarian
     const QString change = text(request.value(QStringLiteral("accounts")).toMap(), "change");
     const QString to = !change.isEmpty() ? change : text(chain.savings.value(0), "accountId");
     // Also when a private account has a little: the owner was given money for just this.
+    // For everything but moving it goes first, so an action is measured the same way from its
+    // second step to the last, also when the private account has run low in between.
     if (!to.isEmpty() && !PrivatePath::isZero(own))
-        ways << std::pair(owner, to);
+        ways.insert(hides ? ways.size() : 0, std::pair(owner, to));
     request.remove(QStringLiteral("payer"));
     QString problem = QStringLiteral("private_native_none");
     for (const auto& [from, target] : std::as_const(ways)) {

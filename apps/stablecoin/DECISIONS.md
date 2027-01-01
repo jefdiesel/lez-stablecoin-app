@@ -493,3 +493,11 @@ Newest last. Each entry is what was decided and why.
     network lost the old one is only given for public payments. Tried with real copies on a local
     chain: two payments of the old copy stayed out, no balance changed, and the wallet restored from
     its phrase had everything the newest copy had and could pay.
+75. **An action that begins has the fees to end.** What is left to do is worked out again before
+    every step, and so is whether the fees suffice. An action begun with just enough used to stop
+    after its first two payments, for two reasons: steps that name more accounts take up to 2.5 %
+    more than the transfer that is measured, and the network sets aside more from the position's
+    account than from the private one that was measured first (8.43 and 8.35 million on a local
+    chain). Now 5 % is counted on top, the position's account is measured as soon as it can pay for
+    itself, and it is given a tenth of a fee more than the next look asks for. A fee that rises by
+    more than that during the action can still stop it.

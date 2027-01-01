@@ -19,6 +19,8 @@ struct World {
     Chain chain;
     QMap<QString, QVariantMap> all;
     QStringList privates;
+    // What a step takes, by its name; 3 when it isn't here.
+    QMap<QString, QString> costs;
     QVariantMap accounts { { PrivatePath::TILL, "till" }, { PrivatePath::COINS, "coins" },
                            { PrivatePath::BACK, "back" }, { PrivatePath::CHANGE, "change" } };
 
@@ -54,7 +56,7 @@ struct World {
     void apply(const Step& step)
     {
         const QVariantMap& r = step.request;
-        move(word(r, "feePayerId"), QStringLiteral("native"), QStringLiteral("3"), false);
+        move(word(r, "feePayerId"), QStringLiteral("native"), costs.value(step.name, QStringLiteral("3")), false);
         // Its nonce tells whether the step went through: it signs all of them.
         QVERIFY(word(r, "feePayerId") == OWNER || word(r, "signerId") == OWNER);
         if (step.method == QStringLiteral("prepareHolding")) {
@@ -78,6 +80,9 @@ struct World {
         } else if (step.method == QStringLiteral("withdrawCollateral")) {
             move(word(r, "userCollateralHoldingId"), QStringLiteral("collateral"), word(r, "amount"), true);
             chain.collateral = PrivatePath::difference(chain.collateral, word(r, "amount"));
+        } else if (step.method == QStringLiteral("repayDebt")) {
+            move(word(r, "userStablecoinHoldingId"), QStringLiteral("stablecoin"), word(r, "amount"), false);
+            chain.debt = PrivatePath::difference(chain.debt, word(r, "amount"));
         } else if (word(r, "expectedStep") == QStringLiteral("repay")) {
             move(word(r, "userStablecoinHoldingId"), QStringLiteral("stablecoin"), chain.debt, false);
             chain.debt = "0";
@@ -90,7 +95,8 @@ struct World {
         refresh();
     }
     // Runs it to the end; after each step what is left must be what was planned at the start.
-    QStringList run(const QVariantMap& request)
+    // `later` is what the network sets aside from the second step on, when it isn't the same.
+    QStringList run(QVariantMap request, const QString& later = {})
     {
         const QStringList planned = PrivatePath::plan(request, accounts, chain).names();
         QStringList left = planned;
@@ -103,6 +109,8 @@ struct World {
             apply(now.steps.first());
             if (QTest::currentTestFailed()) return { QStringLiteral("FAILED") };
             left.removeFirst();
+            if (!later.isEmpty())
+                request["feeEach"] = later;
         }
         return planned;
     }
@@ -273,6 +281,47 @@ private slots:
         const Plan plan = PrivatePath::plan(request, world.accounts, world.chain);
         QCOMPARE(plan.names(), QStringList { "refund" });
         QCOMPARE(plan.steps.first().request["amount"].toString(), QString("120"));
+    }
+
+    // What steps took on a local chain. An action that may begin must not stop halfway for its
+    // fees, however little the private account that pays them holds.
+    void neverBeginsWhatItCannotPayToTheEnd()
+    {
+        const QMap<QString, QString> measured {
+            { "fund", "5180288" }, { "keep", "337592" }, { "supply", "5275680" }, { "open", "1317664" },
+            { "purse", "5308544" }, { "mint", "7157640" }, { "deposit", "589232" }, { "till", "340000" },
+            { "settle", "5293696" }, { "repay", "2285000" }, { "back", "5308384" }, { "withdraw", "6792000" } };
+        for (const char* operation : { "open", "deposit", "repay", "withdraw" }) {
+            int began = 0;
+            int refused = 0;
+            for (int held = 5'000'000; held < 90'000'000; held += 50'000) {
+                World world;
+                world.costs = measured;
+                world.add("savings", true, QByteArray::number(held).constData(), "500", {});
+                world.add("bought", true, "0", {}, "200");
+                const bool opens = QLatin1String(operation) == QLatin1String("open");
+                if (!opens) {
+                    world.add(OWNER, false, "0", "0", {});
+                    world.chain.hasPosition = true;
+                    world.chain.collateral = "400";
+                    world.chain.debt = "150";
+                }
+                QVariantMap request = ask(operation, QLatin1String(operation) == QLatin1String("repay") ? "0" : "300",
+                                          opens ? "100" : "0");
+                if (QLatin1String(operation) == QLatin1String("repay"))
+                    request["stablecoinAmount"] = "100";
+                request["feeEach"] = "8348000";
+                request["estimatedFee"] = "5180024";
+                if (!PrivatePath::plan(request, world.accounts, world.chain).error.isEmpty()) {
+                    ++refused;
+                    continue;
+                }
+                ++began;
+                const QStringList steps = world.run(request, "8434163");
+                QVERIFY2(steps.size() > 1, qPrintable(QStringLiteral("%1 with %2: %3").arg(operation).arg(held).arg(steps.join(' '))));
+            }
+            QVERIFY(began > 0 && refused > 0);
+        }
     }
 
     // The amount is public. With the payer's balance in it, it would tell that balance.
