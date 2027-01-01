@@ -110,6 +110,7 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
 - **After a restore, the app can't tell which public accounts belonged to a private position:** an old
   repayment account, the account of an opening that was cut off before it held collateral, and that
   of a closed position look like any other. So it asks before it uses one in public for the first time.
+  It can't ask about all of them if the wallet was restored with another program.
 - **The fee of a private step has no hard limit at the moment of sending.** The app and the module compare
   it right before the proof, but the wallet takes no limit from them for a private payer.
 

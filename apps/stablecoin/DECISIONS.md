@@ -425,9 +425,11 @@ Newest last. Each entry is what was decided and why.
     A position whose owner couldn't be read isn't offered the public way until it could. One thing
     can't be known: after a restore there are no notes, and an old owner or till looks like any other
     public account. So the app asks before it uses an account in public that nobody vouches for: every
-    one in a restored wallet, and elsewhere one with an empty token account, which is how a closed
+    one in a wallet restored in this app, and elsewhere one with an empty token account, which is how a closed
     position ends. A yes is remembered. The owners and tills of this app's own private positions are kept
-    for good, also after closing, and are never used in public. An opening that has had something from private accounts can't be
+    for good, also after closing, and are never used in public. A wallet restored with another program, or
+    used in this app on a new computer, isn't known as restored: then only the signs of (58) and the empty
+    account lead to a question. An opening that has had something from private accounts can't be
     finished from public ones. The wallet has no mark for such an account, so other apps that share
     the wallet can't know, and may pick one to pay a fee. That would name it beside another account.
     An ordinary public account that something is moved to private from isn't kept apart.

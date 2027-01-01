@@ -1620,6 +1620,8 @@ private slots:
         QCOMPARE(total(&FakeChain::Funds::collateral, false), 0);
         QCOMPARE(total(&FakeChain::Funds::stablecoin, false), 0);
         QVERIFY(total(&FakeChain::Funds::native, false) <= FakeChain::FEE);
+        QVERIFY(chain().proofs > 0);
+        QCOMPARE(chain().unlimited, 0);
     }
 
     // The application was gone in the middle of a proof. Nothing had been sent, and what had
@@ -1937,6 +1939,17 @@ private slots:
         QCOMPARE(app.start(request), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
         QCOMPARE(app.start(app.agreed("deposit", 50, 0)), QString());
+    }
+
+    // What is done from private accounts shows nothing of the public ones, so it's no answer.
+    void aPrivateActionAnswersNothingAboutPublicAccounts()
+    {
+        const QString own = savings();
+        QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).setValue(QStringLiteral("restoring"), true);
+        App app(*logos);
+        QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
+        QCOMPARE(app.start(app.agreed("deposit", 50, 0)), QStringLiteral("may_be_private"));
     }
 
     // A new computer has no folder for settings yet.

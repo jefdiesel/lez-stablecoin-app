@@ -677,8 +677,10 @@ LOGOS_TEST(a_public_payer_must_hold_the_highest_fee_it_signs_for) {
 LOGOS_TEST(a_proof_is_not_begun_above_the_fee_that_was_agreed_to) {
     PrivateFixture f;
     for (const auto& payer : {SAVINGS, PAYER}) {
-        f.modules.lez_core.trial =
-            R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"10"}})";
+        // For a private payer the wallet names no highest fee, only what it sets aside.
+        f.modules.lez_core.trial = payer == SAVINGS
+            ? R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"10","revert_reason":null}})"
+            : R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"10"}})";
         auto request = f.funding();
         request["feePayerId"] = payer;
         request["maximumFee"] = "9";

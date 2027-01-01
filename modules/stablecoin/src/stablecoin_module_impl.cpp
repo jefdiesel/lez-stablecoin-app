@@ -752,7 +752,9 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
         // What the caller agreed to. The wallet takes no limit for a private payer, so this is the
         // last look before the proof; a public one signs for no more.
         const auto limit = jsonString(request, "maximumFee");
-        if (!limit.empty() && less(limit, jsonString(trial, "setAside"))) return publicError("fee_rose");
+        const auto most = jsonString(trial, "setAside");
+        if (!limit.empty() && most.empty()) return publicError("private_trial_failed");
+        if (!limit.empty() && less(limit, most)) return publicError("fee_rose");
         if (!private_payer) {
             // The wallet's trial doesn't say that a public payer is short, and compares with the
             // fee of this moment. It can rise to the signed maximum while the proof is made.

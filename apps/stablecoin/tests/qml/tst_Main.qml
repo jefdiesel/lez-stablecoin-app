@@ -397,13 +397,15 @@ Item {
 
         function test_unknown_programs_are_named_before_a_proof() {
             fake.estimate = privatePlan
-            open()
+            open(390)
             press("stableOpenPosition")
             shown("stableOpenCollateral").text = "3000"
             tryVerify(function() { return shown("stablePrivateSteps") !== null })
             compare(shown("stableUnknownPrograms"), null)
             fake.protocol = Object.assign({}, fake.protocol, { programsKnown: false })
             tryVerify(function() { return shown("stableUnknownPrograms") !== null })
+            wait(300)
+            check(app, app, 390, "unknown programs")
         }
 
         function test_a_claim_the_account_cannot_pay_shows_both_steps() {

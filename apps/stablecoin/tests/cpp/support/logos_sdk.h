@@ -50,6 +50,7 @@ struct FakeChain {
     // Of a private step, now; and the most that was allowed for the last one.
     int fee = FEE;
     int maximumFee = 0;
+    int unlimited = 0;
     // The price rises between the last look at it and the proof.
     int feeAtTheProof = 0;
     QMap<QString, Funds> funds;
@@ -417,6 +418,7 @@ struct FakeStablecoinModule {
         if (hidden) {
             if (chain->feeAtTheProof != 0) chain->fee = std::exchange(chain->feeAtTheProof, 0);
             chain->maximumFee = word(request, "maximumFee").toInt();
+            if (chain->maximumFee == 0) ++chain->unlimited;
             if (chain->maximumFee > 0 && 2 * chain->fee > chain->maximumFee) return failed(QStringLiteral("fee_rose"));
         }
         if (chain->funds.value(payer).native < 2 * chain->fee) return failed(QStringLiteral("fee_payer_short"));

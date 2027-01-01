@@ -451,7 +451,7 @@ jobs:
 
       # What the app looked like, and the app itself for a look at other window sizes.
       - name: Keep the pictures and the app
-        if: matrix.app
+        if: always() && matrix.app
         uses: actions/upload-artifact@v4
         with:
           name: e2e-app-${{ matrix.name }}
