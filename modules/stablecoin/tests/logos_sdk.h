@@ -1,5 +1,6 @@
 #pragma once
 
+#include <logos_async_result.h>
 #include <logos_call_error.h>
 #include <nlohmann/json.hpp>
 #include <cstdint>
@@ -114,6 +115,19 @@ struct TestLezCore {
             return {};
         }
         return dry_run ? trial : reply;
+    }
+    // Answered when the test says so.
+    std::function<void(logos::AsyncResult<std::string>)> proven;
+    void send_generic_private_transaction_with_accountsAsyncResult(
+        const std::vector<std::string>& described, std::uint64_t root, const std::vector<std::uint8_t>& message,
+        const std::vector<std::uint8_t>& binary, const std::string& kind,
+        const std::vector<std::vector<std::uint8_t>>& binaries, const std::vector<std::string>& kinds,
+        const std::vector<std::string>& programs, const std::string& fee, bool dry_run,
+        std::function<void(logos::AsyncResult<std::string>)> callback, int timeout_ms) {
+        logos::CallError ignored;
+        send_generic_private_transaction_with_accounts(described, root, message, binary, kind, binaries, kinds, programs,
+                                                       fee, dry_run, &ignored, timeout_ms);
+        proven = std::move(callback);
     }
     std::string send_generic_public_transaction(const std::vector<std::string>& ids, std::uint64_t root,
                                                 const std::vector<bool>& grants,

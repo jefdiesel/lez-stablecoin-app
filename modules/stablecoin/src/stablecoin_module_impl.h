@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -153,7 +154,9 @@ public:
 
     /// What became of a private transaction that was requested with this submissionId: state is working while it is
     /// being made, else ended with the answer it got, or the one it would have got if nobody waited for it any more.
-    /// Known until the module is started again.
+    /// Known until the module is started again. With answerAtOnce a request for a private transaction doesn't wait for
+    /// the proof: it is tried out, started, and answered with the state working. Until it has ended this call alone
+    /// answers, and every other says wallet_busy at once.
     LogosMap submissionState(const LogosMap& request);
 
 private:
@@ -198,7 +201,10 @@ private:
     std::map<std::string, std::pair<std::string, std::vector<std::uint8_t>>> programs_;
     bool programInfoResolved_ = false;
     // By submissionId, and in which order they came.
-    std::map<std::string, nlohmann::json> submissions_;
+    std::map<std::string, std::shared_ptr<nlohmann::json>> submissions_;
+    // The one the wallet is proving, or proved last, for somebody who didn't wait for it.
+    std::shared_ptr<nlohmann::json> proving_;
+    bool proving() const;
     std::vector<std::string> submission_order_;
     std::string programInfoJson_;
 };

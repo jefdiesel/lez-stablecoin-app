@@ -102,7 +102,9 @@ LogosMap publicError(const std::string& error) {
 }
 
 template <typename Operation>
-LogosMap guarded(Operation&& operation) noexcept {
+LogosMap guarded(bool wallet_busy, Operation&& operation) noexcept {
+    // The wallet answers nobody while it proves. Who asks it waits too, and then answers nobody either.
+    if (wallet_busy) return publicError("wallet_busy");
     try {
         return operation();
     } catch (const std::exception& error) {
@@ -375,7 +377,7 @@ nlohmann::json StablecoinModuleImpl::readAccount(const std::string& account_id) 
 }
 
 LogosMap StablecoinModuleImpl::programInfo() {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         std::string error;
         const json info = stablecoinProgramInfo(error);
         if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
@@ -395,7 +397,7 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                                       std::initializer_list<Read> reads,
                                       const char* result_key, bool submit) {
     auto started = std::chrono::steady_clock::now();
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -622,6 +624,7 @@ LogosMap StablecoinModuleImpl::submitRemembered(const json& plan, const std::set
                                                 const std::string& payer, const LogosMap& request, bool dry_run,
                                                 std::chrono::steady_clock::time_point deadline) {
     const auto id = jsonString(request, "submissionId");
+    if (!dry_run && id.empty() && request.value("answerAtOnce", json()) == true) return publicError("bad_request");
     if (dry_run || id.empty()) return submitPrivatePlan(plan, private_ids, payer, request, dry_run, deadline);
     if (submissions_.count(id) != 0) return publicError("bad_request");
     if (submission_order_.size() >= 32) {
@@ -629,7 +632,8 @@ LogosMap StablecoinModuleImpl::submitRemembered(const json& plan, const std::set
         submission_order_.erase(submission_order_.begin());
     }
     submission_order_.push_back(id);
-    submissions_[id] = {{"state", "working"}};
+    const auto state = std::make_shared<json>(json{{"state", "working"}});
+    submissions_[id] = state;
     // Whoever asked may be gone when the proof is done.
     LogosMap result = publicError("submission_unknown");
     try {
@@ -637,7 +641,8 @@ LogosMap StablecoinModuleImpl::submitRemembered(const json& plan, const std::set
     } catch (const std::exception&) {
         // What was sent by then isn't known.
     }
-    submissions_[id] = {{"state", "ended"}, {"result", result}};
+    if (proving_ == state) return result;
+    *state = {{"state", "ended"}, {"result", result}};
     return result;
 }
 
@@ -645,8 +650,29 @@ LogosMap StablecoinModuleImpl::submissionState(const LogosMap& request) {
     const auto known = submissions_.find(jsonString(request, "submissionId"));
     if (known == submissions_.end()) return publicError("submission_not_found");
     auto answer = publicOk();
-    answer.update(known->second);
+    answer.update(*known->second);
     return answer;
+}
+
+namespace {
+// What the wallet's answer to a private transaction, or its silence, says.
+LogosMap privateOutcome(const logos::CallError& call_error, const std::string& reply, bool dry_run) {
+    if (!call_error.ok()) {
+        STABLECOIN_TRACE("lez_core private submission transport failure: " << call_error.code);
+        auto failure = publicError(dry_run || call_error.code == "object_unavailable"
+                                       ? "wallet_submission_failed" : "submission_unknown");
+        failure["reason"] = call_error.message;
+        return failure;
+    }
+    if (dry_run) return stablecoin_module::detail::dryRunResult(reply);
+    const auto hash = stablecoin_module::detail::transactionId(reply);
+    if (hash.empty()) return stablecoin_module::detail::submissionFailure(reply);
+    return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
+}
+}  // namespace
+
+bool StablecoinModuleImpl::proving() const {
+    return proving_ && proving_->at("state") == "working";
 }
 
 LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::string>& private_ids,
@@ -772,22 +798,26 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
                 fee["max_fee"] = most;
         }
     }
-    const std::string reply = send(dry_run);
-    if (!call_error.ok()) {
-        STABLECOIN_TRACE("lez_core private submission transport failure: " << call_error.code);
-        auto failure = publicError(dry_run || call_error.code == "object_unavailable"
-                                       ? "wallet_submission_failed" : "submission_unknown");
-        failure["reason"] = call_error.message;
-        return failure;
+    if (!dry_run && request.value("answerAtOnce", json()) == true) {
+        // Reading the programs lets other calls in, and one of those can have started a proof.
+        if (proving()) return publicError("wallet_busy");
+        const auto state = submissions_.at(jsonString(request, "submissionId"));
+        proving_ = state;
+        // Kept apart from this object, which may be gone when the answer comes.
+        modules().lez_core.send_generic_private_transaction_with_accountsAsyncResult(
+            described, root, bytes, root_binary, disclosed(programs[root]), binaries, kinds, programs, fee.dump(), false,
+            [state](logos::AsyncResult<std::string> answer) {
+                *state = {{"state", "ended"}, {"result", privateOutcome(answer.error, answer.value, false)}};
+            },
+            PROOF_TIMEOUT_MILLISECONDS);
+        return {{"status", "ok"}, {"error", ""}, {"state", "working"}};
     }
-    if (dry_run) return stablecoin_module::detail::dryRunResult(reply);
-    const auto hash = stablecoin_module::detail::transactionId(reply);
-    if (hash.empty()) return stablecoin_module::detail::submissionFailure(reply);
-    return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
+    const std::string reply = send(dry_run);
+    return privateOutcome(call_error, reply, dry_run);
 }
 
 LogosMap StablecoinModuleImpl::syncPrivateAccounts() {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         logos::CallError call_error;
         const auto height = modules().lez_core.get_current_block_height(&call_error);
         if (!call_error.ok() || height <= 0) return publicError("account_read_failed");
@@ -813,7 +843,7 @@ LogosMap StablecoinModuleImpl::syncPrivateAccounts() {
 }
 
 LogosMap StablecoinModuleImpl::accountFunds(const LogosMap& input) {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -855,7 +885,7 @@ LogosMap StablecoinModuleImpl::accountFunds(const LogosMap& input) {
 LogosMap StablecoinModuleImpl::moveFunds(Operation op, const LogosMap& input,
                                          std::initializer_list<const char*> accounts) {
     auto started = std::chrono::steady_clock::now();
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -1051,7 +1081,7 @@ LogosMap StablecoinModuleImpl::projectPosition(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         if (!request.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
@@ -1106,7 +1136,7 @@ LogosMap StablecoinModuleImpl::positions(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::tokenHoldings() {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         std::string error;
         const json info = stablecoinProgramInfo(error);
         if (!info.is_object()) return publicError(error);
@@ -1145,7 +1175,7 @@ LogosMap StablecoinModuleImpl::tokenHoldings() {
 }
 
 LogosMap StablecoinModuleImpl::accountNonces(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         const auto ids = request.is_object() ? request.find("accountIds") : request.end();
         if (!request.is_object() || ids == request.end() || !ids->is_array())
             return publicError("bad_request");
@@ -1186,7 +1216,7 @@ LogosMap StablecoinModuleImpl::repayAndCloseStep(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::transactionStatus(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
+    return guarded(proving(), [&]() -> LogosMap {
         if (!request.is_object()) return publicError("bad_request");
         const auto id = jsonString(request, "transactionId");
         const auto sequencer = sequencerEndpoint();

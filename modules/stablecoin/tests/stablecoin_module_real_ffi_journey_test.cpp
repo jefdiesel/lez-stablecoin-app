@@ -795,3 +795,44 @@ LOGOS_TEST(private_accounts_are_read_after_catching_up) {
     f.modules.lez_core.sync_result = 8;
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("account_read_failed"));
 }
+
+// The proof takes minutes. Whoever asks meanwhile gets an answer, not silence.
+LOGOS_TEST(a_private_transaction_can_be_started_without_waiting_for_the_proof) {
+    PrivateFixture f;
+    auto request = f.funding();
+    request["answerAtOnce"] = true;
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("bad_request"));
+    request["submissionId"] = "one";
+    const auto started = f.module.transferFunds(request);
+    LOGOS_ASSERT_EQ(started.at("status"), json("ok"));
+    LOGOS_ASSERT_EQ(started.at("state"), json("working"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "one"}}).at("state"), json("working"));
+    // Nothing else reaches the wallet, and a second proof isn't started.
+    const auto synced = f.modules.lez_core.synced;
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("wallet_busy"));
+    LOGOS_ASSERT_EQ(f.module.accountFunds(json::object()).at("error"), json("wallet_busy"));
+    LOGOS_ASSERT_EQ(f.module.positionAccount({{"ownerId", OWNER}}).at("error"), json("wallet_busy"));
+    request["submissionId"] = "two";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("wallet_busy"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.synced, synced);
+    LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
+    f.modules.lez_core.proven({f.modules.lez_core.reply, {}});
+    const auto ended = f.module.submissionState({{"submissionId", "one"}});
+    LOGOS_ASSERT_EQ(ended.at("state"), json("ended"));
+    LOGOS_ASSERT_EQ(ended.at("result").at("transactionId"), json(TX));
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
+    // No answer is not the same as not sent.
+    request["submissionId"] = "three";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("state"), json("working"));
+    logos::CallError lost;
+    lost.code = "timeout";
+    f.modules.lez_core.proven({"", lost});
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "three"}}).at("result").at("error"), json("submission_unknown"));
+    // What is refused before the proof is said at once, and holds nothing up.
+    request["submissionId"] = "four";
+    request["maximumFee"] = "1";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("fee_rose"));
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "four"}}).at("state"), json("ended"));
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
+}
