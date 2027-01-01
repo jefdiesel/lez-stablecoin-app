@@ -29,8 +29,7 @@ async function standing(app, count) {
   return now;
 }
 
-test("restore: a position is there to be found", async (app) => {
-  if (part !== "keep") return;
+if (part === "keep") test("restore: a position is there to be found", async (app) => {
   await openApp(app);
   await click(app, "stablePositionsTab");
   // The page of a position that was just closed.
@@ -44,14 +43,12 @@ test("restore: a position is there to be found", async (app) => {
   await writeFile(file, JSON.stringify(await standing(app, 1)));
 });
 
-test("restore: what there is, written down", async (app) => {
-  if (part !== "note") return;
+if (part === "note") test("restore: what there is, written down", async (app) => {
   await openApp(app);
   await writeFile(file, JSON.stringify(await standing(app, 1)));
 });
 
-test("restore: the phrase alone finds it again", async (app) => {
-  if (part !== "find") return;
+if (part === "find") test("restore: the phrase alone finds it again", async (app) => {
   await click(app, TILE, 60000);
   await waitShown(app, "stablecoinApp", 60000);
   await click(app, "walletConnectButton", 60000);
@@ -110,8 +107,7 @@ test("restore: the phrase alone finds it again", async (app) => {
   equal(await backend(app, "backend.syncError"), "reopen_needed", "what it waits for");
 });
 
-test("restore: after the next start everything is there", async (app) => {
-  if (part !== "reopen") return;
+if (part === "reopen") test("restore: after the next start everything is there", async (app) => {
   await openApp(app);
   const known = JSON.parse(await readFile(file, "utf8"));
   const found = await standing(app, known.positions.length);

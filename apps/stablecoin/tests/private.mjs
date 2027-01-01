@@ -20,6 +20,9 @@ const PATIENCE = Number(process.env.PRIVATE_TIMEOUT || 5400000);
 const log = resolve(output, "private.json");
 const parts = (process.env.PRIVATE_PART || "looks,fund,open,change,close").split(",");
 
+// A part that isn't asked for doesn't count as passed.
+function part(name, title, body) { if (parts.includes(name)) test(`private: ${title}`, body); }
+
 async function note(entry) {
   await mkdir(output, { recursive: true });
   const all = JSON.parse(await readFile(log, "utf8").catch(() => "[]"));
@@ -79,6 +82,18 @@ async function settled(app) {
 }
 async function tab(app, name) { await click(app, name); }
 
+// What became of a transaction that somebody stopped waiting for. The app sends nothing new before
+// they have said that they read it, and the notice is beside the button.
+async function readNotice(app) {
+  const button = await shown(app, "stableEarlierSeen");
+  if (button === null) return;
+  const notice = await waitShown(app, "stableEarlierNotice");
+  await note({ notice: await evaluate(app, notice, "title"), says: await evaluate(app, notice, "message") });
+  await reveal(app, "stableEarlierSeen");
+  await shot(app, "private-notice");
+  await click(app, "stableEarlierSeen");
+}
+
 // One balance of one public account.
 async function hide(app, id, asset, amount) {
   await tab(app, "stablePrivacyTab");
@@ -108,8 +123,7 @@ async function hide(app, id, asset, amount) {
 }
 
 // Trying a move out takes a private account to move to. It is made once, not at every look.
-test("private: ten looks at a move make at most one account", async (app) => {
-  if (!parts.includes("looks")) return;
+part("looks", "ten looks at a move make at most one account", async (app) => {
   await enter(app);
   const before = await settled(app);
   const count = () => execFileSync(walletBin, ["account", "list"], {
@@ -138,8 +152,7 @@ test("private: ten looks at a move make at most one account", async (app) => {
 });
 
 // One proof by itself, to see what it takes on this computer.
-test("private: a little of the network's token moves", async (app) => {
-  if (!parts.includes("small")) return;
+part("small", "a little of the network's token moves", async (app) => {
   await enter(app);
   const before = await settled(app);
   const payer = before.exposed.slice().sort((a, b) => b.native.length - a.native.length || (b.native > a.native ? 1 : -1))[0];
@@ -147,8 +160,7 @@ test("private: a little of the network's token moves", async (app) => {
   equal((await settled(app)).native, String(BigInt(before.native) + 50000000n), "the private balance");
 });
 
-test("private: money moves to private accounts", async (app) => {
-  if (!parts.includes("fund")) return;
+part("fund", "money moves to private accounts", async (app) => {
   await enter(app);
   const before = await settled(app);
   await note({ funds: before });
@@ -231,8 +243,7 @@ async function open(app, name) {
   return owner;
 }
 
-test("private: a position opens and mints", async (app) => {
-  if (!parts.includes("open")) return;
+part("open", "a position opens and mints", async (app) => {
   first = await open(app, "private-open");
 });
 
@@ -241,6 +252,7 @@ async function change(app, owner, operation, amount) {
   await evaluate(app, root, `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
   await waitShown(app, "stablePositionCard");
   await click(app, `stableAction_${operation}`);
+  await readNotice(app);
   await type(app, "stableAmount", amount);
   await waitShown(app, "stablePrivateSteps", 300000);
   await reveal(app, "stablePrivateSteps");
@@ -250,8 +262,7 @@ async function change(app, owner, operation, amount) {
   await shot(app, `private-${operation}-done`);
 }
 
-test("private: a position changes from private accounts", async (app) => {
-  if (!parts.includes("change")) return;
+part("change", "a position changes from private accounts", async (app) => {
   await enter(app);
   const before = await settled(app);
   const other = before.exposed.find((row) => row.stablecoin !== "" && row.stablecoin !== "0");
@@ -272,8 +283,7 @@ test("private: a position changes from private accounts", async (app) => {
   equal(chainBalance(owner), 0n, "chain: nothing waits on the account");
 });
 
-test("private: the position closes, and nothing stays public", async (app) => {
-  if (!parts.includes("close")) return;
+part("close", "the position closes, and nothing stays public", async (app) => {
   await enter(app);
   await tab(app, "stablePositionsTab");
   let before = await settled(app);
@@ -306,6 +316,7 @@ test("private: the position closes, and nothing stays public", async (app) => {
   const root = await waitShown(app, "stablecoinApp");
   await evaluate(app, root, `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
   await click(app, "stableAction_close");
+  await readNotice(app);
   await waitShown(app, "stablePrivateSteps", 300000);
   await reveal(app, "stablePrivateSteps");
   await shot(app, "private-close-steps");
