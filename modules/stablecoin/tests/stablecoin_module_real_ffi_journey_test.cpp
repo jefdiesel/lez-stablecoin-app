@@ -674,6 +674,23 @@ LOGOS_TEST(a_public_payer_must_hold_the_highest_fee_it_signs_for) {
     LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), 1u);
 }
 
+LOGOS_TEST(a_proof_is_not_begun_above_the_fee_that_was_agreed_to) {
+    PrivateFixture f;
+    for (const auto& payer : {SAVINGS, PAYER}) {
+        f.modules.lez_core.trial =
+            R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":null},"fee":{"max_fee":"10"}})";
+        auto request = f.funding();
+        request["feePayerId"] = payer;
+        request["maximumFee"] = "9";
+        const auto before = f.modules.lez_core.private_submissions.size();
+        LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("error"), json("fee_rose"));
+        LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), before);
+        request["maximumFee"] = "10";
+        LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("status"), json("ok"));
+        LOGOS_ASSERT_EQ(f.modules.lez_core.private_submissions.size(), before + 1);
+    }
+}
+
 LOGOS_TEST(what_cannot_be_tried_out_is_not_proven) {
     PrivateFixture f;
     f.modules.lez_core.trial = R"({"success":false,"error":"send: wallet FFI error 99"})";

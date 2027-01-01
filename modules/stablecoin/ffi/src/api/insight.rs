@@ -33,7 +33,7 @@ use super::{
     PositionProjectionRequest, ProtocolStateRequest, StablecoinApiError, StablecoinResult,
     TokenHoldingsRequest,
 };
-use crate::AccountRead;
+use crate::{account::account_id_hex, pins::image_of, AccountRead};
 
 /// Warn when the ratio is within 20 percentage points of the minimum.
 pub const DEFAULT_WARNING_MARGIN: u128 = FIXED_POINT_ONE / 5;
@@ -209,6 +209,9 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         now.saturating_sub(updated)
             >= stablecoin_core::math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS
     };
+    let programs_known = [program, parameters.token_program_id]
+        .into_iter()
+        .all(|id| matches!(image_of(&account_id_hex(id), &request.images), Ok(Some(_))));
     // Changes whenever something a projection depends on does.
     let revision = [
         parameters.minimum_collateralization_ratio,
@@ -255,6 +258,8 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         "stablecoinDefinitionId": parameters.stablecoin_definition_id.to_string(),
         "collateralDefinitionId": parameters.collateral_definition_id.to_string(),
         "tokenProgramId": parameters.token_program_id.to_string(),
+        // False: the node alone says which code a private transaction runs on this device.
+        "programsKnown": programs_known,
         "defaultWarningMargin": DEFAULT_WARNING_MARGIN.to_string(),
         "defaultWarningMarginPercent": percent(U512::from(DEFAULT_WARNING_MARGIN)),
         "actions": {

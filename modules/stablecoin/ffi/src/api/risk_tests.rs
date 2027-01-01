@@ -728,7 +728,7 @@ fn a_projection_ends_at_its_horizon_and_validates_it() {
 
 #[test]
 fn protocol_state_reports_the_age_of_the_feed_whether_or_not_it_is_stale() {
-    let state = |age: u64| {
+    let listed = |age: u64, images: &str| {
         let e = protocol(ONE * 3 / 2, FEE, ONE);
         let now = 10_000;
         protocol_state(ProtocolStateRequest {
@@ -748,10 +748,20 @@ fn protocol_state_reports_the_age_of_the_feed_whether_or_not_it_is_stale() {
             ),
             engine: engine_read(e),
             clock: clock(now),
+            images: images.to_owned(),
         })
         .unwrap()
     };
+    let state = |age: u64| listed(age, "");
     let fresh = state(50);
+    assert_eq!(fresh["programsKnown"], false);
+    // Both programs, or a proof still runs one that only the node vouches for.
+    let image = "22".repeat(32);
+    let token = protocol(ONE * 3 / 2, FEE, ONE).parameters.token_program_id;
+    let one = format!("{}={image}", account_id_hex(PROGRAM));
+    assert_eq!(listed(50, &one)["programsKnown"], false);
+    let both = format!("{one},{}={image}", account_id_hex(token));
+    assert_eq!(listed(50, &both)["programsKnown"], true);
     assert_eq!(fresh["priceFeed"]["status"], "fresh");
     assert_eq!(fresh["priceFeed"]["ageMilliseconds"], "50");
     assert_eq!(fresh["priceFeed"]["marketPriceText"], "1");

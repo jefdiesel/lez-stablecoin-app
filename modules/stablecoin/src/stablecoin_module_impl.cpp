@@ -745,6 +745,14 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
             failure["reason"] = trial.at("revertReason");
             return failure;
         }
+        // Without leading zeros the longer one is the larger.
+        const auto less = [](const std::string& a, const std::string& b) {
+            return a.size() < b.size() || (a.size() == b.size() && a < b);
+        };
+        // What the caller agreed to. The wallet takes no limit for a private payer, so this is the
+        // last look before the proof; a public one signs for no more.
+        const auto limit = jsonString(request, "maximumFee");
+        if (!limit.empty() && less(limit, jsonString(trial, "setAside"))) return publicError("fee_rose");
         if (!private_payer) {
             // The wallet's trial doesn't say that a public payer is short, and compares with the
             // fee of this moment. It can rise to the signed maximum while the proof is made.
@@ -757,9 +765,7 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
             if (!funds.ok || funds.value.at("accounts").size() != 1) return publicError("account_read_failed");
             const auto holds = jsonString(funds.value.at("accounts").at(0), "native");
             const auto needs = jsonString(trial, "setAside");
-            // Without leading zeros the longer one is the larger.
-            if (holds.size() < needs.size() || (holds.size() == needs.size() && holds < needs))
-                return publicError("fee_payer_short");
+            if (less(holds, needs)) return publicError("fee_payer_short");
             if (const auto most = jsonString(json::parse(tried).value("fee", json()), "max_fee"); !most.empty())
                 fee["max_fee"] = most;
         }
@@ -1022,7 +1028,8 @@ LogosMap StablecoinModuleImpl::unfreeze(const LogosMap& request) {
 }
 
 LogosMap StablecoinModuleImpl::protocolState() {
-    return invoke(stablecoin_protocol_state, json::object(),
+    const char* images = std::getenv(STABLECOIN_PROGRAM_IMAGES_ENV);
+    return invoke(stablecoin_protocol_state, {{"images", images ? images : ""}},
                   {Read::Engine, Read::ConfiguredOracle, Read::Clock}, "protocol", false);
 }
 

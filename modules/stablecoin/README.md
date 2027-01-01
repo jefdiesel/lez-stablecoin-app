@@ -75,6 +75,7 @@ These errors say what is known about the transaction:
 | --- | --- |
 | `would_revert` | Not sent. The wallet's simulation failed; `reason` has the program's message when a second simulation gives one. |
 | `fee_payer_short` | Not sent. The fee payer holds less than the network sets aside for the fee now: its balance is too low, or the price of a fee rose after the estimate. Before a proof this is compared with the highest fee that gets signed, which covers a rise while the proof is made. |
+| `fee_rose` | Not sent and not proven. For this private transaction the network now sets aside more than the `maximumFee` of the request. |
 | `private_trial_failed` | Not sent and not proven. The wallet tries every private transaction out first, and this one failed without a reason. Most often the private account that pays holds too little. |
 | `submission_unknown` | It may have been sent: the call timed out or the network failed. Don't send again before the signers' nonces moved. |
 

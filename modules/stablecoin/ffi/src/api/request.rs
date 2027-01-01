@@ -337,6 +337,9 @@ pub struct ProtocolStateRequest {
     pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
     pub clock: AccountRead,
+    /// The host's own list of program images, as in `STABLECOIN_PROGRAM_IMAGES`.
+    #[serde(default)]
+    pub images: String,
 }
 
 /// `warning_margin` is fixed point (`10^27` is 100 percentage points).
