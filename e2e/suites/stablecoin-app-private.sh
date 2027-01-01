@@ -41,5 +41,10 @@ cp "$known/wallet_config.json" "$fresh/wallet/"
 start_basecamp "$fresh" "$fresh/wallet"
 RESTORE_PART=find journey restore.mjs "$fresh/wallet"
 stop_basecamp
+# The restore asked the node through an address that is gone now. Nothing may still name it.
+if grep -rlaF "/logos-restore-" "$fresh"; then echo "the files above name the address of the restore" >&2; exit 1; fi
+start_basecamp "$fresh" "$fresh/wallet"
+RESTORE_PART=reopen journey restore.mjs "$fresh/wallet"
+stop_basecamp
 # Basecamp's own log is in $output; what a crash would leave is under the folder's home.
 node "$repo_root/apps/stablecoin/tests/leaks.mjs" "$fresh" "$output"

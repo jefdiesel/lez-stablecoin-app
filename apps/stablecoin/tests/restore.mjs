@@ -1,6 +1,6 @@
 // A wallet made again from its recovery phrase, in the app. RESTORE_PART=keep opens a position
-// from private accounts and writes down what there is; =find runs in a Basecamp that has never
-// seen the wallet and must come to the same. RESTORE_PHRASE is the phrase, a published one.
+// from private accounts and writes down what there is; =find restores in a Basecamp that has never
+// seen the wallet, and =reopen, after its next start, must come to the same. RESTORE_PHRASE is the phrase, a published one.
 // Environment as for positions.mjs.
 
 import { readFile, writeFile } from "node:fs/promises";
@@ -10,7 +10,7 @@ import { TILE, backend, click, equal, evaluate, finish, openApp, output, passwor
 const phrase = process.env.RESTORE_PHRASE;
 const file = resolve(output, "known.json");
 const part = process.env.RESTORE_PART;
-if (!phrase || !["keep", "find"].includes(part)) throw new Error("set RESTORE_PHRASE, and RESTORE_PART to keep or find");
+if (!phrase || !["keep", "find", "reopen"].includes(part)) throw new Error("set RESTORE_PHRASE, and RESTORE_PART to keep, find or reopen");
 
 async function standing(app, count) {
   let now;
@@ -60,10 +60,19 @@ test("restore: the phrase alone finds it again", async (app) => {
   await type(app, "walletPhraseField", phrase);
   await click(app, "createWalletButton");
   await app.waitFor(async () => {
-    if ((await backend(app, "backend !== null && backend.isWalletOpen && !backend.initialSync")) === true) return;
+    if ((await shown(app, "walletRestored")) !== null) return;
     if ((await shown(app, "walletCreateError")) !== null) throw Object.assign(new Error(await said()), { fatal: true });
     throw new Error("still searching");
   }, { timeout: 900000, interval: 500, description: "the restore" });
+  await shot(app, "restore-found");
+  // Before the next start it can't be opened, and that is said.
+  equal(await backend(app, "backend.isWalletOpen"), false, "open before the next start");
+  equal(await backend(app, "backend.syncError"), "reopen_needed", "what it waits for");
+});
+
+test("restore: after the next start everything is there", async (app) => {
+  if (part !== "reopen") return;
+  await openApp(app);
   const known = JSON.parse(await readFile(file, "utf8"));
   const found = await standing(app, known.positions.length);
   equal(JSON.stringify(found), JSON.stringify(known), "what the restored wallet has");
