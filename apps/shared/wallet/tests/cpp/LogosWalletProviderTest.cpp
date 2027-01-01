@@ -696,7 +696,7 @@ void LogosWalletProviderTest::relayReadsAhead()
     QCOMPARE(question(second.address(), range(7, 1, 20)), blocks(7, 1, 20));
     QCOMPARE(question(second.address(), range(8, 21, 40)), blocks(8, 21, 40));
     // A refusal reaches the wallet, and only so much is kept.
-    second.mostAhead = 1;
+    second.mostAhead = second.largestAhead = 200;
     QCOMPARE(question(second.address(), range(9, 1, 2)).first, 200);
     QTest::qWait(50);
     slow.statuses = QList<int>(4, 400);

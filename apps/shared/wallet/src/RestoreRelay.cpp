@@ -211,7 +211,8 @@ void RestoreRelay::forgetAhead()
 
 void RestoreRelay::readAhead()
 {
-    while (m_network && m_nextBlock > 0 && m_nextBlock <= m_lastBlock && m_asking < questionsAhead && m_held < mostAhead) {
+    while (m_network && m_nextBlock > 0 && m_nextBlock <= m_lastBlock && m_asking < questionsAhead
+           && m_held + (m_asking + 1) * largestAhead <= mostAhead) {
         const auto ahead = std::make_shared<Ahead>();
         ahead->first = m_nextBlock;
         ahead->last = qMin(m_nextBlock + m_blocksEach - 1, m_lastBlock);
@@ -228,7 +229,7 @@ void RestoreRelay::askAhead(const std::shared_ptr<Ahead>& ahead)
     const QJsonObject question { { QStringLiteral("jsonrpc"), QStringLiteral("2.0") }, { QStringLiteral("id"), AHEAD_NUMBER },
                                  { QStringLiteral("method"), QStringLiteral("getBlockRange") },
                                  { QStringLiteral("params"), QJsonArray { ahead->first, ahead->last } } };
-    QNetworkReply* const reply = post(QJsonDocument(question).toJson(QJsonDocument::Compact), m_authorization, silenceMilliseconds);
+    QNetworkReply* const reply = post(QJsonDocument(question).toJson(QJsonDocument::Compact), m_authorization, silenceMilliseconds, largestAhead);
     connect(reply, &QNetworkReply::finished, m_server.get(), [this, reply, ahead] {
         reply->deleteLater();
         if (!wanted(ahead))
@@ -244,7 +245,7 @@ void RestoreRelay::askAhead(const std::shared_ptr<Ahead>& ahead)
                 answerFromAhead(waiting);
             return readAhead();
         }
-        if (status != 200 && worthAskingAgain(status) && body.size() <= largestAnswer) {
+        if (status != 200 && worthAskingAgain(status) && body.size() <= largestAhead) {
             QTimer::singleShot(ahead->pause, m_server.get(), [this, ahead] {
                 if (wanted(ahead))
                     askAhead(ahead);
@@ -261,7 +262,7 @@ void RestoreRelay::askAhead(const std::shared_ptr<Ahead>& ahead)
     });
 }
 
-QNetworkReply* RestoreRelay::post(const QByteArray& body, const QByteArray& authorization, int timeout)
+QNetworkReply* RestoreRelay::post(const QByteArray& body, const QByteArray& authorization, int timeout, qint64 largest)
 {
     QNetworkRequest question(m_node);
     question.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
@@ -270,8 +271,8 @@ QNetworkReply* RestoreRelay::post(const QByteArray& body, const QByteArray& auth
     if (!authorization.isEmpty())
         question.setRawHeader("Authorization", authorization);
     QNetworkReply* const reply = m_network->post(question, body);
-    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 received) {
-        if (received > largestAnswer)
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply, largest](qint64 received) {
+        if (received > largest)
             reply->abort();
     });
     return reply;
@@ -284,7 +285,7 @@ void RestoreRelay::ask(const std::shared_ptr<Request>& request)
         return;
     if (left <= 0)
         return answer(request->socket, 504, {});
-    QNetworkReply* const reply = post(request->body, request->authorization, int(qMin<qint64>(silenceMilliseconds, left)));
+    QNetworkReply* const reply = post(request->body, request->authorization, int(qMin<qint64>(silenceMilliseconds, left)), largestAnswer);
     connect(request->socket, &QObject::destroyed, reply, &QNetworkReply::abort);
     connect(reply, &QNetworkReply::finished, this, [this, reply, request] {
         reply->deleteLater();

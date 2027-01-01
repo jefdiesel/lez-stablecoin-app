@@ -36,8 +36,10 @@ public:
     // Without a byte from the node for this long, it is asked again.
     int silenceMilliseconds = 15000;
     qint64 largestAnswer = 32 * 1024 * 1024;
-    // How much is read ahead, and with how many questions at once.
+    // How much is kept of what is read ahead, with the answers still on their way at their
+    // largest, and with how many questions at once. A node answers with 10 MiB at most.
     qint64 mostAhead = 128 * 1024 * 1024;
+    qint64 largestAhead = 11 * 1024 * 1024;
     int questionsAhead = 4;
 
 private:
@@ -52,7 +54,7 @@ private:
     void forgetAhead();
     // True when the blocks are there or on their way.
     bool answerFromAhead(const std::shared_ptr<Request>& request);
-    QNetworkReply* post(const QByteArray& body, const QByteArray& authorization, int timeout);
+    QNetworkReply* post(const QByteArray& body, const QByteArray& authorization, int timeout, qint64 largest);
     static void answer(QTcpSocket* socket, int status, const QByteArray& body);
 
     QUrl m_node;
