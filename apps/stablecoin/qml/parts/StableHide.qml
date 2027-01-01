@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Wallet
 
 import "StableText.js" as T
 
@@ -101,6 +102,15 @@ ColumnLayout {
         steps: root.plan ? root.plan.steps : []
         money: root.plan
         proofSeconds: root.backend ? root.backend.proofSeconds : 0
+    }
+    FeeReserveNotice {
+        objectName: "stableHideReserve"
+        Layout.fillWidth: true
+        visible: root.asset === "native" && shown
+        held: root.balance
+        moves: root.plan ? T.clean(root.plan.moves) : ""
+        // Otherwise a private account pays.
+        fee: root.plan && T.isZero(root.plan.leaves) ? T.clean(root.plan.fees) : ""
     }
     LogosNotice {
         Layout.fillWidth: true

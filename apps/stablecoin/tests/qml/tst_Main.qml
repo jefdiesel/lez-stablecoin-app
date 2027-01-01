@@ -435,6 +435,30 @@ Item {
             compare(shown("stableMoves").full, "12000")
         }
 
+        function test_a_move_that_leaves_too_little_for_fees_says_so_data() {
+            return [
+                { tag: "too little stays", held: "20000000", moves: "4000000", leaves: "9", fees: "500000", said: true },
+                { tag: "just enough stays", held: "20000000", moves: "3999992", leaves: "9", fees: "500000", said: false },
+                { tag: "one less than enough", held: "20000000", moves: "3999993", leaves: "9", fees: "500000", said: true },
+                { tag: "its own fee counts", held: "20000000", moves: "3999992", leaves: "0", fees: "1", said: true },
+                { tag: "all of it", held: "16000008", moves: "16000008", leaves: "9", fees: "1", said: true },
+                { tag: "couldn't pay before either", held: "16000007", moves: "5", leaves: "9", fees: "1", said: false },
+                { tag: "more than a number holds", held: "340282366920938463463374607431768211455", moves: "340282366920938463463374607431752211448", leaves: "9", fees: "1", said: true },
+                { tag: "and just enough there", held: "340282366920938463463374607431768211455", moves: "340282366920938463463374607431752211447", leaves: "9", fees: "1", said: false },
+            ]
+        }
+        function test_a_move_that_leaves_too_little_for_fees_says_so(data) {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "oldPayer", native: data.held, collateral: "", stablecoin: "" }] })
+            fake.estimate = Object.assign({}, privatePlan, { moves: data.moves, leaves: data.leaves, fees: data.fees, transactions: "1", proofs: "1", steps: [{ name: "refund", proof: true }] })
+            open()
+            shown("stablePrivacyTab").click()
+            wait(50)
+            compare(shown("stableHideReserve"), null)
+            press("stableHide_native")
+            tryVerify(function() { return shown("stableMoves") !== null })
+            compare(shown("stableHideReserve") !== null, data.said)
+        }
+
         function test_stablecoins_left_from_a_repayment_can_go_back() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"], waitingCoins: { riskyOwner: "40" } })
             fake.estimate = privatePlan
