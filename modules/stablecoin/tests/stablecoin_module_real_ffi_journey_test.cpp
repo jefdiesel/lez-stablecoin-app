@@ -857,18 +857,28 @@ LOGOS_TEST(a_wallet_that_is_gone_ends_the_proof_and_a_busy_one_does_not) {
     LOGOS_ASSERT_EQ(state().at("state"), json("working"));
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("error"), json("wallet_busy"));
     LOGOS_ASSERT_EQ(wallet.looks, 1);
-    for (const char* code : {"timeout", "transport_error", ""}) {
+    for (const char* code : {"timeout", "transport_error"}) {
         looked(code);
         LOGOS_ASSERT_EQ(state().at("state"), json("working"));
     }
-    LOGOS_ASSERT_EQ(wallet.looks, 4);
+    LOGOS_ASSERT_EQ(wallet.looks, 3);
     // Gone: what it sent isn't known, and the module is free again.
     const auto first = std::exchange(wallet.looked_for, nullptr);
     first({"", [] { logos::CallError gone; gone.code = "object_unavailable"; return gone; }()});
     LOGOS_ASSERT_EQ(state().at("state"), json("ended"));
     LOGOS_ASSERT_EQ(state().at("result").at("error"), json("submission_unknown"));
     LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
-    LOGOS_ASSERT_EQ(wallet.looks, 4);
+    LOGOS_ASSERT_EQ(wallet.looks, 3);
+    // The answer comes after all: then the transaction is known.
+    wallet.proven({wallet.reply, {}});
+    LOGOS_ASSERT_EQ(state().at("result").at("transactionId"), json(TX));
+    // A wallet that was started again is found and answers, before the one before it did.
+    request["submissionId"] = "again";
+    LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("state"), json("working"));
+    f.module.syncPrivateAccounts();
+    looked("");
+    LOGOS_ASSERT_EQ(f.module.submissionState({{"submissionId", "again"}}).at("result").at("error"), json("submission_unknown"));
+    LOGOS_ASSERT_EQ(f.module.syncPrivateAccounts().at("status"), json("ok"));
     // An answer isn't undone by a wallet that ends after it.
     request["submissionId"] = "two";
     LOGOS_ASSERT_EQ(f.module.transferFunds(request).at("state"), json("working"));

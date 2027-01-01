@@ -682,7 +682,9 @@ bool StablecoinModuleImpl::proving() const {
 bool StablecoinModuleImpl::walletBusy() noexcept {
     // Nobody tells a waiting call that the wallet's process has ended: it would wait until its time
     // is up. So whoever asks has the wallet looked for too. A wallet that proves is there and doesn't
-    // answer. One that is gone isn't found. Each is asked only when the last asking is over.
+    // answer: it takes one call after the other. One that is gone isn't found. And one that answers
+    // this before the transaction was started again since, and knows nothing of it. Each is asked
+    // only when the last asking is over. Should the answer come after all, it replaces this one.
     const auto looking = wallet_looked_for_;
     try {
         if (!proving()) return false;
@@ -692,10 +694,11 @@ bool StablecoinModuleImpl::walletBusy() noexcept {
         modules().lez_core.account_id_from_base58AsyncResult(
             "", [state, looking](logos::AsyncResult<std::string> answer) {
                 *looking = false;
-                if (answer.error.code != "object_unavailable" || state->at("state") != "working") return;
+                const bool gone = answer.error.code == "object_unavailable", another = answer.error.ok();
+                if ((!gone && !another) || state->at("state") != "working") return;
                 // What it sent before it ended isn't known.
                 auto result = publicError("submission_unknown");
-                result["reason"] = answer.error.message;
+                result["reason"] = gone ? answer.error.message : "the wallet was started again";
                 *state = {{"state", "ended"}, {"result", result}};
             },
             WALLET_CHECK_MILLISECONDS);
