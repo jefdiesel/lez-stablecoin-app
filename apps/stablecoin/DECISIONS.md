@@ -603,3 +603,14 @@ Newest last. Each entry is what was decided and why.
     transaction went through, failed, or was overtaken. In the middle of an action the chain shows which,
     because the next step is worked out from it. At the end the module answers `unsure`. A closing is
     done when the position is gone; otherwise it stays noted as begun.
+84. **Each step counts with what it costs, and several private accounts can pay for an action.** The
+    closing of a position on the public testnet was refused for its fees on 1 January 2027, about
+    half a million short, although its account held enough. Two reasons. Every step without a proof
+    counted as half a proven one, 2.6 million, and takes 0.15 to 2.3 million. Now it counts with its
+    gas at today's price, and a proven one with what a trial of a proven transfer costs. And only
+    one private account could give the position its fees. Moving more to a private account, as the
+    page advised, made a second one and didn't help. Now the largest gives first, then the next. An
+    account that gives all it can shows by the amount what it held, as for collateral (53). The page
+    names an amount that is enough: it counts the fee of moving it and the fee of sending it on.
+    Bringing unused fees back isn't counted as needed. An action that had just enough otherwise
+    asked for more in the middle, once the private account could no longer pay for the last step.

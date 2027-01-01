@@ -1652,7 +1652,7 @@ QVariantMap StablecoinUiBackend::beginPrivately(QVariantMap& request, const QVar
     auto& module = m_logos->stablecoin_module;
     const Timeout timeout(PRIVATE_TIMEOUT_MILLISECONDS);
     QVariantMap asked = privateRequest(request), fee;
-    for (const char* key : { "estimatedFee", "feeEach", "setAside", "transactions" })
+    for (const char* key : { "estimatedFee", "feeEach", "gasPrice", "setAside", "transactions" })
         fee[QLatin1String(key)] = text(agreedFee, key);
     asked[QStringLiteral("agreedFee")] = fee;
     if (giveUpLast)

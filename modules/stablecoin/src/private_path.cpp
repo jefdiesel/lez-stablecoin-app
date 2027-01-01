@@ -228,20 +228,28 @@ struct Planner {
                 fail("not_worth_moving");
         }
     }
-    // What a step is likely to take, in halves of a plain proven transfer. Measured on a local
-    // chain; see DECISIONS.md.
-    static Amount halvesOf(const Step& step)
+    // What a step is likely to take. A proven one is measured against a plain proven transfer. The
+    // others take gas that hardly changes, at today's price: the most each took on the public
+    // testnet, see TESTNET.md and DECISIONS.md. Without a price they count as half a transfer.
+    static Amount costOf(const Step& step, Amount transfer, Amount gasPrice)
     {
-        return !step.proof ? 1 : step.name == "mint" || step.name == "withdraw" ? 3 : 2;
+        if (step.proof)
+            return step.name == "mint" || step.name == "withdraw" ? transfer * 3 / 2 : transfer;
+        const Amount gas = step.method == "prepareHolding" ? 42'500 : step.name == "open" ? 164'800
+            : step.name == "deposit" ? 73'700 : step.name == "repay" ? 290'000 : step.name == "close" ? 18'700 : 0;
+        return gas == 0 || gasPrice == 0 || gasPrice > LARGEST / 1'000'000 ? transfer / 2 : gas * gasPrice;
+    }
+    Amount likelyOf(const Step& step) const
+    {
+        const Amount likely = amount(text(request, "estimatedFee"));
+        return costOf(step, likely == 0 ? feeEach : likely, amount(text(request, "gasPrice")));
     }
     // What the person is told about the money before it moves.
     void count()
     {
-        const Amount likely = amount(text(request, "estimatedFee"));
-        const Amount each = likely == 0 ? feeEach : likely;
         Amount fees = 0, leaves = 0, comes = 0, goes = 0;
         for (const Step& step : plan.steps) {
-            const Amount fee = each * halvesOf(step) / 2;
+            const Amount fee = likelyOf(step);
             fees += fee;
             (text(step.request, "feePayerId") == owner ? goes : leaves) += fee;
             if (step.name == "fund")
@@ -257,17 +265,18 @@ struct Planner {
     void fund()
     {
         // What they are likely to take, and what the network sets aside beyond that for the last one.
-        Amount halves = 0;
+        // Bringing the rest back is left out: it is only done with what there is. Else an action that
+        // took most of the money from a private account would ask for more as soon as that one can't
+        // pay for the last step any more.
+        Amount likely = 0;
         for (const Step& step : plan.steps)
-            halves += text(step.request, "feePayerId") != payer ? 0 : halvesOf(step);
+            likely += text(step.request, "feePayerId") != payer || (payer == owner && step.name == "refund") ? 0 : likelyOf(step);
         // Private accounts pay for all of them, each checked when its step was made.
-        if (halves == 0)
+        if (likely == 0)
             return;
-        const Amount likely = amount(text(request, "estimatedFee"));
-        const Amount each = likely == 0 ? feeEach : likely;
         // Steps that name more accounts take up to 2.5 % more than the transfer measured. Without
         // room for that, an action begun with just enough stopped after its first payments.
-        const Amount need = (each + each / 20) * halves / 2 + feeEach;
+        const Amount need = likely + likely / 20 + feeEach;
         Amount have = held(payer, NATIVE);
         if (payer != owner)
             for (const Json& saved : chain.savings)
@@ -275,32 +284,45 @@ struct Planner {
                     have = amount(text(saved, NATIVE));
         if (plan.steps.empty() || have >= need || !plan.error.empty())
             return;
+        // What is moved for this arrives on an account of its own, which keeps the fee of sending it
+        // on. Moving it can take one more from the private accounts.
+        const Amount moving = feeEach * 2;
         if (payer != owner) {
-            fail("private_native_short", need - have);
+            fail("private_native_short", need + moving);
             return;
         }
         // More than the next look asks for: by then the account pays itself, for which the network
         // sets aside a little more than for a private one, and the price may have risen.
         const Amount enough = need + feeEach / 10;
         const Amount best = enough + feeEach * Amount(SPARE);
-        const std::vector<Json> savings = largestFirst(NATIVE);
-        const Amount saved = savings.empty() ? 0 : amount(text(savings.front(), NATIVE));
-        // The payer needs its own fee on top, and keeps another for the last step if it can. The
-        // amount is public, so it is one of three and never the payer's balance less something.
-        const Amount most = saved > feeEach ? saved - feeEach : 0;
         // After a closing there is no later. It gets what it needs, and what isn't used comes back.
         const bool ends = text(request, "operation") == "close";
-        const Amount much = !ends && best + lastFee() <= most ? best
-            : enough + feeEach * 3 - have + lastFee() <= most ? enough + feeEach * 3 - have : enough - have;
-        if (much > most) {
-            fail("private_native_short", much - most);
+        // From the largest one, and from the next ones too if that isn't enough. The plan is made
+        // again after each, and then has to come to the same.
+        std::vector<Step> first;
+        for (const Json& saved : largestFirst(NATIVE)) {
+            // The payer needs its own fee on top, and keeps another for the last step if it can. The
+            // amount is public, so it is one of three and never the payer's balance less something,
+            // unless one account isn't enough.
+            const Amount all = amount(text(saved, NATIVE)), most = all > feeEach ? all - feeEach : 0;
+            if (most == 0)
+                break;
+            const Amount much = !ends && best + lastFee() <= most ? best
+                : enough + feeEach * 3 - have + lastFee() <= most ? enough + feeEach * 3 - have
+                : std::min(enough - have, most);
+            const std::string source = text(saved, "accountId");
+            transfer("fund", NATIVE, source, payer, much, { { "feePayerId", source } });
+            first.push_back(std::move(plan.steps.back()));
+            plan.steps.pop_back();
+            have += much;
+            if (have >= enough)
+                break;
+        }
+        if (have < enough) {
+            fail("private_native_short", enough - have + moving);
             return;
         }
-        const std::vector<Step> rest = std::exchange(plan.steps, {});
-        const std::string source = text(savings.front(), "accountId");
-        transfer("fund", NATIVE, source, payer, much,
-                 { { "feePayerId", source } });
-        plan.steps.insert(plan.steps.end(), rest.begin(), rest.end());
+        plan.steps.insert(plan.steps.begin(), first.begin(), first.end());
         // What is left of it in the end. The account held too little to plan that before.
         if (ends && !contains(plan.names(), "refund"))
             transfer("refund", NATIVE, owner, account(CHANGE), feeEach);
@@ -313,7 +335,7 @@ struct Planner {
         const Amount saved = savings.empty() ? 0 : amount(text(savings.front(), NATIVE));
         const Amount need = feeEach * 2;
         if (saved < need) {
-            fail("private_native_short", need - saved);
+            fail("private_native_short", need + feeEach);
             return;
         }
         const std::string source = text(savings.front(), "accountId");
@@ -323,10 +345,14 @@ struct Planner {
     // measured.
     void limit()
     {
-        // At the price that was agreed to, when the action already runs.
-        const Amount agreed = amount(text(request, "limitEach"));
-        for (Step& step : plan.steps)
-            step.most = text((agreed == 0 ? feeEach : agreed) * halvesOf(step) / 2 * 11 / 10 * 5 / 4);
+        // At the price that was agreed to, when the action already runs. What is set aside for a
+        // public step is a quarter more than it takes.
+        const Amount agreed = amount(text(request, "limitEach")), price = amount(text(request, "limitPrice"));
+        for (Step& step : plan.steps) {
+            const Amount aside = costOf(step, agreed == 0 ? feeEach : agreed,
+                                        (agreed == 0 ? amount(text(request, "gasPrice")) : price) * 5 / 4);
+            step.most = text(aside * 11 / 10 * 5 / 4);
+        }
     }
 
     void run()

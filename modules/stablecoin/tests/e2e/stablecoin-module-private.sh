@@ -152,9 +152,33 @@ eventually "private accounts hold" "8400000 520000 true" held
 # Its own account signs every step once.
 eventually "transactions its account signed" "$count" nonce "$OWNER"
 
+echo "# As little money, and as little known, as after a restore on the public testnet"
+# What the position's account and the largest private one held there on 1 January 2027, when the
+# closing was refused for its fees. The public account that paid for all of this pays here too.
+native() { ask accountFunds '{accountIds: [$id]}' --arg id "$1" | jq -r '.accounts[0].native'; }
+leave() {
+  local have
+  have="$(native "$1")"
+  answer="$(ask transferFunds '{asset: "native", fromId: $from, toId: $to, signerId: $to, feePayerId: $to, amount: $much}' \
+    --arg from "$1" --arg to "$payer" --arg much "$((have - $2))")"
+  [ "$(field .status)" = ok ] || stop "taking money from $1"
+  synced_native() { module_call syncPrivateAccounts >/dev/null && native "$1"; }
+  eventually "what $1 holds" "$2" synced_native "$1"
+}
+module_call syncPrivateAccounts >/dev/null
+saved="$(ask accountFunds '{}' | jq -r '[.accounts[] | select((.native // "0") != "0")] | max_by(.native | tonumber) | .accountId')"
+leave "$OWNER" 39601183
+leave "$saved" 20911263
+# The notes stay on the old computer.
+find "$work/session" -name 'private-positions-*' -delete
+begin "$(jq -cn --arg id "$SAVER" '{operation: "hide", ownerId: $id, assets: ["native"], nativeAmount: "11000000"}')"
+go_on "a second private account has a little for fees"
+
 echo "# Close"
 burn="$(ask positionOverview '{ownerId: $id}' --arg id "$OWNER" | jq -r .position.repay.fullWithAllowance)"
 begin "$(jq -cn --arg id "$OWNER" --arg burn "$burn" '{operation: "close", ownerId: $id, maximumBurn: $burn}')"
+steps="$(jq -r '[.steps[].name] | join(" ")' <<<"$answer")"
+[ "$steps" = "fund till settle settle repay back withdraw close purse sweep refund" ] || stop "the closing takes $steps"
 till="$(ask privateAccounts '{ownerIds: [$id]}' --arg id "$OWNER" | jq -r --arg id "$OWNER" '.positions[$id].till // empty')"
 go_on "the position is closed"
 gone() { ask positionAccount '{ownerId: $id}' --arg id "$OWNER" | jq -r '.status + .error'; }

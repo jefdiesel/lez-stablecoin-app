@@ -276,9 +276,11 @@ Item {
             press("stableOpenPosition")
             shown("stableOpenCollateral").text = "3000"
             tryVerify(function() { return shown("stableOpenError") !== null })
-            verify(shown("stableOpenError").message.indexOf("12") > 0, shown("stableOpenError").message)
+            verify(shown("stableOpenError").message.indexOf("Move at least 12 more there") > 0, shown("stableOpenError").message)
             verify(!shown("stableOpenSubmit").enabled)
             compare(shown("stablePreviewFeePayer").full, "newOwner")
+            // The fee of one step isn't the fee of all.
+            compare(shown("stablePreviewFee"), null)
         }
         function test_a_private_position_stays_private_when_it_changes() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"] })

@@ -702,3 +702,28 @@ LOGOS_TEST(public_use_is_told_apart_as_private_perhaps_fine_or_unknown)
     { std::ofstream(bench.book().path(), std::ios::trunc) << "half a fi"; }
     LOGOS_ASSERT_EQ(word(use("payer"), "use"), std::string("may_be_private"));
 }
+
+// One private account with enough for a fee isn't always enough for all of them. The next one gives
+// the rest, and nothing if the first part is enough by then.
+LOGOS_TEST(two_private_accounts_give_the_fees_together)
+{
+    for (const bool helped : {false, true}) {
+        Bench bench;
+        bench.world.costs = {{"fund", "3"}, {"keep", "1"}, {"supply", "3"}, {"open", "1"}};
+        bench.world.add("savings", true, "20", "500", {});
+        bench.world.add("second", true, "20");
+        // The bench knows a step by its method only.
+        bench.world.costs["prepareHolding"] = bench.world.costs["openPosition"] = "1";
+        const auto shown = bench.module->preview(bench.request("open", "300"));
+        LOGOS_ASSERT_EQ(word(shown, "transactions"), std::string("5"));
+        LOGOS_ASSERT_EQ(word(shown, "setAside"), std::string("16"));
+        const auto id = word(bench.begin(bench.request("open", "300")), "actionId");
+        bench.module->next({{"actionId", id}});
+        bench.prove();
+        if (helped) bench.world.move(OWNER, "native", "10", true), bench.world.refresh();
+        LOGOS_ASSERT_EQ(bench.finish(id), std::string("done"));
+        LOGOS_ASSERT_EQ(bench.sends, helped ? 4 : 5);
+        LOGOS_ASSERT_EQ(bench.world.chain.collateral, std::string("300"));
+        LOGOS_ASSERT_EQ(word(bench.world.all["second"], "native"), std::string(helped ? "20" : "11"));
+    }
+}

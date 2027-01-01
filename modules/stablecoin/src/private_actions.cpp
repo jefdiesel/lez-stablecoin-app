@@ -322,6 +322,7 @@ std::string Actions::feeForEach(const path::Chain& chain, Json& request)
         if (!believable(text(tried, "setAside"))) return "private_estimate_failed";
         request["feeEach"] = text(tried, "setAside");
         request["estimatedFee"] = text(tried, "estimatedFee");
+        request["gasPrice"] = text(tried, "gasPrice");
         // An account that can't pay for itself has it paid by a private one.
         if (hides && from == saver && !path::isZero(path::difference(text(tried, "setAside"), own)))
             request["payer"] = saver;
@@ -363,6 +364,7 @@ Json Actions::preview(Json request)
     result["shortBy"] = plan.shortBy;
     result["estimatedFee"] = text(request, "estimatedFee");
     result["feeEach"] = text(request, "feeEach");
+    result["gasPrice"] = text(request, "gasPrice");
     result["transactions"] = std::to_string(plan.steps.size());
     result["proofs"] = std::to_string(plan.proofs());
     // What arrives on a private account: an amount can be named, and a fee may have to stay.
@@ -390,7 +392,7 @@ Json Actions::start(Json request)
     request.erase("agreedFee");
     const bool giveUp = flag(request, "giveUpLast");
     request.erase("giveUpLast");
-    for (const char* ours : {"feeEach", "estimatedFee", "agreedFeeEach", "limitEach", "looseCollateral", "payer", "accounts"}) request.erase(ours);
+    for (const char* ours : {"feeEach", "estimatedFee", "gasPrice", "agreedFeeEach", "limitEach", "limitPrice", "looseCollateral", "payer", "accounts"}) request.erase(ours);
     request.erase(PASSED);
     request["ownerId"] = owner;
 
@@ -460,7 +462,10 @@ Json Actions::start(Json request)
         return bad("fee_rose");
     // Every step is compared with it again.
     request["agreedFeeEach"] = text(agreed, "estimatedFee");
-    if (const auto each = text(agreed, "feeEach"); believable(each)) request["limitEach"] = each;
+    if (const auto each = text(agreed, "feeEach"); believable(each)) {
+        request["limitEach"] = each;
+        request["limitPrice"] = text(agreed, "gasPrice");
+    }
 
     const auto read = host_.notes().read();
     if (!read.error.empty()) return bad("records_busy");
@@ -639,8 +644,9 @@ Json Actions::check(const std::string& step, const Json& request)
     if (!problem.empty() || first != step) {
         // The repayment took all that was set ready for it, or moving what is left of the fees
         // would cost more than it brings.
-        if (problem.empty() && plan.error.empty() && contains(CLEANING, step) && !contains(names, step)
-            && (names.empty() || contains(CLEANING, first))) {
+        // And what an account got for fees can be enough without the next one's part.
+        if (problem.empty() && plan.error.empty() && !contains(names, step)
+            && (step == "fund" ? !names.empty() : contains(CLEANING, step) && (names.empty() || contains(CLEANING, first)))) {
             auto result = good();
             result["skip"] = true;
             return result;

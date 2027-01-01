@@ -229,7 +229,9 @@ function explain(code, reason) {
     case "private_native_none":
         return qsTr("None of your private accounts holds enough of the network's token for a fee. Open the Privacy page and move some there first.")
     case "private_native_short":
-        return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position. Move some there on the Privacy page.") + shortText(reason)
+        return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position.") + " "
+            + (clean(reason) !== "" && !isZero(reason) ? qsTr("Move at least %1 more there on the Privacy page, all at once.").arg(breakable(owed(reason)))
+                                                       : qsTr("Move some there on the Privacy page."))
     case "not_worth_moving":
         return qsTr("Moving this to a private account costs more than there is, or no private account can pay for it. From your wallet you can send it to another public account for a small fee. That shows both are yours.")
     case "more_than_there_is": return qsTr("That is more than this account has.")
@@ -391,7 +393,7 @@ function refusal(operation, result) {
 
 // The part of an estimate that the user agrees to.
 function priceOf(estimate) {
-    return { estimatedFee: clean(estimate.estimatedFee), feeEach: clean(estimate.feeEach), setAside: clean(estimate.setAside) || "0",
+    return { estimatedFee: clean(estimate.estimatedFee), feeEach: clean(estimate.feeEach), gasPrice: clean(estimate.gasPrice), setAside: clean(estimate.setAside) || "0",
              transactions: clean(estimate.transactions), limits: estimate.limits || ({}) }
 }
 

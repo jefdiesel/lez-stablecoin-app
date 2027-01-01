@@ -133,7 +133,8 @@ QtObject {
             if (asked.fromPrivate === true) {
                 root.steps = result.steps || []
                 root.money = result.status === "ok" ? result : null
-                root.fee = String(result.fees || result.estimatedFee || "")
+                // A refusal knows the fee of one step, not of all.
+                root.fee = result.status === "ok" ? String(result.fees || result.estimatedFee || "") : ""
                 root.agreedFee = T.priceOf(result)
                 if (result.status !== "ok") {
                     root.error = String(result.error || "backend_error")

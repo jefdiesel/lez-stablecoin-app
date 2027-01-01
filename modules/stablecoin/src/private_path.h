@@ -68,7 +68,8 @@ std::vector<std::string> accountsFor(const Json& request, const Chain& chain);
 // close, or hide: what the account holds goes to private accounts, or only the `assets` named,
 // and of the native token no more than nativeAmount), ownerId, the amounts as for the public
 // way, maximumBurn for closing, feeEach: what the network sets aside for one proven transfer,
-// and estimatedFee: what that is likely to take. For hide a `payer` may be named, a private
+// estimatedFee: what that is likely to take, and gasPrice, for the steps without a proof. limitEach
+// and limitPrice are the first and the last of these as they were agreed to. For hide a `payer` may be named, a private
 // account that pays instead of the owner. For claim the owner gets the fee of a claim, which
 // liquidation_module then sends. `accounts` are the four above.
 Plan plan(const Json& request, const Json& accounts, const Chain& chain);
