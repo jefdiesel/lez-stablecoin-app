@@ -62,6 +62,9 @@ struct FakeChain {
     int fee = FEE;
     int maximumFee = 0;
     int unlimited = 0;
+    // Of public steps: the price of gas, 0 if the trial doesn't tell, and the limit each was sent with.
+    int gasPrice = 2;
+    QStringList limits;
     // The price rises between the last look at it and the proof.
     int feeAtTheProof = 0;
     QMap<QString, Funds> funds;
@@ -524,6 +527,12 @@ struct FakeStablecoinModule {
     QVariantMap prepareHolding(const QVariantMap& r, logos::CallError* e = nullptr, Timeout t = Timeout())
     {
         const QString id = word(r, "accountId"), asset = word(r, "asset");
+        // From public accounts it is one step like the others.
+        if (word(r, "feePayerId") == QStringLiteral("payer") && !chain->funds.value(id).hidden && !r.contains(QStringLiteral("submissionId")))
+            return send("holding", { { QStringLiteral("ownerId"), id }, { QStringLiteral("feePayerId"), QStringLiteral("payer") },
+                                     { QStringLiteral("dryRun"), r.value(QStringLiteral("dryRun")) },
+                                     { QStringLiteral("maximumFee"), r.value(QStringLiteral("maximumFee")) },
+                                     { QStringLiteral("expected"), r.value(QStringLiteral("expected")) } }, "amount", e, t);
         FakeChain* const c = chain;
         return prove(QStringLiteral("prepare"), r, 0, [c, id, asset] {
             int* const held = part(c->funds[id], asset);
@@ -567,9 +576,14 @@ struct FakeStablecoinModule {
             return sendPrivately(QLatin1String(step), request, number(request, amount), error, timeout);
         if (request.value(QStringLiteral("dryRun")).toBool()) {
             QVariantMap result = ok(QStringLiteral("estimatedFee"), QStringLiteral("5"));
+            if (chain->gasPrice > 0) {
+                result[QStringLiteral("gasPrice")] = QString::number(chain->gasPrice);
+                result[QStringLiteral("leastLimit")] = QStringLiteral("6");
+            }
             result[QStringLiteral("wouldRevert")] = chain->cannotSign || chain->trialReverts;
             return result;
         }
+        chain->limits << word(request, "maximumFee");
         chain->expected = request.value(QStringLiteral("expected")).toMap();
         return chain->send(QLatin1String(step), owner(request), number(request, amount), error, timeout);
     }
@@ -679,16 +693,6 @@ struct FakeStablecoinModule {
     QVariantMap dismissPrivate(const QVariantMap& r) { return fromJson(actions().dismiss(toJson(r))); }
     QVariantMap checkPublicUse(const QVariantMap& r) { return fromJson(actions().checkPublicUse(toJson(r))); }
     QVariantMap agreePublicUse(const QVariantMap& r) { return fromJson(actions().agreePublicUse(toJson(r))); }
-};
-
-struct FakeTokenModule {
-    FakeChain* chain;
-
-    QVariantMap initializeHolding(const QString&, const QString& owner, const QString&,
-                                  logos::CallError* error = nullptr, Timeout timeout = Timeout())
-    {
-        return chain->send(QStringLiteral("holding"), owner, 0, error, timeout);
-    }
 };
 
 struct FakeLezCore {
@@ -830,7 +834,6 @@ struct FakeLiquidationModule {
 struct LogosModules {
     FakeChain chain;
     FakeLezCore lez_core { &chain };
-    FakeTokenModule token_module { &chain };
     FakeStablecoinModule stablecoin_module { &chain };
     FakeLiquidationModule liquidation_module { &chain };
 };

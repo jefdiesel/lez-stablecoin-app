@@ -137,8 +137,18 @@ struct App {
     {
         const QVariantMap estimate = backend->estimateFee(request);
         QVariantMap fee;
-        for (const char* name : { "estimatedFee", "setAside", "transactions" }) fee[QLatin1String(name)] = estimate.value(QLatin1String(name));
+        for (const char* name : { "estimatedFee", "feeEach", "setAside", "transactions", "limits" }) fee[QLatin1String(name)] = estimate.value(QLatin1String(name));
         request[QStringLiteral("agreedFee")] = fee;
+        return request;
+    }
+    // For tests that are about something else: with limits that are never reached.
+    static QVariantMap limited(QVariantMap request)
+    {
+        if (request.contains(QStringLiteral("agreedFee"))) return request;
+        QVariantMap limits;
+        for (const char* step : { "open", "holding", "mint", "deposit", "withdraw", "repay", "close" })
+            limits[QLatin1String(step)] = QStringLiteral("1000000");
+        request[QStringLiteral("agreedFee")] = QVariantMap { { QStringLiteral("limits"), limits } };
         return request;
     }
     QVariantMap claim(const QString& owner)
@@ -165,7 +175,7 @@ struct App {
     QString recordsError() const { return backend->property("recordsError").toString(); }
     QString start(const QVariantMap& request)
     {
-        const QVariantMap result = backend->startOperation(request);
+        const QVariantMap result = backend->startOperation(limited(request));
         return result.value(QStringLiteral("error")).toString();
     }
 
@@ -940,7 +950,7 @@ private slots:
         // Offered for ten minutes: 100 of debt and 60 of fee.
         const QVariantMap old = app.agreed("repay", 0, 160);
         chain().now = 470;
-        QVariantMap answer = app.backend->startOperation(app.agreed("repay", 0, 160));
+        QVariantMap answer = app.backend->startOperation(app.limited(app.agreed("repay", 0, 160)));
         QCOMPARE(answer.value(QStringLiteral("error")).toString(), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
         QCOMPARE(chain().positions[ME].debt, 0);
@@ -1182,16 +1192,57 @@ private slots:
                                  answer.value(QStringLiteral("estimatedFee")).toString(), answer.value(QStringLiteral("fees")).toString() };
         };
         QCOMPARE(fees(app.question("deposit", 10, 0)), (QStringList { {}, QStringLiteral("1"), QStringLiteral("5"), {} }));
-        // 5 for repaying, 1.9 for the collateral and 0.3 for closing, each rounded up.
-        QCOMPARE(fees(app.agreedClose(100)), (QStringList { {}, QStringLiteral("3"), QStringLiteral("5"), QStringLiteral("8") }));
+        // 5 for repaying as tried out, and for the others their gas by the price, 2.
+        QCOMPARE(fees(app.agreedClose(100)), (QStringList { {}, QStringLiteral("3"), QStringLiteral("5"), QString::number(5 + 2 * (103757 + 18632)) }));
         QVariantMap first = app.question("mint", 0, 10);
         first.remove(QStringLiteral("userStablecoinHoldingId"));
         const QStringList both = fees(first);
         QCOMPARE(both.at(0), QString());
         QCOMPARE(both.at(1), QStringLiteral("2"));
         QVERIFY(both.at(2).toInt() > 0);
-        QCOMPARE(both.at(3).toInt(), both.at(2).toInt() + (both.at(2).toInt() * 247660 + 42464) / 42465);
+        QCOMPARE(both.at(3).toInt(), both.at(2).toInt() + 2 * 247660);
         QCOMPARE(chain().accepted.size(), 0);
+    }
+
+    // What the page calls the most is the sum of the limits that are signed.
+    void noPublicStepCostsMoreThanWasShown()
+    {
+        App app(*logos);
+        QVariantMap closing = app.agreedClose(100);
+        const QVariantMap shown = app.backend->estimateFee(closing);
+        closing = app.priced(closing);
+        QCOMPARE(app.start(closing), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        // Half as much again as the least that the network takes for the first.
+        QCOMPARE(chain().limits, (QStringList { QStringLiteral("9"), QString::number(3 * 103757), QString::number(3 * 18632) }));
+        qulonglong all = 0;
+        for (const QString& limit : std::as_const(chain().limits)) all += limit.toULongLong();
+        QCOMPARE(shown.value(QStringLiteral("most")).toString(), QString::number(all));
+        // The account for the stablecoins has one as well.
+        chain().hasStablecoin = false;
+        chain().limits.clear();
+        QVariantMap first = app.question("open", 300, 50);
+        first[QStringLiteral("ownerId")] = QStringLiteral("new");
+        first.remove(QStringLiteral("userStablecoinHoldingId"));
+        first[QStringLiteral("shown")] = app.backend->previewOperation(first).value(QStringLiteral("preview")).toMap();
+        QCOMPARE(app.start(app.priced(first)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
+        QCOMPARE(chain().limits, (QStringList { QStringLiteral("9"), QString::number(3 * 42465), QString::number(3 * 247660) }));
+    }
+    void nothingIsSentWithoutALimit()
+    {
+        App app(*logos);
+        QVariantMap request = app.agreed("mint", 0, 50);
+        request[QStringLiteral("agreedFee")] = QVariantMap { { QStringLiteral("estimatedFee"), QStringLiteral("5") } };
+        QCOMPARE(app.start(request), QStringLiteral("fee_rose"));
+        // The sender can't smuggle one in beside the price that was shown.
+        request[QStringLiteral("limits")] = QVariantMap { { QStringLiteral("mint"), QStringLiteral("9") } };
+        QCOMPARE(app.start(request), QStringLiteral("fee_rose"));
+        QCOMPARE(chain().accepted.size(), 0);
+        // And a trial that doesn't say what it can cost is no estimate.
+        chain().gasPrice = 0;
+        QCOMPARE(app.backend->estimateFee(app.question("deposit", 10, 0)).value(QStringLiteral("error")).toString(),
+                 QStringLiteral("account_read_failed"));
     }
 
     // The lez_core that Logos published signs nothing. Said at the estimate, before any proof.

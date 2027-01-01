@@ -90,7 +90,7 @@ A position's debt comes as `debt` (fixed point, exact, what the program's collat
 
 Every request below requires `feePayerId`, a funded public wallet account. Provide account addresses as base58 or hex. Use decimal strings for amounts and parameters to preserve precision across language boundaries. Successful submission returns `transactionId`. Actor grants and fee payment are independent. The wallet must hold the fee payer and every account whose actor grants authorization.
 
-Add `"dryRun": true` to any request to have the wallet simulate the transaction without sending it. The result has `estimatedFee`, `wouldRevert` and `revertReason`. A transaction the wallet refuses to send returns `wallet_submission_failed` with the wallet's own `reason`.
+Add `"dryRun": true` to any request to have the wallet simulate the transaction without sending it. The result has `estimatedFee`, `leastLimit`, `gasPrice`, `wouldRevert` and `revertReason`. With `maximumFee`, a request is tried out first and the public account that pays signs for no more than that. A private account that pays can't sign for a limit: there it is the last check before the proof. A transaction the wallet refuses to send returns `wallet_submission_failed` with the wallet's own `reason`.
 
 These errors say what is known about the transaction:
 
@@ -98,7 +98,7 @@ These errors say what is known about the transaction:
 | --- | --- |
 | `would_revert` | Not sent. The wallet's simulation failed; `reason` has the program's message when a second simulation gives one. |
 | `fee_payer_short` | Not sent. The fee payer holds less than the network sets aside for the fee now: its balance is too low, or the price of a fee rose after the estimate. Before a proof this is compared with the highest fee that gets signed, which covers a rise while the proof is made. |
-| `fee_rose` | Not sent and not proven. For this private transaction the network now sets aside more than the `maximumFee` of the request. |
+| `fee_rose` | Not sent and not proven. The network now asks for more than the `maximumFee` of the request: for a private transaction what it sets aside, for a public one the lowest limit it accepts. |
 | `private_trial_failed` | Not sent and not proven. The wallet tries every private transaction out first, and this one failed without a reason. Most often the private account that pays holds too little. |
 | `submission_unknown` | It may have been sent: the call timed out or the network failed. Don't send again before the signers' nonces moved. |
 

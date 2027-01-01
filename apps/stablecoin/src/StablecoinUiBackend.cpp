@@ -219,32 +219,6 @@ QVariantMap submissionResult(const QVariantMap& result, const logos::CallError& 
     return text(result, "error") == QStringLiteral("nonce_moved") ? errorResult(QStringLiteral("earlier_went_first")) : result;
 }
 
-// token_module reports what its wallet call came to more coarsely than stablecoin_module.
-QVariantMap tokenResult(QVariantMap result)
-{
-    const QString error = text(result, "error");
-    if (error == QStringLiteral("wallet_submission_failed")) {
-        // It uses this only when the wallet's answer didn't arrive or made no sense.
-        result[QStringLiteral("error")] = QStringLiteral("submission_unknown");
-    } else if (error == QStringLiteral("transaction_refused")) {
-        static const QRegularExpression code(QStringLiteral("wallet FFI error ([0-9]+)"));
-        // LEZ's FfiOperationError: storage, network, query, runtime, sync, serialization,
-        // response size and internal errors can come after the transaction was accepted.
-        static const QStringList late { QStringLiteral("7"), QStringLiteral("8"), QStringLiteral("9"),
-                                        QStringLiteral("14"), QStringLiteral("16"), QStringLiteral("17"),
-                                        QStringLiteral("23"), QStringLiteral("24"), QStringLiteral("99") };
-        const QString number = code.match(text(result, "reason")).captured(1);
-        const bool unknown = late.contains(number) || number.toInt() > 26;
-        result[QStringLiteral("error")] = unknown ? QStringLiteral("submission_unknown")
-            : number == QStringLiteral("26") ? QStringLiteral("would_revert")
-            : number == QStringLiteral("12") || number == QStringLiteral("21")
-            ? QStringLiteral("fee_payer_short") : QStringLiteral("wallet_submission_failed");
-        if (number == QStringLiteral("26"))
-            result.remove(QStringLiteral("reason"));
-    }
-    return result;
-}
-
 // lez_core 0.8.1 as it was first published signs nothing, and gives no version or reason to tell
 // it by. In a trial that shows as a refusal by the program, or as the wallet's error 99. Only for
 // the plainest transaction does either mean that and nothing else.
@@ -296,14 +270,16 @@ const QString PRIVATE = QStringLiteral("fromPrivate");
 const QString ACTION = QStringLiteral("privateAction");
 const QString PROOFS = QStringLiteral("proofs");
 const QString NAMES = QStringLiteral("stepNames");
-// What one step of an operation with several took on the public testnet on 29 December 2026: the fees
-// of TESTNET.md by the price of that time, 8. Withdrawing is the one without a debt, when closing.
+// The gas one step of an operation with several took on the public testnet on 29 December 2026: the
+// fees of TESTNET.md by the price of that time, 8. Withdrawing is the one without a debt, when closing.
 const QMap<QString, quint64> GAS {
     { QStringLiteral("holding"), 42465 }, { QStringLiteral("open"), 164035 }, { QStringLiteral("mint"), 247660 },
     { QStringLiteral("repay"), 274161 }, { QStringLiteral("withdraw"), 103757 }, { QStringLiteral("close"), 18632 },
 };
 // Far above any fee, and low enough to multiply by those.
 constexpr quint64 MOST_FEE = 1'000'000'000'000;
+// What each step may cost at most. The network takes no more than the limit in the transaction.
+const QString LIMITS = QStringLiteral("limits");
 // The transaction that was given up for this one, empty if its ID isn't known.
 const QString GAVE_UP = QStringLiteral("gaveUp");
 // The owner's nonce that the first transaction has to have: that of one the person gave up on. If it
@@ -323,6 +299,13 @@ constexpr qsizetype OWN_AUCTIONS_AT_ONCE = 200;
 const QString RESTORED = QStringLiteral("restored/");
 // Set from the start of a restore until the wallet it made is open.
 const QString RESTORING = QStringLiteral("restoring");
+
+// The most that rose() still lets through, for what is shown.
+QString aQuarterMore(const QString& amount)
+{
+    const quint64 value = amount.toULongLong();
+    return QString::number(value + value / 4);
+}
 
 // A quarter more than was shown is the same price; beyond that the user hasn't seen it.
 bool rose(const QString& now, const QString& before)
@@ -1207,6 +1190,9 @@ QVariantMap StablecoinUiBackend::submitStep(const QString& step, QVariantMap& re
         request.remove(EXPECTED);
     if (step == QStringLiteral("fund"))
         return submitPrivately(step, request);
+    // The page said that it costs no more.
+    if (const QString limit = text(request.value(LIMITS).toMap(), step.toLatin1().constData()); !limit.isEmpty())
+        request[QStringLiteral("maximumFee")] = limit;
     if (step == CLAIM) {
         // The module runs it on the programs first, and refuses what differs from this.
         const QVariantMap agreed { { QStringLiteral("auctionId"), text(request, "auctionId") },
@@ -1229,10 +1215,14 @@ QVariantMap StablecoinUiBackend::submitStep(const QString& step, QVariantMap& re
     }
     if (step == QStringLiteral("holding")) {
         const QString owner = text(request, "ownerId");
-        const QVariantMap result = m_logos->token_module.initializeHolding(
-            text(protocol(), "stablecoinDefinitionId"), owner, text(request, "feePayerId"), &error, timeout);
+        QVariantMap asked { { QStringLiteral("accountId"), owner }, { QStringLiteral("asset"), QStringLiteral("stablecoin") },
+                            { QStringLiteral("feePayerId"), m_logos->lez_core.account_id_to_base58(text(request, "feePayerId")) } };
+        for (const QString& key : { QStringLiteral("maximumFee"), QStringLiteral("dryRun"), EXPECTED })
+            if (request.contains(key))
+                asked[key] = request.value(key);
+        const QVariantMap result = m_logos->stablecoin_module.prepareHolding(asked, &error, timeout);
         request[QStringLiteral("userStablecoinHoldingId")] = owner;
-        return tokenResult(submissionResult(result, error));
+        return submissionResult(result, error);
     }
     QVariantMap submission = request;
     const bool collateral = step != QStringLiteral("mint") && step != QStringLiteral("repay");
@@ -1292,18 +1282,7 @@ QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
     QVariantMap trial = withSettings(request);
     trial[QStringLiteral("feePayerId")] = feePayer();
     trial[QStringLiteral("dryRun")] = true;
-    QVariantMap result;
-    if (steps.first() == QStringLiteral("holding")) {
-        // token_module has no trial. This is the same transaction.
-        logos::CallError error;
-        result = m_logos->stablecoin_module.prepareHolding(
-            { { QStringLiteral("accountId"), text(request, "ownerId") }, { QStringLiteral("asset"), QStringLiteral("stablecoin") },
-              { QStringLiteral("feePayerId"), m_logos->lez_core.account_id_to_base58(feePayer()) }, { QStringLiteral("dryRun"), true } },
-            &error, Timeout(SUBMIT_TIMEOUT_MILLISECONDS));
-        result = submissionResult(result, error);
-    } else {
-        result = submitStep(steps.first(), trial);
-    }
+    QVariantMap result = submitStep(steps.first(), trial);
     // A trial sends nothing, so without an answer there is nothing to be unsure about.
     if (text(result, "status").isEmpty() || text(result, "error") == QStringLiteral("submission_unknown"))
         return errorResult(QStringLiteral("account_read_failed"));
@@ -1311,19 +1290,33 @@ QVariantMap StablecoinUiBackend::estimateFee(QVariantMap request)
     if (cannotSign(result) && walletCannotSign(text(request, "ownerId")))
         return errorResult(QStringLiteral("wallet_cannot_sign"));
     result[QStringLiteral("transactions")] = QString::number(steps.size());
-    // The later steps can't be tried out before the first is on the chain. They are worked out
-    // from its fee, by what each of them took.
-    const QString first = text(result, "estimatedFee");
-    bool known = false;
-    const quint64 fee = first.toULongLong(&known);
-    quint64 all = 0;
+    if (text(result, "status") != QStringLiteral("ok") || result.value(QStringLiteral("wouldRevert")).toBool())
+        return result;
+    // The later steps can't be tried out before the first is on the chain. They are worked out from
+    // the price of gas now and what each of them took. Half as much again covers a price that rises
+    // for a few blocks, a step that takes more, and the quarter that the wallet sets aside on top.
+    bool known = false, priced = false, limited = false;
+    const quint64 fee = text(result, "estimatedFee").toULongLong(&known);
+    const quint64 price = text(result, "gasPrice").toULongLong(&priced);
+    const quint64 least = text(result, "leastLimit").toULongLong(&limited);
+    quint64 all = 0, most = 0;
+    QVariantMap limits;
     for (const QString& step : steps) {
-        known = known && GAS.contains(step) && fee < MOST_FEE;
-        if (known)
-            all += step == steps.first() ? fee : (fee * GAS.value(step) + GAS.value(steps.first()) - 1) / GAS.value(steps.first());
+        const bool first = step == steps.first();
+        // Nobody can agree to a price that isn't there.
+        if (!known || !limited || fee >= MOST_FEE || least >= MOST_FEE
+            || (!first && (!priced || price >= MOST_FEE / 1'000'000 || !GAS.contains(step))))
+            return errorResult(QStringLiteral("account_read_failed"));
+        const quint64 about = first ? fee : price * GAS.value(step);
+        const quint64 limit = (first ? std::max(about, least) : about) * 3 / 2;
+        all += about;
+        most += limit;
+        limits[step] = QString::number(limit);
     }
-    if (known && steps.size() > 1)
+    if (steps.size() > 1)
         result[QStringLiteral("fees")] = QString::number(all);
+    result[QStringLiteral("most")] = QString::number(most);
+    result[LIMITS] = limits;
     return result;
 }
 
@@ -1365,6 +1358,8 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     const QVariantMap shown = request.take(QStringLiteral("shown")).toMap();
     const int told = request.take(QStringLiteral("earlier")).toInt();
     const QVariantMap agreedFee = request.take(QStringLiteral("agreedFee")).toMap();
+    request.remove(LIMITS);
+    request.remove(QStringLiteral("maximumFee"));
     const QStringList agreedAccounts = request.take(QStringLiteral("knownPublic")).toStringList();
     const bool agreedUnread = request.take(QStringLiteral("withoutLiquidations")).toBool();
     QVariantMap question = request.take(QStringLiteral("preview")).toMap();
@@ -1513,6 +1508,13 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
     // whoever pays, and the wallet's payer may be busy with something else.
     request[QStringLiteral("feePayerId")] = payer;
     request[QStringLiteral("recordKey")] = m_recordKey;
+    if (!itself && !claims) {
+        const QVariantMap limits = agreedFee.value(LIMITS).toMap();
+        for (const QString& step : steps)
+            if (!isPositive(limits.value(step).toString()))
+                return errorResult(QStringLiteral("fee_rose"));
+        request[LIMITS] = limits;
+    }
     // The reads above let other calls in, and the wallet's own reads of its balances.
     if (const QString why = blocker(); !why.isEmpty())
         return errorResult(why);
@@ -1650,7 +1652,7 @@ QVariantMap StablecoinUiBackend::beginPrivately(QVariantMap& request, const QVar
     auto& module = m_logos->stablecoin_module;
     const Timeout timeout(PRIVATE_TIMEOUT_MILLISECONDS);
     QVariantMap asked = privateRequest(request), fee;
-    for (const char* key : { "estimatedFee", "setAside", "transactions" })
+    for (const char* key : { "estimatedFee", "feeEach", "setAside", "transactions" })
         fee[QLatin1String(key)] = text(agreedFee, key);
     asked[QStringLiteral("agreedFee")] = fee;
     if (giveUpLast)
@@ -2074,6 +2076,8 @@ QVariantMap StablecoinUiBackend::fundedClaim(const QVariantMap& asked, QString c
     // The account holds no more than is set aside, so no more can be taken for the claim.
     for (const char* key : { "estimatedFee", "feeEach", "setAside", "leaves" })
         result[QLatin1String(key)] = text(plan, key);
+    result[QStringLiteral("most")] = QString::number(text(plan, "most").toULongLong()
+                                                     + aQuarterMore(text(plan, "setAside")).toULongLong());
     result[QStringLiteral("transactions")] = QStringLiteral("2");
     QVariantList steps = plan.value(QStringLiteral("steps")).toList();
     steps << QVariantMap { { QStringLiteral("name"), CLAIM }, { QStringLiteral("proof"), false } };
@@ -2131,5 +2135,6 @@ QVariantMap StablecoinUiBackend::previewClaim(QVariantMap request)
     result[QStringLiteral("estimatedFee")] = text(fee, "expected");
     result[QStringLiteral("setAside")] = text(fee, "maximum");
     result[QStringLiteral("ownAccount")] = itself;
+    result[QStringLiteral("most")] = aQuarterMore(text(fee, "maximum"));
     return result;
 }

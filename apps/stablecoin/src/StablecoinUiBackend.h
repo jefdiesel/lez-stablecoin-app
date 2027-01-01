@@ -24,8 +24,8 @@ class OperationFlow;
 class WalletController;
 
 // Source-side implementation of the Stablecoin UI view contract. Wallet lifecycle
-// stays in the reusable shared wallet classes; position reads, previews and
-// submissions go to stablecoin_module, token holdings to token_module.
+// stays in the reusable shared wallet classes; position reads, previews,
+// submissions and token accounts go to stablecoin_module.
 // Runs as the core module stablecoin_ui_backend ("backend": "module").
 class StablecoinUiBackend : public StablecoinUiBackendSimpleSource,
                        public LogosModuleContext {

@@ -27,7 +27,7 @@ struct Bench {
     std::vector<Proof> proofs;
     std::map<std::string, Json> ended;
     std::map<std::string, std::string> receipts;
-    Names sent;
+    Names sent, limits;
     // What the next send answers instead, and whether it goes through all the same.
     Json answer;
     bool arrives = false, allowed = true, behind = false;
@@ -148,6 +148,7 @@ struct Bench {
         LOGOS_ASSERT_EQ(word(note()["action"]["sent"], "submissionId"), id);
         const Step step {method, method, r, false, {}};
         sent.push_back(method);
+        limits.push_back(word(r, "maximumFee"));
         if (!answer.is_null()) {
             if (arrives) arrive(step, id);
             return std::exchange(answer, Json());
@@ -517,6 +518,30 @@ LOGOS_TEST(nobody_pays_more_than_was_agreed)
         LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("private_estimate_failed"));
     }
     LOGOS_ASSERT_EQ(bench.sends, 0);
+}
+
+// What the page calls the most is the sum of what each transaction may take, also when the price
+// rose by less than a quarter between the two.
+LOGOS_TEST(the_most_that_is_shown_is_the_limit_of_all_steps_together)
+{
+    Bench bench;
+    for (const auto& asked : {bench.request("open", "300", "100"), bench.request("close", "0", "110")}) {
+        bench.fee = FEE;
+        bench.limits.clear();
+        auto request = asked;
+        const auto shown = bench.module->preview(request);
+        LOGOS_ASSERT(!PrivatePath::isZero(PrivatePath::difference(word(shown, "most"), word(shown, "fees"))));
+        request["agreedFee"] = shown;
+        bench.fee = "12";
+        LOGOS_ASSERT_EQ(bench.finish(word(bench.module->start(request), "actionId")), std::string("done"));
+        LOGOS_ASSERT_EQ(std::to_string(bench.limits.size()), word(shown, "transactions"));
+        std::string all = "0";
+        for (const auto& limit : bench.limits) {
+            LOGOS_ASSERT(!PrivatePath::isZero(limit));
+            all = PrivatePath::sum(all, limit);
+        }
+        LOGOS_ASSERT_EQ(all, word(shown, "most"));
+    }
 }
 
 LOGOS_TEST(money_goes_back_only_to_private_accounts_of_this_wallet)

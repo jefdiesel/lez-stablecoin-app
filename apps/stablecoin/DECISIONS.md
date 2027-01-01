@@ -271,7 +271,7 @@ Newest last. Each entry is what was decided and why.
     read, and answers with the holdings of the two tokens and with the accounts it couldn't read.
     Only if there are none of those does a missing account not exist, also in the first list
     after a start. After ten seconds it stops reading and names the rest as unread, because the
-    app waits twenty for the answer. `token_module` still creates the account.
+    app waits twenty for the answer. `token_module` created the account until 80.
 44. **Refreshes are numbered.** A read of the chain can take long, and a second one can start and
     end within it. The result of the older one is dropped if a newer one is already shown. The
     same holds for the token accounts, and everything on its way is dropped when the wallet
@@ -576,12 +576,19 @@ Newest last. Each entry is what was decided and why.
     this device see the same. They name accounts and amounts, never a key or a phrase, and aren't
     encrypted. Whoever can read that folder learns which public accounts belong to one private position. The suite `stablecoin-module-private` goes through it
     without any app, and ends the module in the middle of a proof.
-80. **The fee shown is for every transaction of an operation.** Only the first one can be tried out:
-    the later ones need what it changes. They are worked out from its fee and the gas each step took
-    on the public testnet, where all of them were paid at one price (TESTNET.md). The module's
-    `prepareHolding` tries out the account for the stablecoins, which `token_module` can't. It is an
-    estimate: the price can move between two transactions, and another version of the program can take
-    more gas. The journey compares what was shown before closing with what was paid.
+80. **The fee shown is for every transaction of an operation, and nobody pays more than the most that is
+    shown.** Only the first one can be tried out: the later ones need what it changes. They are worked
+    out from the price of gas at that moment and the gas each step took on the public testnet
+    (TESTNET.md). Before, they followed from the first one's fee, by what that had taken in December.
+    A repayment that took less gas then made the others look cheaper than they are: two closings on
+    1 January 2027 showed 2,676,212 and cost 2,825,784. Beside the estimate stands the most it can
+    cost: half as much again for every step. Each transaction is signed with its part as the limit, so the network
+    can't take more. A step that would need more is not sent (`fee_rose`), and the app asks again.
+    Half leaves room for the quarter of gas the wallet adds and for a price that rises for some blocks.
+    Without a price nothing can be agreed to, so nothing is sent. The module's `prepareHolding` makes
+    the account for the stablecoins, because `token_module` takes no limit. For the private way the
+    module names the most. Where a private account pays, no limit is signed: the wallet can raise the
+    fee while it proves, and the page says so.
 81. **An amount that would be ignored is refused.** The module's private calls answer `bad_request` to
     an amount that the operation doesn't take, unless it is zero. Hiding moves all of a token, and a
     caller who asked for a part of it found all of it moved.

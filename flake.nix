@@ -257,13 +257,12 @@
         '';
       };
 
-      # The stablecoin position app, over the stablecoin and token core modules.
+      # The stablecoin position app, over the stablecoin core module.
       stablecoinAppOutputs = logos-module-builder.lib.mkLogosQmlModule {
         src = ./apps/stablecoin;
         configFile = ./apps/stablecoin/metadata.json;
         # As for amm_module above: outPath is the module's source, for the launcher.
         flakeInputs = inputs // {
-          token_module = tokenModuleOutputs // { outPath = "${self}/modules/token"; };
           stablecoin_module = stablecoinModuleOutputs // { outPath = "${self}/modules/stablecoin"; };
         };
         externalLibInputs = { };

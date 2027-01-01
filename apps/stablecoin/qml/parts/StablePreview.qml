@@ -12,6 +12,7 @@ ColumnLayout {
 
     property var preview: null
     property string fee: ""
+    property string most: ""
     property string feeNote: ""
     property bool estimating: false
     // The question, and the backend it goes to: whose accounts, which program and network.
@@ -73,8 +74,14 @@ ColumnLayout {
     }
     StableChange {
         objectName: "stablePreviewFee"
-        label: qsTr("Network fee, estimated, in the network's own token")
+        label: qsTr("Network fee in the network's own token, about")
         after: root.estimating ? qsTr("estimating") : root.fee === "" ? qsTr("not available") : T.owed(root.fee)
+    }
+    StableChange {
+        objectName: "stablePreviewMost"
+        visible: root.most !== ""
+        label: qsTr("Network fee at most")
+        after: T.owed(root.most)
     }
     Detail {
         objectName: "stablePreviewFeePayer"

@@ -16,6 +16,7 @@ QtObject {
     property string error: ""
     property string reason: ""
     property string fee: ""
+    property string most: ""
     property string feeNote: ""
     property bool estimating: false
     // Of the private way: its transactions, and what goes to the position's account for fees.
@@ -58,6 +59,7 @@ QtObject {
         root.error = ""
         root.reason = ""
         root.fee = ""
+        root.most = ""
         root.feeNote = ""
         root.estimating = false
         root.tested = false
@@ -142,13 +144,11 @@ QtObject {
                 }
                 return
             }
-            if (result.error === "wallet_cannot_sign") {
-                root.error = result.error
-                root.answered = null
-                return
-            }
+            // Nobody can agree to a price that isn't there.
             if (result.status !== "ok") {
-                root.feeNote = T.explain(result.error, result.reason)
+                root.error = String(result.error || "backend_error")
+                root.reason = String(result.reason || "")
+                root.answered = null
                 return
             }
             // The wallet tried it out. Sending it would cost the fee and change nothing.
@@ -159,22 +159,17 @@ QtObject {
                 return
             }
             root.fee = String(result.fees || result.estimatedFee || "")
+            root.most = String(result.most || "")
+            root.agreedFee = T.priceOf(result)
             if (root.fee !== "" && result.transactions !== "1")
-                root.feeNote = (result.fees
-                    ? qsTr("The fee is for all %1 transactions together. The first was tried out, the others are estimated from it.")
-                    : qsTr("The fee is for the first of %1 transactions; the others have fees of their own.")).arg(result.transactions)
+                root.feeNote = qsTr("The fee is for all %1 transactions together. The first was tried out, the others are estimated.").arg(result.transactions)
         }, function() {
             if (serial !== root.serial)
                 return
             root.estimating = false
-            // Nobody can agree to a price that isn't there. It is asked again by itself.
-            if (asked.fromPrivate === true) {
-                root.error = "account_read_failed"
-                root.answered = null
-                return
-            }
-            root.tested = true
-            root.feeNote = qsTr("The wallet didn't answer, so the fee is unknown.")
+            // It is asked again by itself.
+            root.error = "account_read_failed"
+            root.answered = null
         })
     }
 }

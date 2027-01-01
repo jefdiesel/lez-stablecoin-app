@@ -3,7 +3,7 @@
 A Basecamp app for stablecoin positions: lock collateral, mint against it, see how
 close a position is to its minimum, repay, and close. It is a view over
 [`stablecoin_module`](../../modules/stablecoin/README.md), which does all the
-arithmetic and lists the wallet's token accounts, and `token_module`, which creates them.
+arithmetic, and lists and creates the wallet's token accounts.
 
 - [`MAP.md`](MAP.md): RFP-033 item by item, what exists, and what this version leaves out.
 - [`DECISIONS.md`](DECISIONS.md): why it works the way it does.
@@ -22,7 +22,7 @@ others can see, and [`PRIVACY.md`](PRIVACY.md) says it for every step, with what
    private account, and brings the collateral. What you mint goes to a new private account.
 3. Closing sends the collateral, unused stablecoins and unused fees back to private accounts.
 
-Before each action the app lists its transactions, the fee, how long this device has to work, and
+Before each action the app lists its transactions, the fee and the most it can be, how long this device has to work, and
 what each one shows. It asks again if the fee, or the number of transactions, goes up by the time
 you confirm.
 
@@ -108,7 +108,8 @@ damaged file is kept, as `StablecoinUI.transactions.damaged-<time>` or with a si
   what is left and goes on when you say so.
 - **The private way stops when a program is upgraded,** until this app knows the new version.
 - **One private account has to hold a whole fee.** The wallet can't add up several for it.
-- **A restore reads the whole chain, and starts over if it is interrupted.**
+- **A restore reads the whole chain, and starts over if it is interrupted.** Until it finishes,
+  a throwaway wallet stands in the wallet's folder. Don't use another program with that folder meanwhile.
 - **Use a wallet in one place only.** A copy that doesn't know what another copy did makes private
   payments that the network never takes. No money is lost, but the proof was made for nothing. The
   app names this as a possible reason after three blocks. Use the newest copy, or set the old wallet's folder
@@ -117,8 +118,9 @@ damaged file is kept, as `StablecoinUI.transactions.damaged-<time>` or with a si
   repayment account, the account of an opening that was cut off before it held collateral, and that
   of a closed position look like any other. So it asks before it uses one in public for the first time.
   It can't ask about all of them if the wallet was restored with another program.
-- **The fee of a private step has no hard limit at the moment of sending.** The app and the module compare
-  it right before the proof, but the wallet takes no limit from them for a private payer.
+- **Where a private account pays, the fee has no hard limit at the moment of sending.** The app and the
+  module compare it right before the proof, but the wallet takes no limit from them for such a payer, and
+  can raise the fee while it proves. Everywhere else the transaction is signed for no more than the page showed.
 
 ## Layout
 

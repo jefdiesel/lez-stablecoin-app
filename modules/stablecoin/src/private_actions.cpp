@@ -371,6 +371,9 @@ Json Actions::preview(Json request)
             if (step.method == "transferFunds" && step.name != "fund") result["moves"] = text(step.request, "amount");
     if (const auto much = setAside(plan); !path::isZero(much)) result["setAside"] = much;
     result["fees"] = plan.fees;
+    std::string most = "0";
+    for (const auto& step : plan.steps) most = path::sum(most, step.most);
+    result["most"] = most;
     result["leaves"] = plan.leaves;
     result["stays"] = plan.stays;
     result["steps"] = stepsOf(plan);
@@ -387,7 +390,7 @@ Json Actions::start(Json request)
     request.erase("agreedFee");
     const bool giveUp = flag(request, "giveUpLast");
     request.erase("giveUpLast");
-    for (const char* ours : {"feeEach", "estimatedFee", "agreedFeeEach", "looseCollateral", "payer", "accounts"}) request.erase(ours);
+    for (const char* ours : {"feeEach", "estimatedFee", "agreedFeeEach", "limitEach", "looseCollateral", "payer", "accounts"}) request.erase(ours);
     request.erase(PASSED);
     request["ownerId"] = owner;
 
@@ -457,6 +460,7 @@ Json Actions::start(Json request)
         return bad("fee_rose");
     // Every step is compared with it again.
     request["agreedFeeEach"] = text(agreed, "estimatedFee");
+    if (const auto each = text(agreed, "feeEach"); believable(each)) request["limitEach"] = each;
 
     const auto read = host_.notes().read();
     if (!read.error.empty()) return bad("records_busy");
@@ -704,10 +708,8 @@ Json Actions::submit(Action& action, const std::string& step, const std::string&
     ask["submissionId"] = id;
     // Read again after the trial, which takes a while, right before it is sent.
     ask["expected"] = {{"accountId", action.owner}, {"nonce", before}};
-    if (next.proof) {
-        ask["maximumFee"] = next.most;
-        ask["answerAtOnce"] = true;
-    }
+    ask["maximumFee"] = next.most;
+    if (next.proof) ask["answerAtOnce"] = true;
     const auto result = host_.call(next.method, ask);
     if (text(result, "state") == "working") return described(action, "working");
     const auto error = text(result, "error");

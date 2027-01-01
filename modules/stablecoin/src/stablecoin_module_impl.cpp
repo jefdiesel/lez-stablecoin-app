@@ -556,6 +556,13 @@ LogosMap StablecoinModuleImpl::nonceStands(const LogosMap& request) {
     return read.at("account").at("nonce") == expected->value("nonce", json()) ? publicOk() : publicError("nonce_moved");
 }
 
+namespace {
+// Whole numbers without leading zeros: the longer one is the larger.
+bool lessAmount(const std::string& a, const std::string& b) {
+    return a.size() < b.size() || (a.size() == b.size() && a < b);
+}
+}  // namespace
+
 LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& program,
                                           const std::string& payer, const LogosMap& request, bool dry_run,
                                           std::chrono::steady_clock::time_point deadline) {
@@ -576,11 +583,11 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
     if (!requireWalletSigners(signers, error)) return publicError(error);
     if (std::chrono::steady_clock::now() > deadline) return publicError("account_read_failed");
 
-    std::string reply;
+    std::string reply, fee;
     const auto send = [&](bool dry) -> LogosMap {
         logos::CallError call_error;
         reply = modules().lez_core.send_generic_public_transaction(
-            accounts, root, grants, bytes, payer, programs, "", dry, &call_error,
+            accounts, root, grants, bytes, payer, programs, fee, dry, &call_error,
             SEND_TIMEOUT_MILLISECONDS);
         if (call_error.ok()) return publicOk();
         STABLECOIN_TRACE("lez_core submission transport failure: " << call_error.code);
@@ -590,6 +597,22 @@ LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& p
         failure["reason"] = call_error.message;
         return failure;
     };
+    // What the caller agreed to is signed as the most the network may take. Below the lowest limit
+    // it accepts, the transaction would only be refused.
+    if (const auto limit = jsonString(request, "maximumFee"); !dry_run && !limit.empty()) {
+        if (const auto failure = send(true); failure.at("status") != "ok") return failure;
+        const auto trial = stablecoin_module::detail::dryRunResult(reply);
+        if (trial.at("status") != "ok") return trial;
+        if (trial.at("wouldRevert") == true) {
+            auto failure = publicError("would_revert");
+            failure["reason"] = trial.at("revertReason");
+            return failure;
+        }
+        const auto least = jsonString(trial, "leastLimit");
+        if (least.empty()) return publicError("account_read_failed");
+        if (lessAmount(limit, least)) return publicError("fee_rose");
+        fee = json{{"max_fee", limit}}.dump();
+    }
     if (!dry_run)
         if (const auto stands = nonceStands(request); stands.at("status") != "ok") return stands;
     if (const auto failure = send(dry_run); failure.at("status") != "ok") return failure;
@@ -820,16 +843,12 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
             failure["reason"] = trial.at("revertReason");
             return failure;
         }
-        // Without leading zeros the longer one is the larger.
-        const auto less = [](const std::string& a, const std::string& b) {
-            return a.size() < b.size() || (a.size() == b.size() && a < b);
-        };
         // What the caller agreed to. The wallet takes no limit for a private payer, so this is the
         // last look before the proof; a public one signs for no more.
         const auto limit = jsonString(request, "maximumFee");
         const auto most = jsonString(trial, "setAside");
         if (!limit.empty() && most.empty()) return publicError("private_trial_failed");
-        if (!limit.empty() && less(limit, most)) return publicError("fee_rose");
+        if (!limit.empty() && lessAmount(limit, most)) return publicError("fee_rose");
         if (!private_payer) {
             // The wallet's trial doesn't say that a public payer is short, and compares with the
             // fee of this moment. It can rise to the signed maximum while the proof is made.
@@ -842,7 +861,7 @@ LogosMap StablecoinModuleImpl::submitPrivatePlan(json plan, const std::set<std::
             if (!funds.ok || funds.value.at("accounts").size() != 1) return publicError("account_read_failed");
             const auto holds = jsonString(funds.value.at("accounts").at(0), "native");
             const auto needs = jsonString(trial, "setAside");
-            if (less(holds, needs)) return publicError("fee_payer_short");
+            if (lessAmount(holds, needs)) return publicError("fee_payer_short");
             if (const auto most = jsonString(json::parse(tried).value("fee", json()), "max_fee"); !most.empty())
                 fee["max_fee"] = most;
         }

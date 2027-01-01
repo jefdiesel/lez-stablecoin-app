@@ -77,6 +77,14 @@ ColumnLayout {
         full: root.money ? T.clean(root.money.fees) : ""
     }
     StableValue {
+        objectName: "stableMoneyMost"
+        visible: root.money !== null && T.clean(root.money.most) !== ""
+        // No limit can be signed for an account that isn't to be named. It is compared right before.
+        label: root.proofs > 0 ? qsTr("At most, unless the network's price jumps during a proof") : qsTr("At most")
+        value: root.money ? T.owed(root.money.most) : ""
+        full: root.money ? T.clean(root.money.most) : ""
+    }
+    StableValue {
         objectName: "stableMoneyStays"
         visible: root.stays
         label: qsTr("Stays with the position for later fees, about")

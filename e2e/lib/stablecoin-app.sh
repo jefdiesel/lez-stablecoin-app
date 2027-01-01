@@ -36,7 +36,7 @@ if [ -n "${STABLECOIN_APP_MODULES:-}" ]; then
 else
   rev="$(grep -oE 'logos-execution-zone-module\?rev=[0-9a-f]{40}' "$repo_root/flake.nix" | head -n1 | cut -d= -f2)"
   for module in "github:logos-blockchain/logos-execution-zone-module?rev=$rev#install-portable" \
-    "$repo_root#token-module-install-portable" "$repo_root#stablecoin-module-install-portable"; do
+    "$repo_root#stablecoin-module-install-portable"; do
     out="$(build "$module")"
     cp -RL "$out/modules/." "$user/modules/"
   done

@@ -19,7 +19,6 @@
       "name": "lez_core",
       "version": "0.8.1"
     },
-    "token_module",
     "stablecoin_module"
   ],
   "optional_dependencies": [

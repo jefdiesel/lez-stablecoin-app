@@ -231,7 +231,7 @@ Item {
 
         // ---- the private way ---
 
-        readonly property var privatePlan: ({ status: "ok", error: "", estimatedFee: "5", setAside: "60", transactions: "4", proofs: "2",
+        readonly property var privatePlan: ({ status: "ok", error: "", estimatedFee: "5", fees: "25000", most: "54000", setAside: "60", transactions: "4", proofs: "2",
             steps: [{ name: "fund", proof: true }, { name: "keep", proof: false }, { name: "supply", proof: true }, { name: "open", proof: false }] })
         function test_opening_is_private_unless_asked_otherwise() {
             fake.estimate = privatePlan
@@ -289,6 +289,7 @@ Item {
             shown("stableAmount").text = "1000"
             tryVerify(function() { return shown("stableOperationSubmit").enabled })
             verify(shown("stablePrivateSteps"))
+            compare(shown("stableMoneyMost").full, "54000")
             press("stableOperationSubmit")
             compare(fake.started.fromPrivate, true)
             compare(fake.started.agreedFee.estimatedFee, "5")
@@ -667,19 +668,27 @@ Item {
             verify(!shown("stableOperationSubmit").enabled)
         }
 
-        function test_the_fee_is_for_all_transactions_or_says_for_which() {
-            fake.estimate = { status: "ok", estimatedFee: "1234", fees: "8430", transactions: "2", wouldRevert: false }
+        function test_the_fee_is_for_all_transactions_and_has_a_limit() {
+            fake.estimate = { status: "ok", estimatedFee: "1234", fees: "8430", most: "12645", limits: { holding: "1851", mint: "10794" }, transactions: "2", wouldRevert: false }
             open()
             press("stableManage")
             press("stableAction_mint")
             shown("stableAmount").text = "100"
             tryVerify(function() { const card = shown("stablePreview"); return card !== null && card.fee === "8430" })
             verify(shown("stablePreview").feeNote.indexOf("for all 2 transactions") > 0)
-            // Without a sum it never passes for one.
-            fake.estimate = { status: "ok", estimatedFee: "1234", transactions: "2", wouldRevert: false }
+            // And what it can cost at most, which is what gets signed.
+            compare(shown("stablePreviewMost").after, "12,645")
+            // Without a price there is nothing to agree to.
+            const priced = fake.estimate
+            fake.estimate = { status: "error", error: "account_read_failed" }
             shown("stableAmount").text = "101"
-            tryVerify(function() { const card = shown("stablePreview"); return card !== null && card.fee === "1234" })
-            verify(shown("stablePreview").feeNote.indexOf("for the first of 2") > 0)
+            tryVerify(function() { return shown("stableOperationError") !== null })
+            verify(!shown("stableOperationSubmit").enabled)
+            fake.estimate = priced
+            shown("stableAmount").text = "102"
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            press("stableOperationSubmit")
+            compare(fake.started.agreedFee.limits.mint, "10794")
         }
 
         function test_a_finished_result_goes_when_the_user_moves_on() {

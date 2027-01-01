@@ -391,7 +391,8 @@ function refusal(operation, result) {
 
 // The part of an estimate that the user agrees to.
 function priceOf(estimate) {
-    return { estimatedFee: clean(estimate.estimatedFee), setAside: clean(estimate.setAside) || "0", transactions: clean(estimate.transactions) }
+    return { estimatedFee: clean(estimate.estimatedFee), feeEach: clean(estimate.feeEach), setAside: clean(estimate.setAside) || "0",
+             transactions: clean(estimate.transactions), limits: estimate.limits || ({}) }
 }
 
 // What became of a transaction the user stopped waiting for.

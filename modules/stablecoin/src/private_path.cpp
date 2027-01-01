@@ -323,8 +323,10 @@ struct Planner {
     // measured.
     void limit()
     {
+        // At the price that was agreed to, when the action already runs.
+        const Amount agreed = amount(text(request, "limitEach"));
         for (Step& step : plan.steps)
-            step.most = text(feeEach * halvesOf(step) / 2 * 11 / 10 * 5 / 4);
+            step.most = text((agreed == 0 ? feeEach : agreed) * halvesOf(step) / 2 * 11 / 10 * 5 / 4);
     }
 
     void run()

@@ -40,7 +40,7 @@ actually tested is recorded in the README, not here.
    needs a usable feed. A projection beyond seven days has to assume something.
 9. **The token program stores no decimals.** Amounts are whole base units.
 10. **A stablecoin holding must exist before minting to it.** That is a separate
-    `token_module` transaction.
+    transaction. `stablecoin_module` makes it too (DECISIONS 80).
 
 ## The 11 numbered items
 

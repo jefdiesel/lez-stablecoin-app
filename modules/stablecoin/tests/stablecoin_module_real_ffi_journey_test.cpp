@@ -795,6 +795,41 @@ LOGOS_TEST(a_public_holding_is_made_without_a_proof) {
     LOGOS_ASSERT_EQ(sent.payer, OWNER);
 }
 
+LOGOS_TEST(a_public_payer_signs_for_no_more_than_was_agreed_to) {
+    PrivateFixture f;
+    auto& core = f.modules.lez_core;
+    LogosMap request = {{"asset", "collateral"}, {"accountId", OWNER}, {"feePayerId", OWNER}};
+    const std::string trial =
+        R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","fee_state":{"base_fee_exec":"8"},"revert_reason":null},"fee":{"max_fee":"9"}})";
+    const auto sent = core.reply;
+    request["maximumFee"] = "3";
+    core.replies = {trial, sent};
+    LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("fee_rose"));
+    LOGOS_ASSERT_EQ(core.submissions.size(), 1u);
+    LOGOS_ASSERT(core.submissions.at(0).dry_run);
+    // The lowest limit the network takes is enough, whatever the wallet would sign by itself.
+    request["maximumFee"] = "4";
+    core.replies = {trial, sent};
+    LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("transactionId"), json(TX));
+    LOGOS_ASSERT_EQ(core.submissions.size(), 3u);
+    LOGOS_ASSERT(!core.submissions.at(2).dry_run);
+    LOGOS_ASSERT_EQ(json::parse(core.submissions.at(2).fee), (json{{"max_fee", "4"}}));
+    // A trial without a price lets nothing through, and one that fails says why.
+    core.replies = {R"({"success":true,"dry_run":{"fee_at_head":"3","revert_reason":null}})"};
+    LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("account_read_failed"));
+    core.replies = {R"({"success":true,"dry_run":{"fee_at_head":"3","reserve_at_head":"4","revert_reason":"no"}})"};
+    const auto refused = f.module.prepareHolding(request);
+    LOGOS_ASSERT_EQ(refused.at("error"), json("would_revert"));
+    LOGOS_ASSERT_EQ(refused.at("reason"), json("no"));
+    LOGOS_ASSERT_EQ(core.submissions.size(), 5u);
+    request.erase("maximumFee");
+    core.replies = {trial};
+    request["dryRun"] = true;
+    const auto shown = f.module.prepareHolding(request);
+    LOGOS_ASSERT_EQ(shown.at("leastLimit"), json("4"));
+    LOGOS_ASSERT_EQ(shown.at("gasPrice"), json("8"));
+}
+
 LOGOS_TEST(funds_name_the_private_accounts_and_only_those) {
     PrivateFixture f;
     f.modules.lez_core.inventory.push_back({{"account_id", ORACLE}, {"is_public", false}});

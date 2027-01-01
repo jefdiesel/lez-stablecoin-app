@@ -266,9 +266,14 @@ nlohmann::json dryRunResult(const std::string& raw_response) {
     for (const char* key : {"fee_at_head", "reserve_at_head", "headroom_reserve"}) most(jsonString(report, key));
     // What a public payer signs for: the fee may rise to it until the block.
     most(jsonString(reply.value("fee", json()), "max_fee"));
-    return {{"status", "ok"}, {"error", ""}, {"dryRun", true},
-            {"estimatedFee", jsonString(report, "fee_at_head")}, {"setAside", aside},
-            {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};
+    json result = {{"status", "ok"}, {"error", ""}, {"dryRun", true},
+                   {"estimatedFee", jsonString(report, "fee_at_head")}, {"setAside", aside},
+                   {"wouldRevert", !reverted.empty()}, {"revertReason", reverted}};
+    // The lowest limit the network accepts right now, and what one unit of gas costs.
+    if (const auto least = jsonString(report, "reserve_at_head"); !least.empty()) result["leastLimit"] = least;
+    if (const auto price = jsonString(report.value("fee_state", json()), "base_fee_exec"); !price.empty())
+        result["gasPrice"] = price;
+    return result;
 }
 
 }  // namespace stablecoin_module::detail

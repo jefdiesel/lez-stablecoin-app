@@ -128,6 +128,61 @@ module_send withdrawCollateral \
 eventually "carol's collateral on chain" 1700000 collateral "$CAROL"
 has_balance "carol's collateral account" "$CAROL_USDC" 8300000
 
+echo "# The limit of a fee"
+native() { spel_ inspect "$payer@native" 2>"$log" | jq -r .balance; }
+paid() {
+  module_call transactionStatus "json:$(jq -cn --arg id "$1" '{transactionId: $id}')" \
+    | jq -r '.result | if .transactionStatus == "applied" then .feePaid else .transactionStatus end'
+}
+deposit=(amount=1000 userCollateralHoldingId="$CAROL_USDC")
+trial="$(request "$CAROL" "${deposit[@]}")"
+trial="$(module_call depositCollateral "json:$(jq -c '.dryRun = true' <<<"${trial#json:}")")"
+least="$(jq -r .result.leastLimit <<<"$trial")"
+echo "  a deposit costs about $(jq -r .result.estimatedFee <<<"$trial"), and the network takes no limit below $least"
+before="$(native)"
+# The module sends nothing that the network would only refuse,
+module_refused fee_rose depositCollateral "$(request "$CAROL" "${deposit[@]}" maximumFee=$((least - 1)))"
+# and the network refuses it, for whoever sends it all the same.
+run "the network refuses a limit that is too low" 1 wallet --max-fee 1 auth-transfer send \
+  --from "$wallet_fee_payer" --to "Public/$CAROL" --amount 1
+because "below the fee reserve"
+sleep 10
+if [ "$(native)" = "$before" ] && [ "$(collateral "$CAROL")" = 1700000 ]; then
+  pass "neither cost anything or changed the position"
+else
+  echo "the payer held $before and holds $(native), collateral $(collateral "$CAROL")" >"$log"
+  fail "neither cost anything or changed the position"
+fi
+# With exactly that limit it goes through, and costs no more.
+out="$(module_call depositCollateral "$(request "$CAROL" "${deposit[@]}" maximumFee="$least")")" || true
+echo "$out" >"$log"
+transaction="$(jq -r '.result.transactionId // empty' <<<"$out")"
+if [ -n "$transaction" ]; then
+  pass "a deposit with that limit is sent"
+  eventually "carol's collateral on chain" 1701000 collateral "$CAROL"
+  within() { local fee; fee="$(paid "$transaction")"; [ "$fee" -gt 0 ] && [ "$fee" -le "$least" ] && echo "$fee"; }
+  eventually "the fee, within the limit, is all that the payer lost" "$((before - $(native)))" within
+  # The limit stands in the transaction as 16 bytes, the lowest first.
+  signed="" rest="$least"
+  for _ in {1..16}; do
+    signed="$signed$(printf '%02x' $((rest % 256)))"
+    rest=$((rest / 256))
+  done
+  curl -s "$(jq -r .sequencer.sequencer_addr "$LEE_WALLET_HOME_DIR/wallet_config.json")" \
+    -H 'content-type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getTransaction\",\"params\":[\"$transaction\"]}" >"$log"
+  if jq -r '.result[0]' "$log" | base64 -d | od -An -v -tx1 | tr -d ' \n' | grep "$signed" >/dev/null; then
+    pass "what was signed is that limit"
+  else
+    fail "what was signed is that limit"
+  fi
+  module_send withdrawCollateral \
+    "$(request "$CAROL" amount=1000 userCollateralHoldingId="$CAROL_USDC" maximumFee="$((least * 2))")"
+  eventually "carol's collateral on chain" 1700000 collateral "$CAROL"
+else
+  fail "a deposit with that limit is sent"
+fi
+
 echo "# A second owner"
 module_send openPosition \
   "$(request "$DAN" initialCollateralAmount=1000000 userCollateralHoldingId="$CAROL_USDC")"

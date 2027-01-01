@@ -245,6 +245,7 @@ ColumnLayout {
                 request: previewer.request
                 backend: root.backend
                 fee: previewer.fee
+                most: previewer.most
                 feeNote: previewer.feeNote
                 estimating: previewer.estimating
             }

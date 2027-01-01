@@ -21,6 +21,7 @@ struct TestLezCore {
         std::string payer;
         std::vector<std::string> programs;
         bool dry_run;
+        std::string fee;
     };
     struct PrivateSubmission {
         std::vector<nlohmann::json> accounts;
@@ -149,9 +150,9 @@ struct TestLezCore {
                                                 const std::vector<std::uint8_t>& message,
                                                 const std::string& payer,
                                                 const std::vector<std::string>& programs,
-                                                const std::string&, bool dry_run, logos::CallError* error,
+                                                const std::string& fee, bool dry_run, logos::CallError* error,
                                                 int timeout_ms = 0) {
-        submissions.push_back({ids, root, grants, message, payer, programs, dry_run});
+        submissions.push_back({ids, root, grants, message, payer, programs, dry_run, fee});
         send_timeout_ms = timeout_ms;
         if (!send_error.empty()) {
             error->code = send_error;

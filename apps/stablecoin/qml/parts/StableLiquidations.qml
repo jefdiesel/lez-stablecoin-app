@@ -206,6 +206,13 @@ ColumnLayout {
                     value: card.plan ? T.owed(card.plan.estimatedFee) : ""
                     full: card.plan ? T.clean(card.plan.estimatedFee) : ""
                 }
+                StableValue {
+                    visible: !card.funded
+                    objectName: "stableClaimMost"
+                    label: qsTr("Network fee at most")
+                    value: card.plan ? T.owed(card.plan.most) : ""
+                    full: card.plan ? T.clean(card.plan.most) : ""
+                }
                 LogosText {
                     objectName: "stableClaimPublic"
                     Layout.fillWidth: true

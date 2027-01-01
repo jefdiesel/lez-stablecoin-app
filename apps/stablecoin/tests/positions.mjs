@@ -111,10 +111,11 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   await waitShown(app, "stablePreview", 60000);
   await shot(app, "close-preview");
   // The preview is there before the fee, and until the fee is there nobody can confirm.
-  let promised = 0;
+  let promised = 0, atMost = 0;
   await app.waitFor(async () => {
     promised = Number(await evaluate(app, await waitShown(app, "stablePreview"), "fee"));
     if (!(promised > 0)) throw new Error("no fee yet");
+    atMost = Number(await evaluate(app, await waitShown(app, "stablePreview"), "most"));
   }, { timeout: 60000, interval: 300, description: "the fee" });
   await click(app, "stableOperationSubmit", 60000);
   await waitShown(app, "stableFlow");
@@ -122,7 +123,8 @@ test("stablecoin: repays in full and closes in one action", async (app) => {
   const flow = await finish(app, "close");
   equal(flow.steps.map((step) => step.name).join(), "repay,withdraw,close", "app: steps");
   const paid = flow.steps.reduce((sum, step) => sum + Number(step.feePaid), 0);
-  console.log(`fee: ${promised} shown, ${paid} paid`);
+  console.log(`fee: ${promised} shown, at most ${atMost}, ${paid} paid: ${flow.steps.map((step) => `${step.name} ${step.feePaid}`).join(", ")}`);
+  if (!(paid <= atMost)) throw new Error(`the most shown was ${atMost}, paid ${paid}`);
   if (!(Math.abs(promised - paid) < paid / 4)) throw new Error(`the fee shown was ${promised}, paid ${paid}`);
   await pageAgrees(app, first);
   await shot(app, "closed");
