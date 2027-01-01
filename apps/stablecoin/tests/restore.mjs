@@ -48,7 +48,14 @@ test("restore: the phrase alone finds it again", async (app) => {
   equal(await evaluate(app, await waitShown(app, "walletPhraseField"), "echoMode"), 2, "the words are hidden");
   await type(app, "walletPasswordField", password);
   await type(app, "walletConfirmPasswordField", password);
-  const said = async () => evaluate(app, await waitShown(app, "walletCreateError"), "message");
+  const said = async () => {
+    try {
+      return await evaluate(app, await waitShown(app, "walletCreateError"), "message");
+    } catch (error) {
+      await shot(app, "restore-silent");
+      throw new Error(`no refusal; the wallet says ${JSON.stringify(await backend(app, "[backend.syncStatus, backend.syncError, backend.walletExists]"))}`);
+    }
+  };
 
   // The last word of another phrase: every word is right, the whole isn't.
   await type(app, "walletPhraseField", phrase.replace(/\S+$/, "zoo"));

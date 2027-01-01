@@ -65,9 +65,9 @@ LogosDialog {
             return qsTr("Word %1 isn't a recovery word. Check its spelling.").arg(code.slice(12))
         switch (code) {
         case "phrase_length": return qsTr("A recovery phrase has 12, 15, 18, 21 or 24 words, with a space between them.")
-        case "phrase_checksum":
         case "": return ""
         case "restore_unfinished": return qsTr("The last restore didn't get to the end. Enter your phrase to start again.")
+        case "phrase_checksum":
         case "invalid_phrase": return qsTr("This isn't a valid recovery phrase. Check the words and their order.")
         case "wallet_exists": return qsTr("There is a wallet here already, so nothing was changed.")
         case "restart_needed": return qsTr("A restore that didn't finish is still open. Quit Basecamp and open it again, then try once more.")

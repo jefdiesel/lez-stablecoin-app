@@ -253,6 +253,19 @@ Item {
             compare(phrase.text, "")
         }
 
+        function test_everyRefusalIsExplained() {
+            const fixture = createControl({ walletExists: false }, [])
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            const seen = []
+            for (const code of ["phrase_word:3", "phrase_length", "phrase_checksum", "restore_unfinished", "wallet_exists",
+                                "restart_needed", "restore_running", "reopen_needed", "restore_failed", "capability_unavailable", "other"]) {
+                const words = dialog.explainRestore(code)
+                verify(words.length > 20 && seen.indexOf(words) < 0, code)
+                seen.push(words)
+            }
+            compare(dialog.explainRestore("invalid_phrase"), dialog.explainRestore("phrase_checksum"))
+        }
+
         // Found, but of use only after the next start: that is no failure, and is said again when
         // somebody tries to open the wallet before.
         function test_restoredWalletWaitsForTheNextStart() {
