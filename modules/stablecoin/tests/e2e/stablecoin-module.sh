@@ -177,7 +177,7 @@ if [ -n "$transaction" ]; then
     fail "what was signed is that limit"
   fi
   module_send withdrawCollateral \
-    "$(request "$CAROL" amount=1000 userCollateralHoldingId="$CAROL_USDC" maximumFee="$((least * 2))")"
+    "$(request "$CAROL" amount=1000 userCollateralHoldingId="$CAROL_USDC")"
   eventually "carol's collateral on chain" 1700000 collateral "$CAROL"
 else
   fail "a deposit with that limit is sent"
