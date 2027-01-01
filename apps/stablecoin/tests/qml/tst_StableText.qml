@@ -109,11 +109,11 @@ TestCase {
                             "preview_changed", "earlier_transaction", "submission_unknown", "restored", "receipt_unavailable",
                             "outcome_unreadable", "aside_failed", "transaction_replaced", "other_chain", "interrupted", "not_recorded",
                             "position_changed", "mint_too_late", "operation_unresolved", "fee_payer_changed", "position_unseen",
-                            "holdings_incomplete", "holdings_unread"])
+                            "holdings_incomplete", "holdings_unread", "still_working", "records_busy"])
             verify(T.explain(code, "").indexOf("Something went wrong") < 0, code)
         verify(T.explain("wallet_submission_failed", "nonce too low").indexOf("nonce too low") > 0)
-        const short = T.explain("fee_payer_short", "wallet FFI error 21")
-        verify(short.indexOf("Nothing was sent") > 0 && short.indexOf("FFI") < 0, short)
+        const refused = T.explain("fee_payer_short", "wallet FFI error 21")
+        verify(refused.indexOf("Nothing was sent") > 0 && refused.indexOf("FFI") < 0, refused)
         compare(T.explain("", ""), "")
     }
 }

@@ -51,6 +51,9 @@ struct FakeChain {
     // The proof takes this long, and what happens at its end instead of an answer.
     std::function<void()> duringProof;
     int proofs = 0;
+    // The name the last private step was given, and what became of it by now, if that is known.
+    QString submissionId;
+    QVariantMap submission;
     // The wallet can't try a private transaction out, and doesn't say why.
     bool trialFails = false;
     // What these accounts hold can't be read.
@@ -375,6 +378,7 @@ struct FakeStablecoinModule {
         }
         if (chain->trialFails) return failed(QStringLiteral("private_trial_failed"));
         if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
+        chain->submissionId = word(request, "submissionId");
         if (hidden) {
             ++chain->proofs;
             if (chain->duringProof) std::exchange(chain->duringProof, nullptr)();
@@ -422,6 +426,14 @@ struct FakeStablecoinModule {
         return ok(QStringLiteral("position"), QVariantMap {
             { QStringLiteral("collateralAmount"), QString::number(position.collateral) },
             { QStringLiteral("normalizedDebtAmount"), QString::number(position.debt) } });
+    }
+    QVariantMap submissionState(const QVariantMap& request, logos::CallError* = nullptr, Timeout = Timeout())
+    {
+        if (chain->submission.isEmpty() || word(request, "submissionId") != chain->submissionId)
+            return failed(QStringLiteral("submission_not_found"));
+        QVariantMap known = chain->submission;
+        known[QStringLiteral("status")] = QStringLiteral("ok");
+        return known;
     }
     QVariantMap prepareHolding(const QVariantMap& r, logos::CallError* e = nullptr, Timeout t = Timeout())
     {

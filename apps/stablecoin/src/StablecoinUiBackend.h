@@ -114,19 +114,21 @@ private:
     // The private way. The notes say which accounts belong to which position and what was
     // begun. Without them, as after a recovery, nothing is lost: what an account holds is read
     // from the chain, and new accounts take the place of forgotten ones.
-    void saveNote(const QString& ownerId, const QVariantMap& note);
+    // False when it isn't kept, for example because another copy of the app holds the notes.
+    bool saveNote(const QString& ownerId, const QVariantMap& note);
     void forgetNote(const QString& ownerId);
     QStringList privateSide() const;
     void keepApart();
     // Why this public action would show that private accounts are behind a position, or empty.
     QString tiedToPrivate(const QVariantMap& request, const QString& feePayer);
     // Notes the accounts the request needs, making those that don't exist.
-    bool prepareAccounts(QVariantMap& request, const PrivatePath::Chain& chain);
+    QString prepareAccounts(QVariantMap& request, const PrivatePath::Chain& chain);
     // Everything a plan is made from, read now. An error code, or empty.
     QString readChain(const QVariantMap& request, PrivatePath::Chain& chain);
     // What the network sets aside for one transaction now, by the wallet's dry run.
     QString feeForEach(const PrivatePath::Chain& chain, QVariantMap& request);
     QVariantMap estimatePrivately(QVariantMap request);
+    QVariantMap resumeSubmission(const QVariantMap& request);
     QVariantMap submitPrivately(const QString& step, const QVariantMap& request);
     QVariantMap checkPrivately(const QString& step, const QVariantMap& request);
     // Reads what privateFunds shows.

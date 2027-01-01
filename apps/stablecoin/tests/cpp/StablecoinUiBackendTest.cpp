@@ -1444,6 +1444,53 @@ private slots:
         QVERIFY(chain().funds[own].native < funded);
     }
 
+    // Only the app was closed: the module goes on, and tells the next one what came of it.
+    void aProofThatGoesOnWithoutTheAppIsFoundAgain()
+    {
+        const QString own = savings();
+        {
+            App app(*logos);
+            chain().refuseNext = QStringLiteral("submission_unknown");
+            QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
+            QTRY_COMPARE(app.state(), QStringLiteral("unknown"));
+        }
+        QVERIFY(!chain().submissionId.isEmpty());
+        chain().submission = { { QStringLiteral("state"), QStringLiteral("working") } };
+        App again(*logos);
+        QTRY_COMPARE(again.error(), QStringLiteral("still_working"));
+        QVERIFY(!again.backend->flow().value(QStringLiteral("canStopWaiting")).toBool());
+        QCOMPARE(again.start(again.agreedPrivately("open", 300, 0, own)), QStringLiteral("operation_unresolved"));
+        // It wasn't sent, and the reason is known.
+        chain().submission = { { QStringLiteral("state"), QStringLiteral("ended") },
+                               { QStringLiteral("result"), QVariantMap { { QStringLiteral("status"), QStringLiteral("error") },
+                                                                         { QStringLiteral("error"), QStringLiteral("fee_payer_short") } } } };
+        QTRY_COMPARE(again.state(), QStringLiteral("failed"));
+        QCOMPARE(again.error(), QStringLiteral("fee_payer_short"));
+        QCOMPARE(chain().accepted.size(), 0);
+        QCOMPARE(again.start(again.agreedPrivately("open", 300, 0, own)), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(again.state(), QStringLiteral("done"), 20000);
+        QCOMPARE(total(&FakeChain::Funds::collateral, true), 400);
+    }
+
+    // The note says which accounts belong together. What can't be noted isn't begun.
+    void nothingIsSentWhileAnotherCopyHoldsTheNotes()
+    {
+        const QString own = savings();
+        App app(*logos);
+        const QVariantMap request = app.agreedPrivately("open", 300, 0, own);
+        const QSettings settings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI"));
+        const QDir folder = QFileInfo(settings.fileName()).absoluteDir();
+        QVERIFY(folder.mkpath(QStringLiteral(".")));
+        QLockFile other(folder.filePath(QStringLiteral("StablecoinUI.private-lock")));
+        QVERIFY(other.tryLock(0));
+        QCOMPARE(app.start(request), QStringLiteral("records_busy"));
+        QCOMPARE(chain().accepted.size(), 0);
+        QVERIFY(app.note(own).isEmpty());
+        other.unlock();
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
+    }
+
     // Sent, but the answer never came. It goes through, once.
     void aProvenTransactionWithoutAnAnswerIsNotSentAgain()
     {
