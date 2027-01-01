@@ -472,6 +472,80 @@ private slots:
         QCOMPARE(sent, 0);
     }
 
+    // Closed before anybody knew a transaction of it: blocks without a change say it never left.
+    void blocksWithoutAChangeSayThatNothingLeft()
+    {
+        Signers signers;
+        signers.blocksPass = false;
+        const auto make = [&] {
+            auto flow = std::make_unique<OperationFlow>(calls(ok, [](const QString&) { return receipt(QStringLiteral("unknown")); }, &signers));
+            flow->pollMilliseconds = 2;
+            return flow;
+        };
+        const auto untouched = [](const OperationFlow& flow) { return flow.value().value(QStringLiteral("untouched")).toBool(); };
+        QVariantMap left { { QStringLiteral("kind"), QStringLiteral("bid") }, { QStringLiteral("ownerId"), QStringLiteral("owner") },
+                           { QStringLiteral("context"), QVariantMap { { QStringLiteral("recordId"), QStringLiteral("r1") } } },
+                           { QStringLiteral("steps"), QVariantList { QVariantMap { { QStringLiteral("name"), QStringLiteral("bid") }, { QStringLiteral("status"), QStringLiteral("submitting") } } } },
+                           { QStringLiteral("current"), 0 },
+                           { QStringLiteral("before"), QVariantMap { { QStringLiteral("owner"), QStringLiteral("7") } } } };
+        {
+            const auto flow = make();
+            flow->restore(left);
+            QTest::qWait(60);
+            signers.block += OperationFlow::BLOCKS_TO_WAIT - 1;
+            QTest::qWait(60);
+            QVERIFY(!untouched(*flow));
+            // A network that doesn't answer says nothing.
+            signers.readable = false;
+            signers.block += 5;
+            QTest::qWait(60);
+            QVERIFY(!untouched(*flow));
+            signers.readable = true;
+            QTRY_VERIFY(untouched(*flow));
+            QCOMPARE(state(*flow), QStringLiteral("unknown"));
+            QVERIFY(!signers.record.isEmpty());
+            // It had left after all: the next read takes it back, before it counts as over.
+            ++signers.nonce;
+            QTRY_VERIFY(!untouched(*flow));
+            QCOMPARE(state(*flow), QStringLiteral("unknown"));
+            // So does a network that is behind.
+            signers.nonce = 7;
+            QTRY_VERIFY(untouched(*flow));
+            signers.nonce = 6;
+            QTRY_VERIFY(!untouched(*flow));
+        }
+        // Fast blocks don't say it while another process could still be making it.
+        signers.nonce = 7;
+        signers.blocksPass = true;
+        {
+            const auto flow = make();
+            flow->limitMilliseconds = 2500;
+            QVariantMap fresh = left;
+            fresh[QStringLiteral("sentAt")] = QString::number(QDateTime::currentMSecsSinceEpoch());
+            flow->restore(fresh);
+            QTRY_VERIFY_WITH_TIMEOUT(flow->value().value(QStringLiteral("blocks")).toInt() > OperationFlow::BLOCKS_TO_WAIT, 2000);
+            QVERIFY(!untouched(*flow));
+            QTRY_VERIFY(untouched(*flow));
+        }
+        // Gone through while the app was closed.
+        signers.nonce = 8;
+        signers.blocksPass = true;
+        {
+            const auto flow = make();
+            flow->restore(left);
+            QTRY_VERIFY(flow->value().value(QStringLiteral("blocks")).toInt() > 2 * OperationFlow::BLOCKS_TO_WAIT);
+            QVERIFY(!untouched(*flow));
+            QVERIFY(flow->value().value(QStringLiteral("mayBeIncluded")).toBool());
+        }
+        // One that has a transaction did leave.
+        signers.nonce = 7;
+        left[QStringLiteral("transactionId")] = QStringLiteral("aa");
+        const auto flow = make();
+        flow->restore(left);
+        QTRY_VERIFY(flow->value().value(QStringLiteral("blocks")).toInt() > 2 * OperationFlow::BLOCKS_TO_WAIT);
+        QVERIFY(!untouched(*flow));
+    }
+
     void waitingCanBeStoppedOnlyAfterAWhile()
     {
         Signers signers;

@@ -192,6 +192,8 @@ function explain(code, reason) {
         return qsTr("This computer is still making the proof for this, from before the app was closed. Nothing is sent before the proof is done. The app waits for it, and sends nothing else until then.")
     case "restored":
         return qsTr("This was sent earlier, and the app has no result for it yet. It is checking what became of it, and sends nothing else until it knows.")
+    case "untouched":
+        return qsTr("Most likely this was never sent. At least ten blocks have come since, and none of the accounts that sign it has sent anything. You can press \"Stop waiting\" and do it again with the same accounts: if the first one was sent after all, the network takes only one of the two.")
     case "receipt_unavailable":
         return qsTr("This wallet runs its own sequencer, which can't be asked whether a transaction succeeded. The app can only see when it is no longer waiting.")
     case "outcome_unreadable":

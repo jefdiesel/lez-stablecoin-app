@@ -135,6 +135,7 @@ private:
     // Whether to send the next step now that this one was applied.
     bool goesOn() const;
     int blocksSinceSent() const;
+    bool isUntouched() const;
     QVariantMap settledPast() const { return m_waitedAt.isEmpty() ? m_before : m_waitedAt; }
 
     Calls m_calls;

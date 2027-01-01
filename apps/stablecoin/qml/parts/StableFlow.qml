@@ -13,7 +13,10 @@ StableProgress {
     namePrefix: "stableFlow"
     titleOf: T.operationTitle
     stepTitleOf: T.stepTitle
-    explain: T.explain
+    explain: function(error, reason) {
+        return flow.untouched === true && (error === "restored" || error === "submission_unknown")
+            ? T.explain("untouched") : T.explain(error, reason)
+    }
     amountText: T.owed
     checkHint: qsTr("Compare the position's numbers.")
     unreadTitle: qsTr("%1: check the position")

@@ -194,6 +194,15 @@ bool OperationFlow::goesOn() const
         && (isRunning() || m_error == QStringLiteral("inclusion_timeout"));
 }
 
+bool OperationFlow::isUntouched() const
+{
+    return isUnknown() && !m_working && m_transactionId.isEmpty() && !m_nonces.isEmpty()
+        && !anyLarger(m_nonces, m_before) && m_pastSince == 0 && m_belowSince == 0
+        && blocksSinceSent() >= BLOCKS_TO_WAIT
+        // Whoever was still making it would have sent it by then.
+        && isOver(m_sentAt, limitMilliseconds);
+}
+
 int OperationFlow::blocksSinceSent() const
 {
     return m_sentBlock == 0 ? 0 : qMax(0, m_block - m_sentBlock);
@@ -213,6 +222,8 @@ QVariantMap OperationFlow::value() const
         { QStringLiteral("goesOn"), m_current + 1 < m_steps.size() && goesOn() },
         { QStringLiteral("blocks"), QString::number(blocksSinceSent()) },
         { QStringLiteral("mayBeIncluded"), isUnknown() && anyLarger(m_nonces, m_before) },
+        // Nobody knows a transaction of it, and enough blocks came without a change of its signers.
+        { QStringLiteral("untouched"), isUntouched() },
     };
 }
 

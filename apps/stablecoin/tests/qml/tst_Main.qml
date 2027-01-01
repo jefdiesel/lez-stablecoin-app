@@ -1331,6 +1331,26 @@ Item {
             verify(shown("stableFlowResume") === null)
         }
 
+        function test_what_was_never_sent_is_said() {
+            open()
+            app.show("position", "healthyOwner")
+            const step = { name: "deposit", status: "unknown" }
+            const flow = { kind: "deposit", ownerId: "healthyOwner", state: "unknown", error: "restored", current: 0, canStopWaiting: true, blocks: "9", untouched: false, steps: [step] }
+            for (const error of ["restored", "submission_unknown"]) {
+                fake.flow = Object.assign({}, flow, { error: error })
+                wait(20)
+                verify(shown("stableFlowError").message.indexOf("never sent") < 0)
+                fake.flow = Object.assign({}, flow, { error: error, blocks: "10", untouched: true })
+                wait(20)
+                const said = shown("stableFlowError").message
+                verify(said.indexOf("never sent") > 0 && said.indexOf("only one of the two") > 0, said)
+            }
+            // One that is known to have been sent says what it said before.
+            fake.flow = Object.assign({}, flow, { error: "inclusion_timeout", blocks: "12" })
+            wait(20)
+            verify(shown("stableFlowError").message.indexOf("It was sent") > 0)
+        }
+
         // Sixth review, 2: this copy sees the first step land while another one sends the next.
         function test_what_another_copy_may_still_send_is_not_called_unsent() {
             open()
