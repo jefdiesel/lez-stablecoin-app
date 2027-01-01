@@ -87,7 +87,8 @@ class StablecoinUiBackend
     PROP(QVariantMap flow READONLY)
     // What the private way needs to show: { native, collateral, stablecoin: totals of the
     // wallet's private accounts; exposed: [{ id, native, collateral, stablecoin }] for public
-    // accounts that hold any and belong to no position; owners: positions paid for privately;
+    // accounts that hold any and belong to no position; owners: positions paid for privately, by
+    // the app's own notes; unknown: those that may be, which only the person can say;
     // waiting: owner to collateral that is on its account but not in the position;
     // unfinished: [{ ownerId, operation, collateralAmount, stablecoinAmount }] }.
     PROP(QVariantMap privateFunds READONLY)
@@ -115,7 +116,7 @@ class StablecoinUiBackend
     SLOT(QVariantMap previewOperation(QVariantMap request))
     // The network fee of the action's first transaction, by the wallet's dry run.
     // With `fromPrivate` set in the request: { estimatedFee, setAside, steps: [{ name, proof }] },
-    // or an error with shortBy. The same request starts it from private
+    // or an error with shortBy. For "hide" also moves: what arrives. The same request starts it from private
     // accounts; its operation may also be "hide" (see PrivatePath.h).
     SLOT(QVariantMap estimateFee(QVariantMap request))
     SLOT(QVariantMap projectPosition(QString ownerId, QString horizonMilliseconds))
@@ -124,7 +125,10 @@ class StablecoinUiBackend
     // The request must carry `shown`, the preview the user agreed to, and `preview`, the
     // question it answered if that isn't the request itself. The preview is made again
     // first. If it says something else now, nothing is sent and the error is
-    // preview_changed, with the new one as `preview`.
+    // preview_changed, with the new one as `preview`. may_be_private names `accounts` the app
+    // doesn't know; `knownPublic` in the next request says that the person wants them used.
+    // liquidations_unread: closing an empty position without knowing why it is empty takes
+    // `withoutLiquidations`.
     SLOT(QVariantMap startOperation(QVariantMap request))
     // request: { ownerId, auctionId }. Where the collateral would go, what it costs and how much
     // it is: { collateral, toId, estimatedFee, setAside, ownAccount }. startOperation sends it, as

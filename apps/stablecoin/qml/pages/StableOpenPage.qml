@@ -33,6 +33,8 @@ ColumnLayout {
     readonly property string available: hidden ? T.clean(privateFunds.collateral) : collateralHolding ? T.clean(collateralHolding.balance) : ""
     property string ownerId: ""
     property string startError: ""
+    // Accounts that may have belonged to a private position, until the person says to use them.
+    property var unsure: []
 
     // Whoever pressed the button should see why nothing happened, also where the message is
     // below or above what the window shows.
@@ -107,6 +109,31 @@ ColumnLayout {
         if (!hidden && stablecoinHolding)
             request.userStablecoinHoldingId = stablecoinHolding.id
         return JSON.stringify(request)
+    }
+
+    onRequestKeyChanged: unsure = []
+
+    function submit(known) {
+        const owner = root.ownerId
+        root.startError = ""
+        root.unsure = []
+        root.payerUnread = false
+        root.starting = true
+        root.runtime.watch(root.backend.startOperation(Object.assign(previewer.agreed(), { knownPublic: known })), function(result) {
+            root.starting = false
+            if (result.status === "ok") {
+                root.started(owner)
+                return
+            }
+            if (result.preview)
+                previewer.replace(result.preview)
+            root.startError = T.refusal("open", result)
+            root.unsure = result.error === "may_be_private" ? Array.from(result.accounts) : []
+            root.payerUnread = T.clean(result.error) === "fee_payer_unread"
+        }, function(error) {
+            root.starting = false
+            root.startError = String(error)
+        })
     }
 
     StablePreviewer {
@@ -225,6 +252,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 objectName: "stablePrivateSteps"
                 visible: previewer.steps.length > 0
+                programsKnown: !root.backend || root.backend.protocol.programsKnown !== false
                 steps: previewer.steps
                 money: previewer.money
                 proofSeconds: root.backend ? root.backend.proofSeconds : 0
@@ -242,6 +270,13 @@ ColumnLayout {
                     if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
                     return T.objection("open", previewer.preview)
                 }
+            }
+            LogosButton {
+                objectName: "stableOpenUseAnyway"
+                visible: root.unsure.length > 0
+                enabled: !root.busy && !root.starting && previewer.ready
+                text: qsTr("Use them in public")
+                onClicked: root.submit(root.unsure)
             }
             LogosButton {
                 objectName: "stableOpenHoldingsRetry"
@@ -292,26 +327,7 @@ ColumnLayout {
                         text: mint.amount === "" || T.isZero(mint.amount) ? qsTr("Lock collateral") : qsTr("Lock and mint")
                         // Not before the wallet has tried it out.
                         enabled: !root.busy && root.backend !== null && T.clean(root.backend.recordsError) === "" && !root.starting && !root.mayHaveHolding && previewer.ready
-                        onClicked: {
-                            const owner = root.ownerId
-                            root.startError = ""
-                            root.payerUnread = false
-                            root.starting = true
-                            root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
-                                root.starting = false
-                                if (result.status === "ok") {
-                                    root.started(owner)
-                                    return
-                                }
-                                if (result.preview)
-                                    previewer.replace(result.preview)
-                                root.startError = T.refusal("open", result)
-                                root.payerUnread = T.clean(result.error) === "fee_payer_unread"
-                            }, function(error) {
-                                root.starting = false
-                                root.startError = String(error)
-                            })
-                        }
+                        onClicked: root.submit([])
                     }
                 ]
             }

@@ -28,7 +28,15 @@ StableCard {
     readonly property var stablecoinHolding: backend && backend.stablecoinHoldings.length > 0 ? backend.stablecoinHoldings[0] : null
     // Paid for from private accounts: everything goes back the same way.
     readonly property var privateFunds: backend ? backend.privateFunds : ({})
-    readonly property bool hidden: (privateFunds.owners || []).indexOf(T.clean(position.ownerId)) >= 0
+    readonly property bool mayBePrivate: (privateFunds.unknown || []).indexOf(T.clean(position.ownerId)) >= 0
+    // Only for those: the person chose the public way.
+    property bool inPublic: false
+    onMayBePrivateChanged: inPublic = false
+    readonly property bool hidden: (privateFunds.owners || []).indexOf(T.clean(position.ownerId)) >= 0 || (mayBePrivate && !inPublic)
+    // Accounts that may have belonged to a private position, until the person says to use them.
+    property var unsure: []
+    // The position is empty and nobody knows why: closing it takes a clear yes.
+    property bool unread: false
     readonly property string collateralBalance: hidden ? T.clean(privateFunds.collateral) : collateralHolding ? T.clean(collateralHolding.balance) : ""
     readonly property string stablecoinBalance: hidden ? T.clean(privateFunds.stablecoin) : stablecoinHolding ? T.clean(stablecoinHolding.balance) : ""
     readonly property bool owes: !T.isZero(standing.normalizedDebtAmount)
@@ -79,9 +87,17 @@ StableCard {
         : operation === "mint" ? position.mint
         : operation === "repay" ? position.repay : null
 
+    // What there is to pay with, or empty while nobody knows. None is 0 only if all was read.
+    readonly property string have: {
+        const held = operation === "repay" ? stablecoinBalance : collateralBalance
+        const all = backend !== null && T.clean(hidden ? backend.privateError : backend.holdingsError) === ""
+        return held !== "" ? held : !hidden && all && backend.positionsLoaded === true ? "0" : ""
+    }
+
     readonly property string hint: {
         switch (operation) {
-        case "deposit": return qsTr("You have %1 %2.").arg(collateralBalance === "" ? "0" : T.amount(collateralBalance)).arg(hidden ? qsTr("in private accounts") : qsTr("in this wallet"))
+        case "deposit": return have === "" ? qsTr("The app couldn't read yet how much collateral you have. It keeps trying.")
+            : qsTr("You have %1 %2.").arg(T.amount(have)).arg(hidden ? qsTr("in private accounts") : qsTr("in this wallet"))
         case "withdraw":
         case "mint":
             if (!limits) return ""
@@ -93,7 +109,9 @@ StableCard {
                     : limits.feeErodesLimit === true && limits.limit !== "none"
                     ? qsTr("The limit is %1 if you send it within the next %2. At the limit the fee alone soon takes the position below the minimum.").arg(T.amount(limits.suggested)).arg(limits.usableText)
                     : qsTr("The limit is %1.").arg(T.amount(limits.suggested)))
-        case "repay": return limits ? qsTr("You owe %1 now and have %2. All adds a little for the fee, enough if you send it within the next %3; only what you owe is taken.").arg(T.owed(limits.full)).arg(stablecoinBalance === "" ? "0" : T.amount(stablecoinBalance)).arg(limits.usableText) : ""
+        case "repay": return limits ? (have === "" ? qsTr("You owe %1 now. The app couldn't read yet how many stablecoins you have.").arg(T.owed(limits.full))
+                : qsTr("You owe %1 now and have %2.").arg(T.owed(limits.full)).arg(T.amount(have)))
+            + " " + qsTr("All adds a little for the fee, enough if you send it within the next %1; only what you owe is taken.").arg(limits.usableText) : ""
         }
         return ""
     }
@@ -146,14 +164,24 @@ StableCard {
         return JSON.stringify(request)
     }
 
-    function submit() {
+    function submit(known, without) {
         if (root.starting)
             return
         root.startError = ""
+        root.unsure = []
+        root.unread = false
+        const more = {}
+        if (known)
+            more.knownPublic = known
+        if (without)
+            more.withoutLiquidations = true
         root.payerUnread = false
         root.renewing = false
         root.starting = true
-        root.runtime.watch(root.backend.startOperation(previewer.agreed()), function(result) {
+        // The choice above says what the public way shows of the position itself.
+        if (root.mayBePrivate && !root.hidden)
+            more.knownPublic = (more.knownPublic || []).concat([T.clean(root.position.ownerId)])
+        root.runtime.watch(root.backend.startOperation(Object.assign(previewer.agreed(), more)), function(result) {
             root.starting = false
             if (result.status === "ok") {
                 root.started()
@@ -165,6 +193,8 @@ StableCard {
             // And once more with the next read: this one can be from before the click.
             root.closingSince = 0
             root.startError = T.refusal(root.operation, result)
+            root.unsure = result.error === "may_be_private" ? Array.from(result.accounts) : []
+            root.unread = result.error === "liquidations_unread"
             root.payerUnread = T.clean(result.error) === "fee_payer_unread"
             root.renewing = root.closing && result.preview !== undefined
                 && (result.preview.allowed !== true || T.clean(result.preview.violationLater) !== "")
@@ -174,7 +204,8 @@ StableCard {
         })
     }
 
-    onOperationChanged: { field.clear(); startError = ""; payerUnread = false; renewing = false; renewClosing(true) }
+    onRequestKeyChanged: { unsure = []; unread = false }
+    onOperationChanged: { field.clear(); startError = ""; inPublic = false; payerUnread = false; renewing = false; renewClosing(true) }
 
     objectName: "stableOperation"
     title: T.operationTitle(operation)
@@ -207,6 +238,32 @@ StableCard {
                 : qsTr("Returns all of the collateral and closes the position. If it stops partway, you can continue from there.")
             }
             return ""
+        }
+    }
+
+    LogosNotice {
+        objectName: "stableMayBePrivate"
+        Layout.fillWidth: true
+        shown: root.mayBePrivate
+        severity: LogosNotice.Info
+        title: qsTr("Was this opened from private accounts?")
+        message: qsTr("The app has no note about it. That is so after a wallet was restored, and for positions from other apps. From private accounts nothing more is shown. From public ones, anyone can see that the accounts you use now and this position are yours.")
+    }
+    Flow {
+        Layout.fillWidth: true
+        visible: root.mayBePrivate
+        spacing: Theme.spacing.small
+        LogosButton {
+            objectName: "stableWayPrivate"
+            text: qsTr("Private accounts")
+            variant: root.hidden ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+            onClicked: root.inPublic = false
+        }
+        LogosButton {
+            objectName: "stableWayPublic"
+            text: qsTr("Public accounts")
+            variant: root.hidden ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary
+            onClicked: root.inPublic = true
         }
     }
 
@@ -265,6 +322,7 @@ StableCard {
         Layout.fillWidth: true
         objectName: "stablePrivateSteps"
         visible: previewer.steps.length > 0
+        programsKnown: !root.backend || root.backend.protocol.programsKnown !== false
         steps: previewer.steps
         money: previewer.money
         proofSeconds: root.backend ? root.backend.proofSeconds : 0
@@ -282,6 +340,20 @@ StableCard {
             if (previewer.error !== "") return T.explain(previewer.error, previewer.reason)
             return T.objection(root.operation, previewer.preview)
         }
+    }
+    LogosButton {
+        objectName: "stableUseAnyway"
+        visible: root.unsure.length > 0
+        enabled: !root.busy && !root.starting && previewer.ready
+        text: qsTr("Use them in public")
+        onClicked: root.submit(root.unsure, false)
+    }
+    LogosButton {
+        objectName: "stableCloseAnyway"
+        visible: root.unread
+        enabled: !root.busy && !root.starting && previewer.ready
+        text: qsTr("Close it anyway")
+        onClicked: root.submit(null, true)
     }
     LogosButton {
         objectName: "stableHoldingsRetry"
@@ -343,7 +415,7 @@ StableCard {
                 // Not before the wallet has tried it out.
                 enabled: !root.busy && root.backend !== null && T.clean(root.backend.recordsError) === "" && !root.starting && root.blocker === "" && previewer.ready
                     && (root.closing || previewer.preview.changesNothing !== true)
-                onClicked: root.submit()
+                onClicked: root.submit(null, false)
             }
         ]
     }

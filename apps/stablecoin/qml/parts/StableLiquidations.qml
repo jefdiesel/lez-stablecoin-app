@@ -72,13 +72,15 @@ ColumnLayout {
             property var plan: null
             property bool working: false
             property string problem: ""
+            property var unsure: []
 
             objectName: "stableLiquidated"
             title: row.status === "claimable" ? qsTr("Collateral to claim")
                 : row.status === "open" ? qsTr("Its collateral is being sold") : qsTr("Liquidated")
 
+            readonly property bool funded: plan !== null && plan.steps !== undefined && plan.steps.length > 1
             readonly property string key: owner + "/" + T.clean(row.auctionId) + "/" + T.clean(row.status)
-            onKeyChanged: { plan = null; problem = ""; working = false }
+            onKeyChanged: { plan = null; problem = ""; working = false; unsure = [] }
 
             function ask() {
                 const key = card.key
@@ -99,22 +101,26 @@ ColumnLayout {
                     card.problem = T.explain("account_read_failed")
                 })
             }
-            function send() {
+            function send(known) {
                 const key = card.key
+                card.unsure = []
                 card.problem = ""
                 card.working = true
                 root.runtime.watch(root.backend.startOperation({ operation: "claim", ownerId: card.owner,
                     auctionId: T.clean(card.row.auctionId), toId: T.clean(card.plan.toId), userCollateralHoldingId: T.clean(card.plan.toId),
-                    collateralAmount: T.clean(card.plan.collateral), agreedFee: T.priceOf(card.plan),
+                    collateralAmount: T.clean(card.plan.collateral), agreedFee: T.priceOf(card.plan), knownPublic: known,
                     earlier: (root.backend.earlierTransactions || []).length }), function(result) {
                     if (result.status === "ok")
                         root.started()
                     if (key !== card.key)
                         return
                     card.working = false
-                    card.plan = null
+                    const unsure = result.error === "may_be_private" ? Array.from(result.accounts) : []
+                    if (unsure.length === 0)
+                        card.plan = null
+                    card.unsure = unsure
                     if (result.status !== "ok")
-                        card.problem = T.explain(result.error, result.reason)
+                        card.problem = T.explain(result.error, unsure.length > 0 ? unsure : result.reason)
                 }, function(error) {
                     if (key !== card.key)
                         return
@@ -184,7 +190,16 @@ ColumnLayout {
                     value: card.plan ? T.shortId(card.plan.toId) : ""
                     full: card.plan ? T.clean(card.plan.toId) : ""
                 }
+                StablePrivateSteps {
+                    objectName: "stableClaimSteps"
+                    Layout.fillWidth: true
+                    visible: card.funded
+                    steps: card.funded ? card.plan.steps : []
+                    money: card.funded ? card.plan : null
+                    proofSeconds: root.backend ? root.backend.proofSeconds : 0
+                }
                 StableValue {
+                    visible: !card.funded
                     objectName: "stableClaimFee"
                     label: qsTr("Network fee, about")
                     value: card.plan ? T.owed(card.plan.estimatedFee) : ""
@@ -195,7 +210,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.palette.textSecondary
-                    text: qsTr("One transaction without a proof. It usually takes a block or two.") + " "
+                    text: (card.funded ? qsTr("This account can't pay the fee, so a private account gives it some first. What is left stays there until you move it on the Privacy page.")
+                        : qsTr("One transaction without a proof. It usually takes a block or two.")) + " "
                         + (card.plan && card.plan.ownAccount === true
                         ? qsTr("Public: the amount, and that it goes to the position's own account. From the position's page you can then move it to a private account.")
                         : qsTr("Public: the position's account, the amount, the account it goes to and the one that pays the fee."))
@@ -207,6 +223,13 @@ ColumnLayout {
                 shown: card.problem !== ""
                 severity: LogosNotice.Error
                 message: card.problem
+            }
+            LogosButton {
+                objectName: "stableClaimUseAnyway"
+                visible: card.unsure.length > 0 && card.plan !== null
+                enabled: !root.blocked && !card.working
+                text: qsTr("Use them in public")
+                onClicked: card.send(card.unsure)
             }
             LogosButtonRow {
                 Layout.fillWidth: true
@@ -226,7 +249,7 @@ ColumnLayout {
                         variant: LogosButton.Variant.Primary
                         enabled: !root.blocked && !card.working
                         text: card.working ? qsTr("Checking…") : card.plan !== null ? qsTr("Claim %1").arg(T.amount(card.plan.collateral)) : qsTr("Claim")
-                        onClicked: card.plan !== null ? card.send() : card.ask()
+                        onClicked: card.plan !== null ? card.send([]) : card.ask()
                     }
                 ]
             }

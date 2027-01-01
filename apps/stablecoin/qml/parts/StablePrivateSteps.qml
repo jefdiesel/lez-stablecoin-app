@@ -20,6 +20,8 @@ ColumnLayout {
     property var money: null
     // Of the last proof on this device; 0 before the first.
     property int proofSeconds: 0
+    // False: this version holds no image of the stablecoin's or the token's program.
+    property bool programsKnown: true
 
     readonly property int proofs: {
         let count = 0
@@ -79,6 +81,15 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         color: Theme.palette.textSecondary
         text: qsTr("The position pays its fees from its own account. What is left there comes back to a private account when you close the position, less the fee for moving it. If no private account can pay that fee, a last small part stays.")
+    }
+
+    LogosNotice {
+        objectName: "stableUnknownPrograms"
+        Layout.fillWidth: true
+        shown: !root.programsKnown && root.proofs > 0
+        severity: LogosNotice.Warning
+        title: qsTr("This app doesn't know these programs")
+        message: qsTr("Your computer runs the stablecoin's programs to make the proof. This version has nothing to compare them with, so it runs what your network node gives it. Go on only if you trust that node.")
     }
 
     Repeater {

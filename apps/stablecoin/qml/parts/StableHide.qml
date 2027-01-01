@@ -83,10 +83,19 @@ ColumnLayout {
         visible: root.asset === "native" && root.plan === null
         fieldName: "stableHideAmount"
         label: qsTr("How much to move")
-        hint: qsTr("Leave it empty to move all of it. If no private account can pay the fee, one fee stays.")
+        hint: qsTr("Leave it empty to move all of it. If no private account can pay the fee, the fee stays.")
         onAmountChanged: root.problem = ""
     }
+    StableValue {
+        objectName: "stableMoves"
+        visible: root.plan !== null && T.clean(root.plan.moves) !== ""
+        label: qsTr("Moves to a private account")
+        value: root.plan ? T.amount(root.plan.moves) : ""
+        full: root.plan ? T.clean(root.plan.moves) : ""
+        strong: true
+    }
     StablePrivateSteps {
+        programsKnown: !root.backend || root.backend.protocol.programsKnown !== false
         Layout.fillWidth: true
         visible: root.plan !== null
         steps: root.plan ? root.plan.steps : []

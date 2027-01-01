@@ -302,6 +302,137 @@ Item {
             verify(!shown("stableAmount") || !shown("stableOperationSubmit").enabled)
             verify(shown("stableOperationError").message.indexOf("private accounts") > 0, shown("stableOperationError").message)
         }
+        // The fake lists one position, so "Manage" is that one.
+        function manage(position, action) {
+            fake.positions = [position]
+            wait(30)
+            press("stableManage")
+            press("stableAction_" + action)
+        }
+        function hintOf(name) {
+            let field = shown(name)
+            while (field.hint === undefined) field = field.parent
+            return field.hint
+        }
+        function test_the_person_says_how_to_change_a_position_nobody_knows_data() { return [{ tag: "phone", width: 390 }, { tag: "desktop", width: 1280 }] }
+        function test_the_person_says_how_to_change_a_position_nobody_knows(data) {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { unknown: ["riskyOwner"] })
+            fake.estimate = privatePlan
+            open(data.width)
+            manage(fake.position("riskyOwner", "warning", "160.00"), "deposit")
+            verify(shown("stableMayBePrivate"))
+            check(app, app, data.width, "the question")
+            shown("stableAmount").text = "50"
+            tryVerify(function() { return shown("stableOperationSubmit").enabled && shown("stablePrivateSteps") !== null })
+            press("stableOperationSubmit")
+            compare(fake.started.fromPrivate, true)
+            compare(fake.started.knownPublic, undefined)
+            // Still on the page of this position.
+            press("stableAction_deposit")
+            press("stableWayPublic")
+            shown("stableAmount").text = "50"
+            tryVerify(function() { return shown("stableOperationSubmit").enabled && shown("stablePrivateSteps") === null })
+            press("stableOperationSubmit")
+            compare(fake.started.fromPrivate, undefined)
+            compare(fake.started.knownPublic.join(), "riskyOwner")
+        }
+
+        function test_accounts_nobody_knows_are_used_after_a_yes_data() { return [{ tag: "deposit" }, { tag: "open" }] }
+        function test_accounts_nobody_knows_are_used_after_a_yes(data) {
+            const opens = data.tag === "open"
+            const again = opens ? "stableOpenUseAnyway" : "stableUseAnyway", send = opens ? "stableOpenSubmit" : "stableOperationSubmit"
+            fake.refusal = { status: "error", error: "may_be_private", accounts: ["oldTillAccount12345"] }
+            open()
+            if (opens) {
+                press("stableOpenPosition")
+                press("stableFromPublic")
+                shown("stableOpenCollateral").text = "3000"
+            } else {
+                manage(fake.position("healthyOwner", "healthy", "290.00"), "deposit")
+                shown("stableAmount").text = "50"
+            }
+            tryVerify(function() { return shown(send).enabled })
+            compare(shown(again), null)
+            press(send)
+            const error = shown(opens ? "stableOpenError" : "stableOperationError").message
+            verify(error.indexOf("oldT") > 0, error)
+            fake.refusal = null
+            press(again)
+            compare(fake.started.knownPublic.join(), "oldTillAccount12345")
+        }
+
+        function test_an_empty_position_is_closed_after_a_yes() {
+            const empty = fake.position("healthyOwner", "no_debt", "")
+            empty.standing = Object.assign({}, empty.standing, { collateralAmount: "0", normalizedDebtAmount: "0", debtAmount: "0", debt: "0", debtText: "0" })
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["healthyOwner"] })
+            fake.estimate = privatePlan
+            fake.refusal = { status: "error", error: "liquidations_unread" }
+            open()
+            manage(empty, "close")
+            tryVerify(function() { return shown("stableOperationSubmit").enabled })
+            compare(shown("stableCloseAnyway"), null)
+            press("stableOperationSubmit")
+            verify(shown("stableOperationError").message.indexOf("liquidated") > 0)
+            compare(fake.started.withoutLiquidations, undefined)
+            fake.refusal = null
+            press("stableCloseAnyway")
+            compare(fake.started.withoutLiquidations, true)
+        }
+
+        function test_unread_money_is_not_called_none() {
+            fake.collateralHoldings = []
+            fake.stablecoinHoldings = []
+            open()
+            manage(fake.position("riskyOwner", "warning", "160.00"), "deposit")
+            verify(hintOf("stableAmount").indexOf("You have 0") >= 0, hintOf("stableAmount"))
+            fake.holdingsError = "account_read_failed"
+            wait(30)
+            compare(hintOf("stableAmount").indexOf("You have 0"), -1)
+            verify(hintOf("stableAmount").indexOf("couldn't read") > 0)
+            fake.holdingsError = ""
+            fake.privateFunds = { owners: ["riskyOwner"] }
+            wait(30)
+            compare(hintOf("stableAmount").indexOf("You have 0"), -1)
+        }
+
+        function test_unknown_programs_are_named_before_a_proof() {
+            fake.estimate = privatePlan
+            open()
+            press("stableOpenPosition")
+            shown("stableOpenCollateral").text = "3000"
+            tryVerify(function() { return shown("stablePrivateSteps") !== null })
+            compare(shown("stableUnknownPrograms"), null)
+            fake.protocol = Object.assign({}, fake.protocol, { programsKnown: false })
+            tryVerify(function() { return shown("stableUnknownPrograms") !== null })
+        }
+
+        function test_a_claim_the_account_cannot_pay_shows_both_steps() {
+            fake.claimPlan = { status: "ok", collateral: "90", toId: "first", estimatedFee: "5", feeEach: "10", setAside: "10", leaves: "15", transactions: "2",
+                ownAccount: true, steps: [{ name: "fund", proof: true }, { name: "claim", proof: false }] }
+            open(390)
+            fake.liquidations = { state: "ready", coverage: "complete", rows: [fake.auction("first", "claimable", 90)] }
+            tryVerify(function() { return shown("stableClaim") !== null })
+            press("stableClaim")
+            tryVerify(function() { return shown("stableClaimSteps") !== null })
+            compare(shown("stableMoneyLeaves").full, "15")
+            compare(shown("stableClaimFee"), null)
+            check(app, app, 390, "a claim in two steps")
+            press("stableClaim")
+            tryVerify(function() { return fake.started !== null })
+            compare(fake.started.agreedFee.transactions, "2")
+        }
+
+        function test_what_moves_is_said() {
+            fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "oldPayer", native: "15000", collateral: "", stablecoin: "" }] })
+            fake.estimate = Object.assign({}, privatePlan, { moves: "12000", transactions: "1", proofs: "1", steps: [{ name: "refund", proof: true }] })
+            open()
+            shown("stablePrivacyTab").click()
+            wait(50)
+            press("stableHide_native")
+            tryVerify(function() { return shown("stableMoves") !== null })
+            compare(shown("stableMoves").full, "12000")
+        }
+
         function test_stablecoins_left_from_a_repayment_can_go_back() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { owners: ["riskyOwner"], waitingCoins: { riskyOwner: "40" } })
             fake.estimate = privatePlan

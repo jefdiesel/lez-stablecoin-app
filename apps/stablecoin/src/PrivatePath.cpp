@@ -180,14 +180,24 @@ struct Planner {
                 other = id;
                 break;
             }
-        if (wanted.isEmpty() && !other.isEmpty() && spare > (likely == 0 ? feeEach : likely))
-            transfer(QStringLiteral("refund"), NATIVE, owner, change, spare, { { QStringLiteral("feePayerId"), other } });
+        // Somebody who names an amount gets that one moved, or hears why not.
+        const bool named = !wanted.isEmpty(), alone = plan.steps.isEmpty() && only == QStringList { NATIVE };
+        const Amount much = named ? amount(wanted) : spare;
+        const bool pays = payer == owner && spare > feeEach * 2;
+        if (named && (much == 0 || much > spare)) {
+            if (alone)
+                fail(much == 0 ? QStringLiteral("not_worth_moving") : QStringLiteral("more_than_there_is"));
+        } else if (!other.isEmpty() && (named ? !pays || much > spare - feeEach : spare > (likely == 0 ? feeEach : likely))) {
+            transfer(QStringLiteral("refund"), NATIVE, owner, change, much, { { QStringLiteral("feePayerId"), other } });
         // Otherwise what stays pays for sending the rest.
-        else if (payer == owner && spare > feeEach * 2)
-            transfer(QStringLiteral("refund"), NATIVE, owner, change,
-                     wanted.isEmpty() ? spare - feeEach : std::min(spare - feeEach, amount(wanted)));
-        else if (plan.steps.isEmpty() && only == QStringList { NATIVE })
-            fail(QStringLiteral("not_worth_moving"));
+        } else if (pays && (!named || much <= spare - feeEach)) {
+            transfer(QStringLiteral("refund"), NATIVE, owner, change, named ? much : spare - feeEach);
+        } else if (alone) {
+            if (pays)
+                fail(QStringLiteral("a_fee_stays"), spare - feeEach);
+            else
+                fail(QStringLiteral("not_worth_moving"));
+        }
     }
     // What a step is likely to take, in halves of a plain proven transfer. Measured on a local
     // chain; see DECISIONS.md.
@@ -267,6 +277,27 @@ struct Planner {
             transfer(QStringLiteral("refund"), NATIVE, owner, account(PrivatePath::CHANGE), feeEach);
     }
 
+    // Its fee is a fraction of what is set aside for one proof, so that is always enough.
+    void claim()
+    {
+        const QList<QVariantMap> savings = largestFirst(NATIVE);
+        const Amount saved = savings.isEmpty() ? 0 : amount(text(savings.first(), NATIVE));
+        const Amount need = feeEach * 2;
+        if (saved < need) {
+            fail(QStringLiteral("private_native_short"), need - saved);
+            return;
+        }
+        const QString source = text(savings.first(), QStringLiteral("accountId"));
+        transfer(QStringLiteral("fund"), NATIVE, source, owner, feeEach, { { QStringLiteral("feePayerId"), source } });
+    }
+    // The quarter that a click allows, and a tenth for steps that take more than the transfer
+    // measured.
+    void limit()
+    {
+        for (PrivatePath::Step& step : plan.steps)
+            step.most = text(feeEach * halvesOf(step) / 2 * 11 / 10 * 5 / 4);
+    }
+
     void run()
     {
         const QString operation = text(request, QStringLiteral("operation"));
@@ -307,6 +338,9 @@ struct Planner {
             hideRest(owes);
         } else if (operation == QStringLiteral("hide")) {
             hideRest(false);
+        } else if (operation == QStringLiteral("claim")) {
+            claim();
+            return;
         }
         fund();
     }
@@ -375,6 +409,7 @@ Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& 
     planner.run();
     if (planner.plan.error.isEmpty())
         planner.count();
+    planner.limit();
     return planner.plan;
 }
 

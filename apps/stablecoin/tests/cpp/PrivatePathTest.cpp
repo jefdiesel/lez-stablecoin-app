@@ -233,6 +233,34 @@ private slots:
         QCOMPARE(all.steps.first().request["amount"].toString(), QString("500"));
     }
 
+    // A typed amount isn't cut down in silence, and a private account pays where it has to.
+    void aTypedAmountMovesInFullOrNotAtAll()
+    {
+        World world;
+        world.add(OWNER, false, "500", "0", {});
+        const auto typed = [&](const char* much) {
+            QVariantMap request = ask("hide");
+            request["assets"] = QStringList { "native" };
+            request["nativeAmount"] = much;
+            return PrivatePath::plan(request, world.accounts, world.chain);
+        };
+        QCOMPARE(typed("490").steps.first().request["amount"].toString(), QString("490"));
+        QCOMPARE(typed("491").error, QString("a_fee_stays"));
+        QCOMPARE(typed("491").shortBy, QString("490"));
+        QCOMPARE(typed("501").error, QString("more_than_there_is"));
+        QCOMPARE(typed("0").error, QString("not_worth_moving"));
+        world.add("savings", true, "11", {}, {});
+        for (const char* much : { "491", "500" }) {
+            const Plan plan = typed(much);
+            QCOMPARE(plan.steps.first().request["amount"].toString(), QString(much));
+            QCOMPARE(plan.steps.first().request["feePayerId"].toString(), QString("savings"));
+        }
+        // Between one fee and two it can't pay itself.
+        world.add(OWNER, false, "15", "0", {});
+        QCOMPARE(typed("12").steps.first().request["amount"].toString(), QString("12"));
+        QCOMPARE(typed("12").steps.first().request["feePayerId"].toString(), QString("savings"));
+    }
+
     // An account with nothing to pay with. Another public account isn't asked: the transaction
     // would name both.
     void aPrivateAccountPaysForOneThatCannot()

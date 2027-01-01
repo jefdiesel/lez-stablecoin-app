@@ -47,7 +47,14 @@ struct FakeChain {
         int stablecoin = -1;
     };
     static constexpr int FEE = 5;
+    // Of a private step, now; and the most that was allowed for the last one.
+    int fee = FEE;
+    int maximumFee = 0;
+    // The price rises between the last look at it and the proof.
+    int feeAtTheProof = 0;
     QMap<QString, Funds> funds;
+    // Token accounts for the stablecoin that hold nothing, before the usual one.
+    QStringList emptyStablecoin;
     // The proof takes this long, and what happens at its end instead of an answer.
     std::function<void()> duringProof;
     int proofs = 0;
@@ -310,7 +317,10 @@ struct FakeStablecoinModule {
                                                 { QStringLiteral("balance"), QStringLiteral("1000") } } };
         };
         QVariantMap result = ok(QStringLiteral("collateral"), holding("collateralHolding"));
-        result[QStringLiteral("stablecoin")] = chain->hasStablecoin ? holding("stableHolding") : QVariantList();
+        QVariantList stablecoins = chain->hasStablecoin ? holding("stableHolding") : QVariantList();
+        for (const QString& id : std::as_const(chain->emptyStablecoin))
+            stablecoins << QVariantMap { { QStringLiteral("accountId"), id }, { QStringLiteral("balance"), QStringLiteral("0") } };
+        result[QStringLiteral("stablecoin")] = stablecoins;
         result[QStringLiteral("unreadAccounts")] = QVariant(chain->unreadTokenAccounts).toList();
         if (chain->duringHoldings) std::exchange(chain->duringHoldings, nullptr)();
         return result;
@@ -398,13 +408,18 @@ struct FakeStablecoinModule {
                 return result;
             }
             if (chain->trialFails) return failed(QStringLiteral("wallet_submission_failed"));
-            if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
-            QVariantMap result = ok(QStringLiteral("estimatedFee"), QString::number(FakeChain::FEE));
-            result[QStringLiteral("setAside")] = QString::number(2 * FakeChain::FEE);
+            if (chain->funds.value(payer).native < 2 * chain->fee) return failed(QStringLiteral("fee_payer_short"));
+            QVariantMap result = ok(QStringLiteral("estimatedFee"), QString::number(chain->fee));
+            result[QStringLiteral("setAside")] = QString::number(2 * chain->fee);
             return result;
         }
         if (chain->trialFails) return failed(QStringLiteral("private_trial_failed"));
-        if (chain->funds.value(payer).native < 2 * FakeChain::FEE) return failed(QStringLiteral("fee_payer_short"));
+        if (hidden) {
+            if (chain->feeAtTheProof != 0) chain->fee = std::exchange(chain->feeAtTheProof, 0);
+            chain->maximumFee = word(request, "maximumFee").toInt();
+            if (chain->maximumFee > 0 && 2 * chain->fee > chain->maximumFee) return failed(QStringLiteral("fee_rose"));
+        }
+        if (chain->funds.value(payer).native < 2 * chain->fee) return failed(QStringLiteral("fee_payer_short"));
         chain->submissionIds << (chain->submissionId = word(request, "submissionId"));
         if (hidden) {
             ++chain->proofs;
@@ -412,7 +427,7 @@ struct FakeStablecoinModule {
         }
         FakeChain* const c = chain;
         return chain->send(step, signer, amount, error, timeout, [c, payer, moves] {
-            c->funds[payer].native -= FakeChain::FEE;
+            c->funds[payer].native -= c->fee;
             return moves();
         });
     }
@@ -642,6 +657,10 @@ struct FakeLiquidationModule {
         const QVariantMap* row = find(request);
         if (!row) return failed("auction_not_found");
         const QString status = row->value(QStringLiteral("status")).toString();
+        const QString payer = request.value(QStringLiteral("feePayerId")).toString();
+        if (status == QStringLiteral("claimable") && chain->funds.contains(payer) && chain->funds.value(payer).native < 5)
+            return ok({ { QStringLiteral("accepted"), false }, { QStringLiteral("refusals"), QVariantList { QVariantMap {
+                { QStringLiteral("code"), QStringLiteral("fee_payer_short") } } } } });
         if (status != QStringLiteral("claimable"))
             return ok({ { QStringLiteral("accepted"), false }, { QStringLiteral("refusals"), QVariantList { QVariantMap {
                 { QStringLiteral("code"), status == QStringLiteral("open") ? QStringLiteral("auction_running") : QStringLiteral("nothing_to_claim") } } } } });

@@ -359,7 +359,9 @@ Newest last. Each entry is what was decided and why.
 56. **A private transaction runs only programs this version knows.** The device runs the program's
     code to prove it, and gets that code from the same node that says which code is right. The
     module therefore holds the published images of the stablecoin and the token program, and
-    refuses others. The price: if one of them is upgraded, the private way stops until the module
+    refuses others. That holds for the programs it has images of: those on the public testnet. For
+    any other, as on a local chain, it has nothing to compare with and runs what the node gives.
+    The screen says so before the first proof. The price: if one of them is upgraded, the private way stops until the module
     knows the new image. The public way goes on. The oracle is only read, and the clock program has
     no published image.
 57. **Recovery is the wallet's own.** All accounts come from the recovery phrase, in the wallet's
@@ -373,8 +375,10 @@ Newest last. Each entry is what was decided and why.
     positions. An account behind a whole unused layer, 32 accounts or more in a row, isn't found.
     The app used to cause such gaps: every start that looked at "Open a position" made an account
     and forgot it. It now keeps the unused one for the next start (70).
-58. **A position is recognised without notes.** Its owner is a public account with its own holding
-    of the collateral. What the app noted on the old device (which till, which private accounts)
+58. **A position is found without notes, and what it is then takes a question.** An owner with its own
+    holding of the collateral is a sign that it was opened from private accounts, but other apps can
+    have made one too. "Private" is only what this app's notes prove. Else the page offers both ways,
+    the private one first, and says what the public one shows. What the app noted on the old device (which till, which private accounts)
     isn't on the chain in words, so after a restore these three are made anew. Nothing is lost by
     it: an opening that was cut off shows as money on a public account that can be taken back, and
     so do stablecoins left on an old till. Without the note the app can't tell that such an account
@@ -419,8 +423,11 @@ Newest last. Each entry is what was decided and why.
 63. **The accounts of a private position stay out of everything public in this app.** They aren't offered as fee
     payer or token account, and a public action is checked for them against the chain at the click.
     A position whose owner couldn't be read isn't offered the public way until it could. One thing
-    can't be known: after a restore, an old till without the app's note looks like any other public
-    account with stablecoins. An opening that has had something from private accounts can't be
+    can't be known: after a restore there are no notes, and an old owner or till looks like any other
+    public account. So the app asks before it uses an account in public that nobody vouches for: every
+    one in a restored wallet, and elsewhere one with an empty token account, which is how a closed
+    position ends. A yes is remembered. The owners and tills of this app's own private positions are kept
+    for good, also after closing, and are never used in public. An opening that has had something from private accounts can't be
     finished from public ones. The wallet has no mark for such an account, so other apps that share
     the wallet can't know, and may pick one to pay a fee. That would name it beside another account.
     An ordinary public account that something is moved to private from isn't kept apart.
@@ -431,6 +438,10 @@ Newest last. Each entry is what was decided and why.
     step out before it is proven, because afterwards a fee that couldn't be paid looks the same as a
     transaction that got lost. A public payer must also hold the highest fee that gets signed: the
     price can rise during the minutes of a proof, and the trial doesn't check that.
+    Before each later step the price is compared with the agreed one again, with the same quarter.
+    Each step with a proof also carries a limit, and the module refuses before proving if the network
+    sets aside more. Between that look and the sending the limit binds only a public payer: the
+    wallet takes none for a private one, and may price it again up to twice.
 65. **Collateral that somebody sends to a position's account during its closing is left there.**
     Moving it would cost a proof, for any amount. It shows afterwards and can be moved then.
 66. **A proof can outlive the app, and that is waited out.** Closing Basecamp ends the wallet and the
@@ -472,7 +483,8 @@ Newest last. Each entry is what was decided and why.
     accounts in a row that was. Whoever misses something can go on in the same wallet before the
     restart, two layers at a time up to 13, with the phrase again. After the restart the wallet
     counts as a finished one and is never replaced: then its folder has to be set aside first, and
-    the phrase restored again. A restore counts as done only if the wallet has read as many blocks
+    the phrase restored again. At 13 layers, 4,095 accounts of each kind, it ends whether or not the last
+    are in use, and the message names that number. A restore counts as done only if the wallet has read as many blocks
     as the chain had when it began, and its list of accounts could be read.
 72. **A wallet module that can't sign is named.** `lez_core` 0.8.1 was published in a build that signs
     nothing in the transactions this app makes, and the fixed build has the same version. The app
@@ -511,7 +523,7 @@ Newest last. Each entry is what was decided and why.
     *What didn't come back.* A closing that first had to be given money for its fees didn't plan to
     return the rest: it stayed on the position's public account. Now it goes back to a private
     account, and a closing is given only what it needs.
-    If fees rise while an action runs, the margin covers it, or the action stops before the next
+    If fees rise while an action runs by more than a quarter (64), or by more than the margin covers, the action stops before the next
     step is proven or sent, says so, and goes on once the new numbers are confirmed. A fixed test
     goes through 90 cases: prices up to four times as high, from each of the first five steps on, with the least an
     action can begin with and with more. Up to a quarter more none stopped; from one and a half times the
@@ -530,8 +542,11 @@ Newest last. Each entry is what was decided and why.
     The collateral that is left is claimed by the account that owned the position. For a
     position opened from private accounts that account also receives it and pays, so the claim
     brings no other account into view and needs no proof. Moving it on to a private account is then
-    the same step as after closing. Closing such a position is refused until the claim is done:
-    it would take the fees away that the claim needs.
+    the same step as after closing. Closing such a position, or moving its fees away, is refused until
+    the claim is done. If the app can't tell, because the module is missing or hasn't read every
+    block, closing an empty position takes a second, clear yes. Nothing is lost by it: the auction
+    knows its owner by the account and not by the position, so the claim still works. It then takes two
+    transactions, because a private account first has to give the owner the fee, with a proof.
 78. **History isn't shown.** The RFP asks as an open question whether it can come from the chain.
     The program stores what a position is now, not how it came to be, and a LEZ node has no
     query by account. So history means reading every block. A node of one's own gives

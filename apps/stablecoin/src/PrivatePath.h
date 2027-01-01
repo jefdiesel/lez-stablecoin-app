@@ -32,6 +32,8 @@ struct Step {
     QVariantMap request;
     // Whether this device has to prove it, which takes minutes.
     bool proof = false;
+    // The most the network may set aside for it at the price it was planned with, a quarter on top.
+    QString most;
 };
 
 struct Chain {
@@ -46,7 +48,8 @@ struct Chain {
 struct Plan {
     QList<Step> steps;
     // private_collateral_short, private_stablecoin_short, private_native_short, owner_in_use,
-    // not_worth_moving, or empty; and by how much.
+    // not_worth_moving, more_than_there_is, a_fee_stays (with what can move), or empty; and by
+    // how much.
     QString error;
     QString shortBy;
     // Of the native token, about: what all steps take in fees, what leaves private accounts for
@@ -66,7 +69,8 @@ QStringList accountsFor(const QVariantMap& request, const Chain& chain);
 // and of the native token no more than nativeAmount), ownerId, the amounts as for the public
 // way, maximumBurn for closing, feeEach: what the network sets aside for one proven transfer,
 // and estimatedFee: what that is likely to take. For hide a `payer` may be named, a private
-// account that pays instead of the owner. `accounts` are the four above.
+// account that pays instead of the owner. For claim the owner gets the fee of a claim, which
+// liquidation_module then sends. `accounts` are the four above.
 Plan plan(const QVariantMap& request, const QVariantMap& accounts, const Chain& chain);
 
 // Decimal strings up to u128. An amount that isn't one counts as zero.

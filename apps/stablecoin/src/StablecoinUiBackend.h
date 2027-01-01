@@ -43,6 +43,11 @@ public:
     WalletAccountModel* accountModel() const;
     // What was begun the private way, by the position's account.
     QVariantMap positionNotes() const;
+    // Accounts kept for good, unlike a note. "former": of any position from private accounts there
+    // ever was, its own and its till. "public": used in public here, so nothing new is shown by
+    // doing it again. "restored": not empty if the wallet came from its phrase.
+    QStringList remembered(const char* kind) const;
+    bool remember(const char* kind, const QStringList& add, const QStringList& drop = {});
 
 public slots:
     QString createAccountPublic() override;
@@ -126,7 +131,11 @@ private:
     QStringList privateSide() const;
     void keepApart();
     // Why this public action would show that private accounts are behind a position, or empty.
-    QString tiedToPrivate(const QVariantMap& request, const QString& feePayer);
+    // may_be_private: nothing proves it, and these may be such accounts. `agreed` are those the
+    // person was told that about.
+    QString tiedToPrivate(const QVariantMap& request, const QString& feePayer, const QStringList& agreed, QStringList& unsure);
+    // Whether the position stands empty and nobody knows if it was liquidated.
+    bool perhapsLiquidated(const QString& ownerId) const;
     // Notes the accounts the request needs, making those that don't exist.
     QString prepareAccounts(QVariantMap& request, const PrivatePath::Chain& chain);
     // Everything a plan is made from, read now. An error code, or empty.
@@ -143,6 +152,7 @@ private:
     void lookOn();
     void showLiquidations(const QVariantMap& changes);
     QString paysForItself(const QString& ownerId, bool& itself);
+    QVariantMap fundedClaim(const QVariantMap& asked, QString collateral);
     bool isProving() const { return !provingSince().isEmpty(); }
 
     // modules(), shared with the wallet provider. Set in onContextReady().
@@ -170,8 +180,9 @@ private:
     std::unique_ptr<QLockFile> m_unusedLock;
     QString savedOwner();
     bool saveOwner(const QString& ownerId);
-    // Of positions from private accounts, as last read; and what the wallet calls accounts.
-    QStringList m_privateOwners;
+    // Of positions that may be from private accounts, without a note that says so; and what the
+    // wallet calls accounts.
+    QStringList m_unknownOwners;
     QMap<QString, QString> m_walletIds;
     // The last answer of feePayer().
     QString m_feePayer;

@@ -21,7 +21,9 @@ async function standing(app, count) {
     if (positions.length < count || !funds.native) throw new Error(`${positions.length} positions so far`);
     now = {
       positions: positions.map((row) => [row.ownerId, row.standing.collateralAmount, row.standing.normalizedDebtAmount]).sort(),
-      collateral: funds.collateral, stablecoin: funds.stablecoin, native: funds.native, owners: funds.owners.slice().sort(),
+      collateral: funds.collateral, stablecoin: funds.stablecoin, native: funds.native,
+      // Without the notes of the old computer they may be private, and nothing more is known.
+      owners: funds.owners.concat(funds.unknown || []).sort(),
     };
   }, { timeout: 300000, interval: 1000, description: "the positions and balances" });
   return now;

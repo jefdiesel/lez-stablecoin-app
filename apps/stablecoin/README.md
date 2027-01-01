@@ -70,7 +70,9 @@ In plain text, in the folder `Logos` of the user's configuration folder (on macO
   for: which action, the position's account, the fee payer, the token accounts and amounts,
   the transaction id, the signers' nonces and the time it was sent;
 - in the settings `StablecoinUI`, for a position opened from private accounts, which private
-  accounts belong to it.
+  accounts belong to it. Its two public accounts stay listed there after closing, so that they are never
+  used in public;
+- in the same settings, the accounts this app has used in public, and whether the wallet was restored.
 
 The amounts and public accounts are on the chain anyway, but the note links them to this device and
 wallet, and a position to its private accounts. Whoever can read the folder can read that. No key or password is in it. A note is removed when its transaction is settled. A
@@ -105,9 +107,11 @@ damaged file is kept as `StablecoinUI.transactions.damaged-<time>`.
   payments that the network never takes. No money is lost, but the proof was made for nothing. The
   app names this as a possible reason after three blocks. Use the newest copy, or set the old wallet's folder
   aside and restore from the recovery phrase.
-- **After a restore, some accounts of a position look like any other public account:** an old
+- **After a restore, the app can't tell which public accounts belonged to a private position:** an old
   repayment account, the account of an opening that was cut off before it held collateral, and that
-  of a closed position. The app can't tell, so they can be offered for public actions.
+  of a closed position look like any other. So it asks before it uses one in public for the first time.
+- **The fee of a private step has no hard limit at the moment of sending.** The app and the module compare
+  it right before the proof, but the wallet takes no limit from them for a private payer.
 
 ## Layout
 

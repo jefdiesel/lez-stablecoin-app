@@ -206,6 +206,8 @@ function explain(code, reason) {
         return qsTr("The app couldn't write down what it was about to send, so it sent nothing. Without that note it couldn't tell later whether it went through. Check that the disk isn't full and that the app may write to this file and its folder: %1").arg(clean(reason))
     case "mint_too_late":
         return qsTr("The blocks before this step took so long that the mint would now be too close to a limit, so it wasn't sent. The position is open. Mint a little less from its page.")
+    case "withdraw_too_late":
+        return qsTr("Making the proof took so long that the withdrawal would now be too close to a limit, so it wasn't sent. Withdraw a little less.")
     case "position_changed":
         return qsTr("The position is not what this step was for: something else changed it. Nothing was sent for this step. Look at its current state, then continue.")
     case "account_read_failed":
@@ -221,6 +223,9 @@ function explain(code, reason) {
         return qsTr("Your private accounts don't hold enough of the network's token for the fees of this position. Move some there on the Privacy page.") + shortText(reason)
     case "not_worth_moving":
         return qsTr("Moving this to a private account costs more than there is, or no private account can pay for it. From your wallet you can send it to another public account for a small fee. That shows both are yours.")
+    case "more_than_there_is": return qsTr("That is more than this account has.")
+    case "a_fee_stays":
+        return qsTr("No private account can pay the fee, so the fee has to stay here. At most %1 can move.").arg(amount(reason))
     case "private_collateral_short":
         return qsTr("Your private accounts don't hold that much collateral.") + shortText(reason)
     case "private_stablecoin_short":
@@ -239,9 +244,13 @@ function explain(code, reason) {
     case "fee_rose":
         return qsTr("The fee, or the number of transactions, went up since it was shown. Nothing was sent. Look at the new numbers and confirm again.")
     case "fees_went_up":
-        return qsTr("Network fees went up while this ran, and the position's account no longer has enough for the rest. Nothing was sent for this step, and what is done stays. Continue from here: the app first shows the new numbers.")
+        return qsTr("Network fees went up while this ran: by more than a quarter, or so that the position's account no longer has enough for the rest. Nothing was sent for this step, and what is done stays. Continue from here: the app first shows the new numbers.")
     case "position_is_private":
         return qsTr("This position was opened from private accounts. Doing this from public ones would show that both are yours, so it wasn't sent. The page is being read again and then offers the private way.")
+    case "may_be_private":
+        return qsTr("The app doesn't know whether these accounts belonged to a position from private accounts: %1. That happens after a wallet was restored, and with accounts from other apps. Used in public now, they show that they, and everything they did before, are yours. Nothing was sent. You can also choose another fee payer in the wallet menu.").arg((reason || []).map(shortId).join(", "))
+    case "liquidations_unread":
+        return qsTr("This position is empty, and the app can't tell whether it was liquidated: the Liquidations app isn't here, isn't set to this stablecoin, or hasn't read all blocks. If it was, some collateral may still be yours. You can claim it after closing too, but a private account then has to give this one the fee again. Nothing was sent.")
     case "position_unsure":
         return qsTr("The app couldn't read yet whether this position was opened from private accounts. It keeps trying, so that it doesn't show a public account of yours by mistake.")
     case "holding_is_private":
@@ -314,6 +323,7 @@ function becomesPublic(name) {
     case "deposit": return qsTr("Public: the added collateral.")
     case "withdraw": return qsTr("Public: the amount, and the new private account it goes to.")
     case "close": return qsTr("Public: that the position is closed.")
+    case "claim": return qsTr("Public: the amount, and that it goes to the position's own account.")
     case "sweep":
     case "hidecoins":
     case "unlock":
@@ -362,7 +372,7 @@ function objection(operation, preview) {
 // The answer to a click that sent nothing.
 function refusal(operation, result) {
     const why = clean(result.error) === "preview_changed" ? objection(operation, result.preview) : ""
-    return why === "" ? explain(result.error, result.reason) : qsTr("Nothing was sent.") + " " + why
+    return why === "" ? explain(result.error, clean(result.error) === "may_be_private" ? result.accounts : result.reason) : qsTr("Nothing was sent.") + " " + why
 }
 
 // The part of an estimate that the user agrees to.
