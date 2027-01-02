@@ -487,7 +487,8 @@ Newest last. Each entry is what was decided and why.
     a second one makes its own.
 71. **A search can be made deeper.** It ends where a whole layer was never used, and says at how many
     accounts in a row that was. Whoever misses something can go on in the same wallet before the
-    restart, two layers at a time up to 13, with the phrase again. After the restart the wallet
+    restart, two layers at a time up to 13, with the phrase again. The page names the depth the wallet
+    module reached, also where a search went deeper by itself. After the restart the wallet
     counts as a finished one and is never replaced: then its folder has to be set aside first, and
     the phrase restored again. At 13 layers, 4,095 accounts of each kind, it ends whether or not the last
     are in use, and the message names that number. A restore counts as done only if the wallet has read as many blocks
@@ -633,3 +634,24 @@ Newest last. Each entry is what was decided and why.
     the computer slept. The three minutes of silence after which a transaction counts as unconfirmed
     start anew then. Before, a laptop that woke up said "No confirmation yet" at the first question
     its network didn't answer, and found the outcome only at a later one.
+89. **A wallet is made only where none is.** The app looks for a file, and for a wallet that is open,
+    right before it makes one. The wallet library would write over what is there. A copy that is
+    being restored is waited for. Until the phrase of a new wallet is here to be shown, the wallet
+    is marked as unfinished, as in a restore: if making it takes longer than two minutes, no app
+    opens it, because nobody ever saw its phrase. After a restart the app offers to make another,
+    and keeps the first beside it.
+90. **An unfinished wallet isn't opened later either.** The mark is looked at each time a wallet is
+    opened, not only when the app starts, because a second copy of Basecamp can be restoring it.
+    A restore that can't begin, for example without a node's address, leaves neither mark nor lock.
+    A deeper search that breaks off asks for a restart at once: trying again can't work before it.
+91. **"Add account" counts as agreed to public use only if the account is new.** After a restore that
+    missed some, the wallet makes an old one again. One the chain knows is passed over. If the
+    network doesn't answer, the account is made, and the app asks before its first public use.
+92. **The phrase of a new wallet and the passwords are emptied when the dialog closes.** A copied
+    phrase stays on the clipboard, and the page says so. The name and password in a node's
+    address are never shown.
+93. **The claim names who pays the fee, and nobody else does.** If another account would pay by the
+    time of the press, nothing is sent and the page shows it. For other actions 48 holds.
+94. **The note of a finished action goes, the money doesn't.** What is left on a position's accounts
+    stays visible on the Privacy page and can be moved from there, and the accounts stay marked as
+    private.

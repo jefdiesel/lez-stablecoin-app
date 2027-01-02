@@ -10,9 +10,9 @@ This is independent work for [RFP-033](https://github.com/logos-co/rfp), built o
 
 - **Works:** open, deposit, withdraw, mint and repay, and repay-and-close in one action (three transactions, can be resumed). A preview before each action, a warning margin you set, a projection, and the rule behind every refusal.
 - **Tested** in headless Basecamp 0.4.2 on local LEZ v0.4.1 chains, with development-mode proofs, at three window sizes. That includes slow blocks, outages, restarts and half an hour without a block.
-- **On the public testnet:** one loan from opening to closing, against Logos's own stablecoin. [Every transaction](apps/stablecoin/TESTNET.md).
-- **On this branch, not yet released:** positions paid for from private accounts, and finding them again from the recovery phrase. So far with stand-in proofs on a local chain.
-- **Not built:** history, liquidated positions. The packages are unsigned.
+- **On the public testnet:** one loan from public accounts and one position from private accounts, both from opening to closing, against Logos's own stablecoin. [Every transaction](apps/stablecoin/TESTNET.md).
+- **On this branch, not yet released:** positions paid for from private accounts, finding them again from the recovery phrase, and what became of a liquidated position. On the testnet the private way ran once, with real proofs and with earlier code than this. Liquidated positions were tested on local chains only.
+- **Not built:** history. The packages are unsigned.
 - AI agents wrote most of the code, and separate AI agents reviewed it up to `e9aaf30`. The code commits after that, up to `b952afa`, fix what the last review found. They have been tested, not separately reviewed.
 
 **What was added:** [`apps/stablecoin`](apps/stablecoin/README.md) (the app), and in [`modules/stablecoin`](modules/stablecoin/README.md) the calls for previews, limits and projections. The stablecoin program itself is unchanged. [`MAP.md`](apps/stablecoin/MAP.md) goes through the RFP item by item, and [`DECISIONS.md`](apps/stablecoin/DECISIONS.md) says why it works the way it does.

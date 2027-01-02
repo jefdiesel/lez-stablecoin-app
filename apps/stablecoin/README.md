@@ -7,7 +7,7 @@ arithmetic, and lists and creates the wallet's token accounts.
 
 - [`MAP.md`](MAP.md): RFP-033 item by item, what exists, and what this version leaves out.
 - [`DECISIONS.md`](DECISIONS.md): why it works the way it does.
-- [`TESTNET.md`](TESTNET.md): one loan on the public testnet, with every transaction.
+- [`TESTNET.md`](TESTNET.md): one loan from public accounts and one position from private accounts on the public testnet, with every transaction.
 
 The position itself is always on a **public** account: nobody else can reach one on a private
 account, so its debt could never be cleared. By default that account is made for the position
@@ -47,7 +47,7 @@ restored: old repayment accounts then show under your public accounts on the Pri
 anything is left on them. A wallet that is already there is never replaced.
 
 The search stops where 32 accounts in a row were never used, and then says so. "Search deeper" goes
-on to 128 and then 512. If you only miss something after the restart: quit Basecamp, rename the folder
+on to 128, and in two-layer steps up to 2,048. If you only miss something after the restart: quit Basecamp, rename the folder
 of the wallet (the app names it when it creates a wallet), open Basecamp and restore again, this time with "Search deeper".
 Every valid phrase opens a wallet, so a wallet that seems empty can also mean another phrase.
 
