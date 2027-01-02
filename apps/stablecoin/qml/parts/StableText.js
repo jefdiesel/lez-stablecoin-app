@@ -138,6 +138,8 @@ function explain(code, reason) {
         return qsTr("The program's code couldn't be read from the network, or isn't the code this app knows it by. The app doesn't run it, and nothing was sent.")
     case "program_not_known":
         return qsTr("This app doesn't know one of the programs here, so it doesn't run it for a private transaction. Nothing was sent.")
+    case "clock_not_known":
+        return qsTr("The network runs another version of its clock program than this app knows, so nothing was sent. Actions from private accounts that ask it for the time wait for an update of this app. The public way still works.")
     case "invalid_program_images":
         return qsTr("The list of program images set on this computer can't be read. Nothing was sent.")
     case "wallet_submission_failed":

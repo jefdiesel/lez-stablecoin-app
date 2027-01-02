@@ -260,6 +260,7 @@ pub fn protocol_state(request: ProtocolStateRequest) -> StablecoinResult {
         "tokenProgramId": parameters.token_program_id.to_string(),
         // False: the node alone says which code a private transaction runs on this device.
         "programsKnown": programs_known,
+        "clockProgramIdHex": crate::pins::clock_program(),
         "defaultWarningMargin": DEFAULT_WARNING_MARGIN.to_string(),
         "defaultWarningMarginPercent": percent(U512::from(DEFAULT_WARNING_MARGIN)),
         "actions": {

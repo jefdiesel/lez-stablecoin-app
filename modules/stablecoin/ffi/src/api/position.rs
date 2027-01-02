@@ -6,7 +6,7 @@ use super::{
     parse_stablecoin_program_id, plan::parse_account_id, DecodePositionRequest,
     PositionInfoRequest, StablecoinApiError, StablecoinResult,
 };
-use crate::{account::account_id_hex, AccountRead};
+use crate::{account::account_id_hex, pins::check_token_program, AccountRead};
 
 pub fn position_info(request: PositionInfoRequest) -> StablecoinResult {
     let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
@@ -33,7 +33,10 @@ pub(super) fn validated_position(
         return Err(StablecoinApiError::new("position_not_found"));
     }
     match borsh::from_slice(&bytes) {
-        Ok(StablecoinState::Position(position)) => Ok(position),
+        Ok(StablecoinState::Position(position)) => {
+            check_token_program(program, position.token_program_id)?;
+            Ok(position)
+        }
         _ => Err(StablecoinApiError::new("invalid_position_data")),
     }
 }

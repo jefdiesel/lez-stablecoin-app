@@ -39,6 +39,8 @@ struct Bench {
     std::set<std::string> made;
     std::unique_ptr<actions::Actions> module;
     bool known = true;
+    // Why the clock's code can't be used, if it can't.
+    std::string clock;
     // Accounts that the wallet makes again after a restore, and that signed something before.
     Names signed_before;
 
@@ -116,7 +118,11 @@ struct Bench {
         if (!proofs.empty()) return {{"status", "error"}, {"error", "wallet_busy"}};
         if (method == fails) return {{"status", "error"}, {"error", "account_read_failed"}};
         if (method == "syncPrivateAccounts") return ok;
-        if (method == "protocolState") return with({{"protocol", {{"programsKnown", known}}}});
+        if (method == "protocolState") return with({{"protocol", {{"programsKnown", known}, {"clockProgramIdHex", "clock"}}}});
+        if (method == "clockProgram") {
+            LOGOS_ASSERT_EQ(word(r, "programId"), std::string("clock"));
+            return clock.empty() ? ok : Json{{"status", "error"}, {"error", clock}};
+        }
         if (method == "accountNonces") {
             Json nonces = {{OWNER, std::to_string(nonce - (behind ? 1 : 0))}};
             for (const auto& id : r["accountIds"])
@@ -227,6 +233,19 @@ LOGOS_TEST(an_action_opens_and_closes_through_its_calls_alone)
     LOGOS_ASSERT(bench.note().empty());
     LOGOS_ASSERT_EQ(joined(bench.book().read().former), std::string("owner public2"));
     LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", word(closing, "actionId")}}), "error"), std::string("action_not_found"));
+}
+
+// Without this the opening would stop at its mint, after its fees and collateral are on the owner.
+LOGOS_TEST(nothing_is_sent_when_the_network_has_another_clock)
+{
+    Bench bench;
+    bench.clock = "clock_not_known";
+    auto asked = bench.request("open", "300", "100");
+    LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("clock_not_known"));
+    asked["agreedFee"] = {{"transactions", "9"}, {"estimatedFee", "99"}, {"setAside", "999"}};
+    LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("clock_not_known"));
+    // Without a loan nothing asks the clock.
+    LOGOS_ASSERT_EQ(word(bench.module->preview(bench.request("open", "300", "0")), "error"), std::string(""));
 }
 
 LOGOS_TEST(nothing_is_sent_when_a_later_step_would_run_a_program_nobody_knows)

@@ -1352,6 +1352,11 @@ stablecoin_module::private_actions::Actions& StablecoinModuleImpl::privateAction
     host.call = [this](const std::string& method, const json& request) -> json {
         if (method == "syncPrivateAccounts") return syncPrivateAccounts();
         if (method == "protocolState") return protocolState();
+        if (method == "clockProgram") {
+            std::string error;
+            programBinary(jsonString(request, "programId"), error);
+            return {{"status", error.empty() ? "ok" : "error"}, {"error", error}};
+        }
         return (this->*METHODS.at(method))(request);
     };
     host.spell = spell;

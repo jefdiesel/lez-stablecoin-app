@@ -28,6 +28,20 @@ const KNOWN: [(&str, &str); 2] = [
     ),
 ];
 
+/// The code of the network's clock. It is at the same address on every network, and each network has
+/// a build of its own, so there are several.
+const CLOCKS: [&str; 2] = [
+    // Logos's public testnet, read on 1 January 2027.
+    "f867a36a4a5fed88fc460ff86981aeaaa6cbcf5a266c0af66f3f58dd00b5e72d",
+    // LEZ v0.4.1 as released, which a local chain runs.
+    "64c58dde0d0da8e0a9b8d77e83ed52cb6c9b7e09e71e2313abac6c38278104e3",
+];
+
+/// The address of the network's clock program.
+pub(crate) fn clock_program() -> String {
+    account_id_hex(clock_core::clock_actor().program_account_id)
+}
+
 /// The image a program must have, if this module or the host knows it. `images` is the host's own
 /// list, `address=image` separated by commas, the image in hex, and goes before the one above.
 ///
@@ -69,26 +83,28 @@ pub(crate) fn image_of(
         .transpose()
 }
 
-/// The image a private transaction may run `program` by, as [`image_of`] knows it. None only for
-/// the network's own clock: it has no published image, differs between networks, and is only asked
-/// for the time. It runs in public, where the network uses its own code.
-/// `CLOCK_PROGRAM_ACCOUNT_ID` isn't its program but the account with the time.
+/// The images a private transaction may run `program` by, as [`image_of`] knows them: one, and for
+/// the network's clock one of several unless the host names its own.
+/// `CLOCK_PROGRAM_ACCOUNT_ID` isn't the clock's program but the account with the time.
 ///
 /// # Errors
-/// `program_not_known` for every other program without a known image, and as [`image_of`].
-pub(crate) fn image_to_run(
+/// `program_not_known` for a program without a known image, and as [`image_of`].
+pub(crate) fn images_to_run(
     program: &str,
     images: &str,
-) -> Result<Option<[u32; 8]>, StablecoinApiError> {
-    let image = image_of(program, images)?;
-    if image.is_none() && program != account_id_hex(clock_core::clock_actor().program_account_id) {
-        return Err(StablecoinApiError::new("program_not_known"));
+) -> Result<Vec<[u32; 8]>, StablecoinApiError> {
+    if let Some(image) = image_of(program, images)? {
+        return Ok(vec![image]);
     }
-    Ok(image)
+    if program == clock_program() {
+        return Ok(CLOCKS.into_iter().filter_map(image_id).collect());
+    }
+    Err(StablecoinApiError::new("program_not_known"))
 }
 
 /// A known stablecoin goes with the token program it was set up with. Which one that is stands in
-/// the stablecoin's own account, and that comes from a node.
+/// the stablecoin's own account, and that comes from a node. The network's clock is neither of them,
+/// of any deployment.
 ///
 /// # Errors
 /// `program_not_known` if the node names another.
@@ -97,7 +113,11 @@ pub(crate) fn check_token_program(
     token: AccountId,
 ) -> Result<(), StablecoinApiError> {
     let [(known, _), (its_token, _)] = KNOWN;
-    if account_id_hex(stablecoin) == known && account_id_hex(token) != its_token {
+    let clock = clock_core::clock_actor().program_account_id;
+    if token == clock
+        || stablecoin == clock
+        || account_id_hex(stablecoin) == known && account_id_hex(token) != its_token
+    {
         return Err(StablecoinApiError::new("program_not_known"));
     }
     Ok(())
@@ -145,27 +165,34 @@ mod tests {
     fn a_private_transaction_runs_only_programs_with_a_known_image() {
         let (other, own) = ("22".repeat(32), "11".repeat(32));
         assert_eq!(
-            image_to_run(&other, "").unwrap_err().code(),
+            images_to_run(&other, "").unwrap_err().code(),
             "program_not_known"
         );
+        let own_image = image_id(&own).unwrap();
         assert_eq!(
-            image_to_run(&other, &format!("{other}={own}")).unwrap(),
-            image_id(&own)
+            images_to_run(&other, &format!("{other}={own}")).unwrap(),
+            [own_image]
         );
         for (address, image) in KNOWN {
-            assert_eq!(image_to_run(address, "").unwrap(), image_id(image));
+            assert_eq!(
+                images_to_run(address, "").unwrap(),
+                [image_id(image).unwrap()]
+            );
         }
-        // The clock has no published image, and the host can still name one.
-        let clock = account_id_hex(clock_core::clock_actor().program_account_id);
-        assert_eq!(image_to_run(&clock, "").unwrap(), None);
+        // The clock has one build for each network, and the host can name another.
+        let clock = clock_program();
         assert_eq!(
-            image_to_run(&clock, &format!("{clock}={own}")).unwrap(),
-            image_id(&own)
+            images_to_run(&clock, "").unwrap(),
+            CLOCKS.map(|image| image_id(image).unwrap())
+        );
+        assert_eq!(
+            images_to_run(&clock, &format!("{clock}={own}")).unwrap(),
+            [own_image]
         );
         // The account with the time is no program.
         let time = account_id_hex(clock_core::clock_actor().account_id);
         assert_eq!(
-            image_to_run(&time, "").unwrap_err().code(),
+            images_to_run(&time, "").unwrap_err().code(),
             "program_not_known"
         );
     }
@@ -180,8 +207,13 @@ mod tests {
             let error = check_token_program(stablecoin, wrong).unwrap_err();
             assert_eq!(error.code(), "program_not_known");
         }
-        // Of somebody's own deployment nothing is known here.
+        // Of somebody's own deployment nothing is known here, but that the clock isn't part of it.
         assert!(check_token_program(other, token).is_ok());
+        let clock = clock_core::clock_actor().program_account_id;
+        for (program, token) in [(stablecoin, clock), (other, clock), (clock, token)] {
+            let error = check_token_program(program, token).unwrap_err();
+            assert_eq!(error.code(), "program_not_known");
+        }
     }
 
     /// The list above and the published one can't drift apart.

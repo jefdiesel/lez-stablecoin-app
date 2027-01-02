@@ -376,7 +376,14 @@ std::string Actions::unknownPrograms(const path::Plan& plan)
     if (!runs) return {};
     const auto read = host_.call("protocolState", Json::object());
     if (!isOk(read)) return text(read, "error") == "program_not_known" ? "program_not_known" : "account_read_failed";
-    return flag(at(read, "protocol"), "programsKnown") ? "" : "program_not_known";
+    if (!flag(at(read, "protocol"), "programsKnown")) return "program_not_known";
+    // Minting and withdrawing ask the clock, whose code only the network can tell.
+    const bool asks = std::any_of(plan.steps.begin(), plan.steps.end(), [](const path::Step& step) {
+        return step.proof && (step.name == "mint" || step.name == "withdraw");
+    });
+    if (!asks) return {};
+    const auto clock = host_.call("clockProgram", {{"programId", text(at(read, "protocol"), "clockProgramIdHex")}});
+    return isOk(clock) ? "" : text(clock, "error").empty() ? "account_read_failed" : text(clock, "error");
 }
 
 // ---- before anything is sent ----------------------------------------------------------------

@@ -643,6 +643,8 @@ struct FakeStablecoinModule {
             { "positionAccount", [this](const QVariantMap& r, logos::CallError*) { return positionAccount(r); } },
             { "positions", [this](const QVariantMap& r, logos::CallError*) { return positions(r); } },
             { "protocolState", [this](const QVariantMap&, logos::CallError*) { return protocolState(); } },
+            // The clock whose code this module knows.
+            { "clockProgram", [](const QVariantMap&, logos::CallError*) { return QVariantMap { { QStringLiteral("status"), QStringLiteral("ok") } }; } },
             { "previewOperation", [this](const QVariantMap& r, logos::CallError*) { return previewOperation(r); } },
             { "transactionStatus", [this](const QVariantMap& r, logos::CallError*) { return transactionStatus(r); } },
             { "submissionState", [this](const QVariantMap& r, logos::CallError* e) { return submissionState(r, e); } },

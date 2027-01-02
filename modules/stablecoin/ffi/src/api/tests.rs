@@ -146,7 +146,7 @@ fn a_private_mint_runs_only_programs_that_may_run() {
     assert!(programs.contains(&json!(account_id_hex(clock_actor().program_account_id))));
     for program in programs {
         let program = program.as_str().unwrap();
-        let image = crate::pins::image_to_run(program, &images);
+        let image = crate::pins::images_to_run(program, &images);
         assert!(image.is_ok(), "{program} {:?}", image.err());
     }
 }
