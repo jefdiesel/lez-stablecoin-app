@@ -72,11 +72,12 @@ async function settled(app) {
   const root = await waitShown(app, "stablecoinApp");
   await evaluate(app, root, "(function () { backend.refreshProtocol(); return true })()");
   await new Promise((r) => setTimeout(r, 4000));
-  // Right after a start the app has read nothing yet.
+  // Right after a start the app has read nothing yet. A list that is empty was read: a restored wallet
+  // doesn't have the account the first one imported, and no other holds anything in public.
   let now;
   await app.waitFor(async () => {
     now = await funds(app);
-    if (!now.exposed?.length || !now.native) throw new Error("not read yet");
+    if (!now.exposed || !now.native) throw new Error("not read yet");
   }, { timeout: 120000, interval: 500, description: "the private balances" });
   return now;
 }
