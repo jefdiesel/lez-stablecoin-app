@@ -19,7 +19,7 @@ public:
                       ProgressCallback progress = {}) override;
     WalletCreation createWallet(const WalletPaths& paths,
                                 const QString& password) override;
-    bool confirmPhrase(const WalletPaths& paths) override;
+    WalletFailure confirmPhrase(const WalletPaths& paths) override;
     unsigned searchedDepth() const override;
     void restoreWalletAsync(const WalletPaths& paths, const QString& password,
                             const QString& mnemonic, RestoreCallback callback,

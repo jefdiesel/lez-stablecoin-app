@@ -50,6 +50,8 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("restore_unfinished");
     case WalletFailure::PhraseUnconfirmed:
         return QStringLiteral("phrase_unconfirmed");
+    case WalletFailure::FolderUnwritable:
+        return QStringLiteral("folder_unwritable");
     }
     return QStringLiteral("wallet_unavailable");
 }

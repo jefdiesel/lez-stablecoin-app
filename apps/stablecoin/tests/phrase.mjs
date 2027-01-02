@@ -6,7 +6,8 @@
 //   open     opens it all the same, and the start after that asks nothing
 //   replace  makes another in its place, and confirms that one
 //   ready    the wallet opens by itself
-//   full     the disk is full: the phrase is shown, and that nothing was saved
+//   full     the disk is full: nothing is begun, or the phrase is shown and that nothing was saved
+//   room     there is room again, without a start in between
 //   unsaved  the next start says that the wallet wasn't finished
 //   half     a restore, left while it searches
 //   again    the next start says so, and restoring once more gets to the end
@@ -120,9 +121,18 @@ const parts = {
     await app.waitFor(async () => {
       if ((await shown(app, "walletMnemonic")) === null && (await shown(app, "walletCreateError")) === null) throw new Error("still making it");
     }, { timeout: 150000, interval: 300, description: "an end" });
-    const said = (await shown(app, "walletCreateError")) ?? (await waitShown(app, "walletSyncStatus"));
-    console.log(JSON.stringify([await evaluate(app, said, "message"), await state(app)]));
+    const begun = (await shown(app, "walletMnemonic")) !== null;
+    await says(app, begun ? "walletSyncStatus" : "walletCreateError", begun ? /could not be saved/ : /Nothing can be written/);
+    equal(existsSync(mark), begun, "the mark");
     equal((await state(app))[0], false, "open");
+    console.log(begun ? "made, and not saved" : "nothing was begun");
+    if (!begun) await shot(app, "phrase-full");
+  },
+  async room(app) {
+    await create(app);
+    await phraseShown(app);
+    await confirm(app);
+    await opened(app);
   },
   async unsaved(app) {
     await click(app, "walletConnectButton", 60000);
@@ -145,7 +155,7 @@ const parts = {
 };
 if (!parts[part]) throw new Error(`set PHRASE_PART to ${Object.keys(parts).join(", ")}`);
 test(`phrase: ${part}`, async (app) => {
-  await enter(app);
+  if (part !== "room") await enter(app);
   await parts[part](app);
 });
 

@@ -664,8 +664,9 @@ Newest last. Each entry is what was decided and why.
     copies of Basecamp neither open nor replace that wallet.
 96. **A wallet that can't be saved says so beside its phrase.** Only saving writes its file. On a full
     disk the words are all there is, so the page says to write them down and to restore from them
-    later. No answer from the wallet module while it makes a wallet isn't a refusal: the app asks
-    for a restart.
+    later. If not even a mark can be written, nothing is begun, and the page says that the disk may be
+    full. No answer from the wallet module while it makes a wallet isn't a refusal: the app asks for a
+    restart.
 97. **"Restored" is noted for the one wallet that is restored, before the search starts.** The app asks
     before the first public use of an account of such a wallet. Before, the note went to whichever
     wallet was opened next.

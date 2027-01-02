@@ -72,6 +72,7 @@ LogosDialog {
         case "phrase_length": return qsTr("A recovery phrase has 12, 15, 18, 21 or 24 words, with a space between them.")
         case "": return ""
         case "save_failed": return qsTr("The wallet could not be saved on this computer. These words are all there is of it: write them down. Then make room on the disk, start Basecamp again and restore the wallet from them.")
+        case "folder_unwritable": return qsTr("Nothing can be written to the wallet's folder, so nothing was changed. Make room on the disk, or check that the folder is yours, then try again.")
         case "phrase_unconfirmed": return qsTr("Nobody confirmed that the recovery phrase of this wallet was written down, and it can't be shown again. Without it, everything in this wallet is lost if this computer breaks.")
         case "restore_unfinished": return qsTr("The last wallet here wasn't finished. Restore it from your phrase, or create a new one.")
         case "phrase_checksum":

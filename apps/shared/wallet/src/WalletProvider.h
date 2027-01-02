@@ -33,6 +33,8 @@ enum class WalletFailure {
     Unfinished,
     // Nobody said that they have the phrase of this wallet, as when Basecamp ended with it on the screen.
     PhraseUnconfirmed,
+    // Nothing can be written beside the wallet: a full disk, or a folder of somebody else.
+    FolderUnwritable,
 };
 
 QString walletFailureCode(WalletFailure failure);
@@ -159,9 +161,9 @@ public:
                               ProgressCallback progress = {}) = 0;
     virtual WalletCreation createWallet(const WalletPaths& paths,
                                         const QString& password) = 0;
-    // The person has the phrase of the wallet made here. False: another copy is still showing it, or
-    // the note can't be removed.
-    virtual bool confirmPhrase(const WalletPaths& paths) = 0;
+    // The person has the phrase of the wallet made here. Fails while another copy is still showing it,
+    // or if the note can't be removed.
+    virtual WalletFailure confirmPhrase(const WalletPaths& paths) = 0;
     // How many layers the last restore searched. It ends after 2^(layers - 2) unused accounts in a row.
     virtual unsigned searchedDepth() const { return 0; }
     // Makes the wallet of a recovery phrase and finds its accounts on the chain, which reads

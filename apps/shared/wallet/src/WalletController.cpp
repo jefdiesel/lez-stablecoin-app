@@ -261,15 +261,16 @@ bool WalletController::confirmPhrase()
 {
     const QString config = m_state.configPath.isEmpty() ? defaultConfigPath() : m_state.configPath;
     const QString storage = m_state.storagePath.isEmpty() ? defaultStoragePath() : m_state.storagePath;
-    const bool gone = m_wallet.confirmPhrase({ config, storage });
+    const WalletFailure failure = m_wallet.confirmPhrase({ config, storage });
+    const bool gone = failure == WalletFailure::None;
     const QString said = walletFailureCode(WalletFailure::PhraseUnconfirmed);
-    const QString busy = walletFailureCode(WalletFailure::RestoreRunning);
+    const QString why = walletFailureCode(failure);
     if (gone && (m_unconfirmed || m_state.syncError == said)) {
         m_unconfirmed = false;
         m_state.syncError.clear();
         emit stateChanged();
-    } else if (!gone && !m_state.isWalletOpen && m_state.syncError != busy) {
-        m_state.syncError = busy;
+    } else if (!gone && !m_state.isWalletOpen && m_state.syncError != why) {
+        m_state.syncError = why;
         emit stateChanged();
     }
     return gone;

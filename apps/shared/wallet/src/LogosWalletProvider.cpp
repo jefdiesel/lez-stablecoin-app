@@ -358,17 +358,17 @@ struct LogosWalletProvider::Impl {
     // Between an open wallet that is being restored and its node. Kept after a search that failed,
     // not listening: the wallet knows no other address.
     std::unique_ptr<RestoreRelay> relay;
-    bool lockRestore(const QString& storage)
+    WalletFailure lockRestore(const QString& storage)
     {
         if (restoreLock)
-            return true;
+            return WalletFailure::None;
         auto lock = std::make_unique<QLockFile>(restoreLockPath(storage));
         // Only the end of the process that holds it frees it, not its age.
         lock->setStaleLockTime(0);
         if (!lock->tryLock(0))
-            return false;
+            return lock->error() == QLockFile::LockFailedError ? WalletFailure::RestoreRunning : WalletFailure::FolderUnwritable;
         restoreLock = std::move(lock);
-        return true;
+        return WalletFailure::None;
     }
 };
 
@@ -582,8 +582,8 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     // may have one open that isn't whole, or whose phrase is on the screen: another copy of
     // Basecamp would write over its file.
     bool mayBeOpen = m_impl->restoreLock != nullptr;
-    if (!m_impl->lockRestore(paths.storage))
-        return failedCreation(WalletFailure::RestoreRunning);
+    if (const WalletFailure failure = m_impl->lockRestore(paths.storage); failure != WalletFailure::None)
+        return failedCreation(failure);
     const auto release = qScopeGuard([this, &mayBeOpen, alive = QPointer<QObject>(m_impl->callbackContext.get())] {
         if (alive && !mayBeOpen)
             m_impl->restoreLock.reset();
@@ -612,7 +612,7 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     QFile mark(unfinished), note(unconfirmed);
     if (!note.open(QIODevice::WriteOnly) || !mark.open(QIODevice::WriteOnly)) {
         note.remove();
-        return failedCreation(WalletFailure::CreateFailed);
+        return failedCreation(WalletFailure::FolderUnwritable);
     }
     note.close();
     mark.close();
@@ -669,18 +669,18 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     return creation;
 }
 
-bool LogosWalletProvider::confirmPhrase(const WalletPaths& paths)
+WalletFailure LogosWalletProvider::confirmPhrase(const WalletPaths& paths)
 {
     const QString note = unconfirmedPhrasePath(paths.storage);
     const bool held = m_impl->restoreLock != nullptr;
     // Held by another copy: there the phrase is on the screen, or a wallet is being made.
-    if (!m_impl->lockRestore(paths.storage))
-        return false;
+    if (const WalletFailure failure = m_impl->lockRestore(paths.storage); failure != WalletFailure::None)
+        return failure;
     const bool gone = !QFile::exists(note) || QFile::remove(note);
     // One that couldn't be saved is open and stays unfinished.
     if (!held || (gone && !QFileInfo::exists(unfinishedRestorePath(paths.storage))))
         m_impl->restoreLock.reset();
-    return gone;
+    return gone ? WalletFailure::None : WalletFailure::FolderUnwritable;
 }
 
 void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QString& password,
@@ -779,8 +779,8 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
     if (!QDir().mkpath(QFileInfo(paths.config).absolutePath())
         || !QDir().mkpath(QFileInfo(paths.storage).absolutePath()))
         return (*finish)(WalletFailure::CreateFailed);
-    if (!m_impl->lockRestore(paths.storage))
-        return (*finish)(WalletFailure::RestoreRunning);
+    if (const WalletFailure failure = m_impl->lockRestore(paths.storage); failure != WalletFailure::None)
+        return (*finish)(failure);
     if (!walletAnswers()) {
         if (m_impl->restorePassword.isEmpty())
             m_impl->restoreLock.reset();

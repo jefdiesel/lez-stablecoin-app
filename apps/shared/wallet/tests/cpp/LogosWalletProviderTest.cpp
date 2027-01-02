@@ -20,6 +20,8 @@
 #include <QUrl>
 #include <QtTest>
 
+#include <unistd.h>
+
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -102,6 +104,7 @@ private slots:
     void walletWhosePhraseNobodyConfirmedSaysSo();
     void walletThatCannotBeSavedStaysUnfinished();
     void noAnswerWhileMakingAWalletIsNoRefusal();
+    void unwritableFolderIsNoOtherCopy();
     void controllerAsksAboutAnUnconfirmedPhrase();
     void restoreThatCannotBeginLeavesNoTrace();
     void restoreStartsAgain();
@@ -436,7 +439,7 @@ void LogosWalletProviderTest::createsAndPersistsWallet()
     QCOMPARE(modules.lez_core.createdPassword, QStringLiteral("secret"));
     QVERIFY(modules.lez_core.saveCalls >= 1);
 
-    QVERIFY(provider.confirmPhrase(paths));
+    QCOMPARE(provider.confirmPhrase(paths), WalletFailure::None);
     LogosModules rejectedModules;
     rejectedModules.lez_core.mnemonic.clear();
     LogosWalletProvider rejectedProvider(&rejectedModules);
@@ -977,7 +980,7 @@ void LogosWalletProviderTest::createNeverReplacesWallet()
     QVERIFY(!busy.unfinished());
     // And once its phrase is confirmed nothing stays locked.
     QVERIFY(!lock.tryLock(0));
-    QVERIFY(busy.provider->confirmPhrase(busy.paths));
+    QCOMPARE(busy.provider->confirmPhrase(busy.paths), WalletFailure::None);
     QVERIFY(lock.tryLock(0));
 }
 
@@ -1024,7 +1027,7 @@ void LogosWalletProviderTest::walletWhosePhraseNobodyConfirmedSaysSo()
     LogosModules otherModules;
     LogosWalletProvider other(&otherModules);
     QCOMPARE(said(other, test.paths), QStringLiteral("phrase_unconfirmed"));
-    QVERIFY(!other.confirmPhrase(test.paths));
+    QCOMPARE(other.confirmPhrase(test.paths), WalletFailure::RestoreRunning);
     WalletPaths instead = test.paths;
     instead.replaceUnconfirmed = true;
     QCOMPARE(other.createWallet(instead, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
@@ -1051,7 +1054,7 @@ void LogosWalletProviderTest::walletWhosePhraseNobodyConfirmedSaysSo()
     // The new one is asked about as well, until somebody has its phrase.
     QVERIFY(test.write(test.paths.storage));
     QCOMPARE(said(next, test.paths), QStringLiteral("phrase_unconfirmed"));
-    QVERIFY(next.confirmPhrase(test.paths));
+    QCOMPARE(next.confirmPhrase(test.paths), WalletFailure::None);
     QCOMPARE(said(next, test.paths), QString());
 
     // Whoever restores has the phrase.
@@ -1073,11 +1076,27 @@ void LogosWalletProviderTest::walletThatCannotBeSavedStaysUnfinished()
     QCOMPARE(made.mnemonic, test.modules.lez_core.mnemonic);
     QVERIFY(test.unfinished());
     // Also after its phrase was confirmed, and no other copy makes one while it is open.
-    QVERIFY(test.provider->confirmPhrase(test.paths));
+    QCOMPARE(test.provider->confirmPhrase(test.paths), WalletFailure::None);
     QVERIFY(test.unfinished());
     LogosModules otherModules;
     LogosWalletProvider other(&otherModules);
     QCOMPARE(other.createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
+}
+
+// Not even a mark can be written, as on a disk that was full before. Nothing is begun.
+void LogosWalletProviderTest::unwritableFolderIsNoOtherCopy()
+{
+    if (geteuid() == 0)
+        QSKIP("root writes everywhere");
+    RestoreCase test;
+    QVERIFY(test.write(test.paths.storage) && test.write(unconfirmedPhrasePath(test.paths.storage)));
+    const QString folder = QFileInfo(test.paths.storage).path();
+    QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner);
+    const auto back = qScopeGuard([&folder] { QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner); });
+    QCOMPARE(test.provider->confirmPhrase(test.paths), WalletFailure::FolderUnwritable);
+    test.paths.replaceUnconfirmed = true;
+    QCOMPARE(test.provider->createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::FolderUnwritable);
+    QCOMPARE(test.modules.lez_core.createAsyncCalls, 0);
 }
 
 // The wallet module was lost or busy, which isn't a refusal.
@@ -1122,10 +1141,10 @@ void LogosWalletProviderTest::controllerAsksAboutAnUnconfirmedPhrase()
     controller.createDefaultWallet(QStringLiteral("secret"));
     QVERIFY(provider.lastPaths.replaceUnconfirmed);
     // Another copy is showing it: nothing is opened.
-    provider.confirmResult = false;
+    provider.confirmResult = WalletFailure::RestoreRunning;
     QVERIFY(!controller.confirmPhrase());
     QCOMPARE(controller.state().syncError, QStringLiteral("restore_running"));
-    provider.confirmResult = true;
+    provider.confirmResult = WalletFailure::None;
     QVERIFY(controller.confirmPhrase());
     QCOMPARE(provider.lastPaths.storage, test.paths.storage);
     controller.createDefaultWallet(QStringLiteral("secret"));

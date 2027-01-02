@@ -439,10 +439,14 @@ Item {
             mouseClick(open)
             verify(findChild(dialog, "walletUnconfirmedError").shown)
             compare(fixture.backend.openCalls, 0)
+            verify(findChild(dialog, "walletUnconfirmedError").message.indexOf("another copy") >= 0)
+            fixture.backend.syncError = "folder_unwritable"
+            mouseClick(open)
+            verify(findChild(dialog, "walletUnconfirmedError").message.indexOf("Make room") >= 0)
             fixture.backend.confirmAnswer = true
             mouseClick(open)
             tryCompare(dialog, "opened", false)
-            compare(fixture.backend.confirmCalls, 2)
+            compare(fixture.backend.confirmCalls, 3)
             compare(fixture.backend.openCalls, 1)
         }
 
