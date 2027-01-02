@@ -367,7 +367,8 @@ Newest last. Each entry is what was decided and why.
     and the screen says so. Nothing is sent before that is checked. The price: if one of them is upgraded, the private way stops until the module
     knows the new image. The public way goes on. The oracle is only read. The clock program has
     no published image and another one on every network, so it is the one exception: it is only
-    asked for the time, and the network runs its own code for it.
+    asked for the time, and the network runs its own code for it. Before each release a test reads all
+    of them from the public testnet by this list.
 57. **Recovery is the wallet's own.** All accounts come from the recovery phrase, in the wallet's
     tree: each layer is filled before the next, for public and private accounts apart. The app adds
     no derivation of its own. The tree doesn't take the program's address as an input, which

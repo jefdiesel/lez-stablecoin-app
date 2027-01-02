@@ -192,3 +192,13 @@ nix build .#stablecoin-module .#stablecoin-module-tests -L
 ```
 
 The integration test submits the module's generated actor grants and message bytes to the deployed test guests. The C++ tests exercise the public module methods through a wallet double linked to the real Rust FFI.
+
+## Before each release
+
+Read every program that the private way runs from the public testnet, by the list this version ships with. It
+sends nothing. If a program was replaced there, or the list names a wrong one, it fails here and not for a user
+in the middle of an action:
+
+```bash
+SEQUENCER=https://testnet.lez.logos.co cargo test -p stablecoin_ffi the_testnets_programs -- --ignored --nocapture
+```

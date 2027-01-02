@@ -72,6 +72,7 @@ pub(crate) fn image_of(
 /// The image a private transaction may run `program` by, as [`image_of`] knows it. None only for
 /// the network's own clock: it has no published image, differs between networks, and is only asked
 /// for the time. It runs in public, where the network uses its own code.
+/// `CLOCK_PROGRAM_ACCOUNT_ID` isn't its program but the account with the time.
 ///
 /// # Errors
 /// `program_not_known` for every other program without a known image, and as [`image_of`].
@@ -80,7 +81,7 @@ pub(crate) fn image_to_run(
     images: &str,
 ) -> Result<Option<[u32; 8]>, StablecoinApiError> {
     let image = image_of(program, images)?;
-    if image.is_none() && program != account_id_hex(clock_core::CLOCK_PROGRAM_ACCOUNT_ID) {
+    if image.is_none() && program != account_id_hex(clock_core::clock_actor().program_account_id) {
         return Err(StablecoinApiError::new("program_not_known"));
     }
     Ok(image)
@@ -155,11 +156,17 @@ mod tests {
             assert_eq!(image_to_run(address, "").unwrap(), image_id(image));
         }
         // The clock has no published image, and the host can still name one.
-        let clock = account_id_hex(clock_core::CLOCK_PROGRAM_ACCOUNT_ID);
+        let clock = account_id_hex(clock_core::clock_actor().program_account_id);
         assert_eq!(image_to_run(&clock, "").unwrap(), None);
         assert_eq!(
             image_to_run(&clock, &format!("{clock}={own}")).unwrap(),
             image_id(&own)
+        );
+        // The account with the time is no program.
+        let time = account_id_hex(clock_core::clock_actor().account_id);
+        assert_eq!(
+            image_to_run(&time, "").unwrap_err().code(),
+            "program_not_known"
         );
     }
 

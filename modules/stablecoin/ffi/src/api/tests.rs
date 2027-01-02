@@ -127,6 +127,30 @@ fn missing_accounts_and_empty_twap_actors_only_allow_fee_refresh() {
     }
 }
 
+/// Minting and withdrawing run more programs than a transfer does. Whoever knows the stablecoin
+/// and its token program can run them all.
+#[test]
+fn a_private_mint_runs_only_programs_that_may_run() {
+    let mut plan = actors::Plan::new(id(7), PROGRAM, true);
+    plan.engine(PROGRAM);
+    plan.accrual(PROGRAM, &test_support::engine().parameters);
+    let plan = plan.message(Message::Freeze).unwrap();
+    let images = format!(
+        "{}={},{}={}",
+        account_id_hex(PROGRAM),
+        "aa".repeat(32),
+        account_id_hex(TOKEN),
+        "bb".repeat(32)
+    );
+    let programs = plan["actorProgramIds"].as_array().unwrap();
+    assert!(programs.contains(&json!(account_id_hex(clock_actor().program_account_id))));
+    for program in programs {
+        let program = program.as_str().unwrap();
+        let image = crate::pins::image_to_run(program, &images);
+        assert!(image.is_ok(), "{program} {:?}", image.err());
+    }
+}
+
 #[test]
 fn position_nonce_cannot_redirect_an_operation_to_the_owners_only_position() {
     let mut req =

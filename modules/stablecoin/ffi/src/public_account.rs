@@ -54,3 +54,37 @@ pub(crate) fn read_program(request: ProgramRequest) -> StablecoinResult {
     };
     sequencer_reads::read_program(&account, pinned, WALLET_CONFIG).map_err(stablecoin_error)
 }
+
+#[cfg(test)]
+mod tests {
+    use lee_core::account::AccountId;
+
+    use super::*;
+    use crate::account::account_id_hex;
+
+    /// Reads every program of the private way from a real node, by the list an app starts with.
+    /// To be run before each release, see the README of the module.
+    #[test]
+    #[ignore = "asks the public testnet"]
+    fn the_testnets_programs_may_run() {
+        let sequencer = std::env::var("SEQUENCER").unwrap();
+        for (name, id) in [
+            ("stablecoin", "6nAHoNcC2DJhWKXe8zSx7uZHiM2XmavNN4jZPTE43d8X"),
+            ("token", "FWX7CEBW3fkYDYgrJUVvuhDgEP1XEk7QmnVkAjAbaK2Y"),
+            (
+                "clock",
+                &clock_core::clock_actor().program_account_id.to_string(),
+            ),
+        ] {
+            let read = read_program(ProgramRequest {
+                id: account_id_hex(id.parse::<AccountId>().unwrap()),
+                sequencer: sequencer.clone(),
+                images: String::new(),
+            });
+            match read {
+                Ok(read) => println!("{name} {id} {}", read["imageIdHex"]),
+                Err(error) => panic!("{name} {id} {}", error.code()),
+            }
+        }
+    }
+}
