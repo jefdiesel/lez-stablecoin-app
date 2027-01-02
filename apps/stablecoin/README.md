@@ -163,7 +163,8 @@ LEZ_DIR=<logos-execution-zone at v0.4.1> WORK_DIR=<empty folder> \
 
 Start Basecamp with the variables it writes to `$WORK_DIR/basecamp.env`. The module
 hosts read `STABLECOIN_PROGRAM_ID`, `TWAP_ORACLE_PROGRAM_ID`, `TOKEN_PROGRAM_ID` and
-`STABLECOIN_SEQUENCER_RPC_URL`.
+`STABLECOIN_SEQUENCER_RPC_URL`. For the private way, also set `STABLECOIN_PROGRAM_IMAGES` to
+`<token program>=<image>,<stablecoin program>=<image>`. `spel program-id <binary>` prints an image.
 
 ## Tests
 

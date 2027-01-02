@@ -71,6 +71,9 @@ private:
     std::string prepareAccounts(Json& request, const private_path::Chain& chain);
     std::string ours(const Json& request) const;
     std::string feeForEach(const private_path::Chain& chain, Json& request);
+    private_path::Plan planFor(Json& request, const private_path::Chain& chain) const;
+    std::string unknownPrograms(const private_path::Plan& plan);
+    std::string makeUnused(bool is_public, std::string& made);
     Json check(const std::string& step, const Json& request);
     Json submit(Action& action, const std::string& step, const std::string& id);
     // What became of the step that was sent last. Empty when nothing is out.

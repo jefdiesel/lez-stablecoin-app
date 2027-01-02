@@ -765,6 +765,9 @@ LOGOS_TEST(what_became_of_a_proof_is_known_after_nobody_waits_for_it) {
 LOGOS_TEST(nothing_is_proven_with_a_program_that_could_not_be_read) {
     PrivateFixture f;
     const LogosMap request = {{"asset", "collateral"}, {"accountId", SAVINGS}, {"feePayerId", OWNER}};
+    // Without an image to compare it with it isn't even asked for.
+    LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("program_not_known"));
+    const ScopedEnvironment images("STABLECOIN_PROGRAM_IMAGES", (TOKEN + "=" + std::string(64, '1')).c_str());
     LOGOS_ASSERT_EQ(f.module.prepareHolding(request).at("error"), json("account_read_failed"));
     LOGOS_ASSERT(f.modules.lez_core.private_submissions.empty());
     LOGOS_ASSERT(f.modules.lez_core.submissions.empty());

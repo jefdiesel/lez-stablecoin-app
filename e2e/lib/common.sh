@@ -105,6 +105,19 @@ program_binary() {
   fi
 }
 
+# program_images <program> <address>...: what those programs' binaries are, as the host's list of a
+# module takes it. A private transaction runs no program that isn't on it.
+program_images() {
+  local binary image
+  while [ $# -gt 1 ]; do
+    binary="$(program_binary "$1")"
+    image="$([ -n "$binary" ] && spel program-id "$binary" 2>/dev/null | grep -oE '(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)' \
+      | grep -oE '[0-9a-f]{64}' | head -n1)" || { echo "no image ID for $1" >&2; return 1; }
+    printf '%s=%s,' "$2" "$image"
+    shift 2
+  done
+}
+
 # Kills a process and everything it started.
 kill_tree() {
   local child

@@ -38,6 +38,9 @@ struct Bench {
     std::string fails;
     std::set<std::string> made;
     std::unique_ptr<actions::Actions> module;
+    bool known = true;
+    // Accounts that the wallet makes again after a restore, and that signed something before.
+    Names signed_before;
 
     Bench()
     {
@@ -113,7 +116,13 @@ struct Bench {
         if (!proofs.empty()) return {{"status", "error"}, {"error", "wallet_busy"}};
         if (method == fails) return {{"status", "error"}, {"error", "account_read_failed"}};
         if (method == "syncPrivateAccounts") return ok;
-        if (method == "accountNonces") return with({{"nonces", {{OWNER, std::to_string(nonce - (behind ? 1 : 0))}}}});
+        if (method == "protocolState") return with({{"protocol", {{"programsKnown", known}}}});
+        if (method == "accountNonces") {
+            Json nonces = {{OWNER, std::to_string(nonce - (behind ? 1 : 0))}};
+            for (const auto& id : r["accountIds"])
+                if (id != OWNER) nonces[id.get<std::string>()] = in(signed_before, id.get<std::string>()) ? "3" : "0";
+            return with({{"nonces", nonces}});
+        }
         if (method == "positionAccount")
             return world.chain.hasPosition
                 ? with({{"position", {{"collateralAmount", world.chain.collateral}, {"normalizedDebtAmount", world.chain.debt}}}})
@@ -218,6 +227,62 @@ LOGOS_TEST(an_action_opens_and_closes_through_its_calls_alone)
     LOGOS_ASSERT(bench.note().empty());
     LOGOS_ASSERT_EQ(joined(bench.book().read().former), std::string("owner public2"));
     LOGOS_ASSERT_EQ(word(bench.module->next({{"actionId", word(closing, "actionId")}}), "error"), std::string("action_not_found"));
+}
+
+LOGOS_TEST(nothing_is_sent_when_a_later_step_would_run_a_program_nobody_knows)
+{
+    Bench bench;
+    bench.known = false;
+    for (const char* operation : {"open", "hide"}) {
+        auto asked = std::string(operation) == "open" ? bench.request("open", "300", "100") : bench.request("hide");
+        bench.world.add(OWNER, false, "500", "300", {});
+        LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string("program_not_known"));
+        asked["agreedFee"] = {{"transactions", "9"}, {"estimatedFee", "99"}, {"setAside", "999"}};
+        LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("program_not_known"));
+    }
+    // The network's own token moves without any program.
+    auto asked = bench.request("hide");
+    asked["assets"] = {"native"};
+    LOGOS_ASSERT_EQ(word(bench.module->preview(asked), "error"), std::string());
+    LOGOS_ASSERT_EQ(bench.sends, 0);
+}
+
+LOGOS_TEST(moving_to_private_brings_no_fees_into_the_open)
+{
+    Bench bench;
+    // Enough to pay for one of the two transactions.
+    bench.world.add(OWNER, false, "12", "300", {});
+    auto asked = bench.request("hide");
+    asked["assets"] = {"collateral"};
+    const auto shown = bench.module->preview(asked);
+    LOGOS_ASSERT_EQ(word(shown, "error"), std::string());
+    for (const auto& step : shown["steps"]) LOGOS_ASSERT_TRUE(word(step, "name") != "fund");
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(asked), "actionId")), std::string("done"));
+    LOGOS_ASSERT_EQ(joined(bench.sent), std::string("prepareHolding transferFunds"));
+    LOGOS_ASSERT_EQ(word(bench.world.all[OWNER], "native"), std::string("12"));
+    LOGOS_ASSERT(PrivatePath::isZero(word(bench.world.all[OWNER], "collateral")));
+}
+
+LOGOS_TEST(an_account_to_repay_from_was_never_used_before)
+{
+    Bench bench;
+    LOGOS_ASSERT_EQ(bench.finish(word(bench.begin(bench.request("open", "300", "100")), "actionId")), std::string("done"));
+    const auto next = bench.made.size();
+    bench.signed_before = {"public" + std::to_string(next), "public" + std::to_string(next + 1)};
+    const auto begun = bench.begin(bench.request("repay", "0", "40"));
+    LOGOS_ASSERT_EQ(word(bench.note(), "till"), "public" + std::to_string(next + 2));
+    LOGOS_ASSERT_EQ(bench.finish(word(begun, "actionId")), std::string("done"));
+}
+
+LOGOS_TEST(an_account_that_signed_before_opens_no_private_position)
+{
+    Bench bench;
+    bench.nonce = 2;
+    auto asked = bench.request("open", "300");
+    asked["agreedFee"] = {{"transactions", "9"}, {"estimatedFee", "99"}, {"setAside", "999"}};
+    LOGOS_ASSERT_EQ(word(bench.module->start(asked), "error"), std::string("owner_used"));
+    LOGOS_ASSERT_EQ(bench.sends, 0);
+    LOGOS_ASSERT(bench.book().read().positions.empty());
 }
 
 LOGOS_TEST(while_a_proof_is_made_nobody_starts_a_second_one)

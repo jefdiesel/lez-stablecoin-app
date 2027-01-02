@@ -136,6 +136,8 @@ function explain(code, reason) {
     case "program_binary_mismatch":
     case "program_not_the_pinned_one":
         return qsTr("The program's code couldn't be read from the network, or isn't the code this app knows it by. The app doesn't run it, and nothing was sent.")
+    case "program_not_known":
+        return qsTr("This app doesn't know one of the programs here, so it doesn't run it for a private transaction. Nothing was sent.")
     case "invalid_program_images":
         return qsTr("The list of program images set on this computer can't be read. Nothing was sent.")
     case "wallet_submission_failed":
@@ -283,6 +285,7 @@ function explain(code, reason) {
     case "notes_newer": return qsTr("A newer version of this app wrote the notes about your private positions on this device. Nothing was sent. Update the app.")
     case "notes_unread":
     case "notes_nowhere": return qsTr("The app can't read its notes about your private positions on this device, so it can't tell which accounts belong to them. Nothing was sent. Try again in a moment.")
+    case "owner_used": return qsTr("This account was used before, so a private position can't start on it. Choose a new one. Nothing was sent.")
     case "account_not_in_wallet": return qsTr("An account this needs isn't in the open wallet. Nothing was sent.")
     case "action_not_found": return qsTr("Something else went on with this meanwhile. Nothing more was sent from here. Look at the position, then start again if you still want to.")
     case "operation_running": return qsTr("Another action is still running.")

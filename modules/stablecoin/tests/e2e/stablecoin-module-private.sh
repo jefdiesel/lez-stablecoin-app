@@ -50,7 +50,8 @@ send "a stablecoin account" 0 --program token send --root "$CAROL_STABLE" --sign
   initialize-holding --definition "$definition"
 [ "$failed" = 0 ] || exit 1
 
-logoscore_start "STABLECOIN_PROGRAM_ID=$stablecoin" "TWAP_ORACLE_PROGRAM_ID=$twap_oracle" \
+images="$(program_images token "$token" stablecoin "$stablecoin")" || exit 1
+logoscore_start "STABLECOIN_PROGRAM_ID=$stablecoin" "STABLECOIN_PROGRAM_IMAGES=$images" "TWAP_ORACLE_PROGRAM_ID=$twap_oracle" \
   "STABLECOIN_SEQUENCER_RPC_URL=$(jq -r .sequencer.sequencer_addr "$LEE_WALLET_HOME_DIR/wallet_config.json")"
 
 # ask <method> <jq filter> [jq arguments]: the module's answer to the map the filter makes.

@@ -437,9 +437,9 @@ Item {
             check(app, app, 390, "a claim in two steps")
             compare(shown("stableUnknownPrograms"), null)
             fake.protocol = Object.assign({}, fake.protocol, { programsKnown: false })
-            tryVerify(function() { return shown("stableUnknownPrograms") !== null })
+            // Only the network's own token is proven here.
             wait(300)
-            check(app, app, 390, "a claim with an unknown program")
+            compare(shown("stableUnknownPrograms"), null)
             press("stableClaim")
             tryVerify(function() { return fake.started !== null })
             compare(fake.started.agreedFee.transactions, "2")

@@ -94,7 +94,7 @@ bool readAmounts(Json& request)
 std::string outOf(const Json& note)
 {
     const auto action = at(note, ACTION);
-    return text(action, "id") + "\n" + at(action, "sent").dump();
+    return text(action, "id") + "\n" + at(action, "current").dump() + "\n" + at(action, "sent").dump();
 }
 // Done again from what the chain shows, these do only what is left. The others would do it twice.
 bool startsOver(const std::string& operation) { return operation == "open" || operation == "close"; }
@@ -261,6 +261,24 @@ std::string Actions::ours(const Json& request) const
     return {};
 }
 
+// A wallet restored from its phrase can make an account again that it had before. In public
+// that would tie two positions together, so one that was ever used is passed over.
+std::string Actions::makeUnused(bool is_public, std::string& made)
+{
+    for (int tries = 0; tries < 64; ++tries) {
+        made = host_.makeAccount(is_public);
+        if (made.empty()) return "account_not_made";
+        if (!is_public) return {};
+        const auto nonces = host_.call("accountNonces", {{"accountIds", {made}}});
+        const auto funds = host_.call("accountFunds", {{"accountIds", {made}}});
+        const auto rows = at(funds, "accounts", Json::array());
+        if (!isOk(nonces) || !isOk(funds) || rows.size() != 1 || text(rows[0], "accountId") != made) return "check_unanswered";
+        if (path::isZero(text(at(nonces, "nonces"), made)) && path::isZero(text(rows[0], "native")) && flag(rows[0], "canHold"))
+            return {};
+    }
+    return "account_not_made";
+}
+
 std::string Actions::prepareAccounts(Json& request, const path::Chain& chain)
 {
     const auto owner = text(request, "ownerId");
@@ -276,8 +294,8 @@ std::string Actions::prepareAccounts(Json& request, const path::Chain& chain)
     }
     for (const auto& which : path::accountsFor(request, chain)) {
         if (accounts.contains(which)) continue;
-        const auto made = host_.makeAccount(which == path::TILL);
-        if (made.empty()) return "account_not_made";
+        std::string made;
+        if (const auto problem = makeUnused(which == path::TILL, made); !problem.empty()) return problem;
         accounts[which] = note[which] = made;
         // At once: an account that is forgotten costs a proof to replace.
         if (!host_.notes().save(owner, note).empty()) return "records_busy";
@@ -319,7 +337,8 @@ std::string Actions::feeForEach(const path::Chain& chain, Json& request)
             if (text(tried, "error") != "fee_payer_short") problem = "private_estimate_failed";
             continue;
         }
-        if (!believable(text(tried, "setAside"))) return "private_estimate_failed";
+        // A price that reserves more than there can ever be was read wrongly as well.
+        if (!believable(text(tried, "setAside")) || text(tried, "gasPrice").size() > 12) return "private_estimate_failed";
         request["feeEach"] = text(tried, "setAside");
         request["estimatedFee"] = text(tried, "estimatedFee");
         request["gasPrice"] = text(tried, "gasPrice");
@@ -329,6 +348,35 @@ std::string Actions::feeForEach(const path::Chain& chain, Json& request)
         return {};
     }
     return problem;
+}
+
+// Moving something to private never brings money for fees to the public account. Where that one
+// can't pay for all the steps, a private one pays for each of them.
+path::Plan Actions::planFor(Json& request, const path::Chain& chain) const
+{
+    auto plan = path::plan(request, request.at("accounts"), chain);
+    if (text(request, "operation") != "hide" || request.contains("payer")
+        || (!contains(plan.names(), "fund") && plan.error != "private_native_short")) return plan;
+    std::string most = "0";
+    for (const auto& saved : chain.savings)
+        if (!path::isZero(path::difference(text(saved, "native"), most))) {
+            request["payer"] = text(saved, "accountId");
+            most = text(saved, "native");
+        }
+    return request.contains("payer") ? path::plan(request, request.at("accounts"), chain) : plan;
+}
+
+// This device runs the programs of a proven step. Said before anything is sent: a step refused in
+// the middle would leave what the steps before it brought to a public account.
+std::string Actions::unknownPrograms(const path::Plan& plan)
+{
+    const bool runs = std::any_of(plan.steps.begin(), plan.steps.end(), [](const path::Step& step) {
+        return step.proof && text(step.request, "asset") != "native";
+    });
+    if (!runs) return {};
+    const auto read = host_.call("protocolState", Json::object());
+    if (!isOk(read)) return text(read, "error") == "program_not_known" ? "program_not_known" : "account_read_failed";
+    return flag(at(read, "protocol"), "programsKnown") ? "" : "program_not_known";
 }
 
 // ---- before anything is sent ----------------------------------------------------------------
@@ -358,7 +406,8 @@ Json Actions::preview(Json request)
     }
     if (problem.empty()) problem = feeForEach(chain, request);
     if (!problem.empty()) return bad(problem == "check_unanswered" ? "account_read_failed" : problem);
-    const auto plan = path::plan(request, request.at("accounts"), chain);
+    const auto plan = planFor(request, chain);
+    if (const auto refusal = unknownPrograms(plan); !refusal.empty()) return bad(refusal);
     auto result = plan.error.empty() ? good() : bad(plan.error);
     result["madeAccount"] = made;
     result["shortBy"] = plan.shortBy;
@@ -431,6 +480,14 @@ Json Actions::start(Json request)
         const auto passed = flag(out, "placeTaken") ? text(at(action.data(), "sent"), "before") : text(action.data(), PASSED);
         if (!passed.empty()) request[PASSED] = passed;
     }
+    // An account that signed for something else before would tie this position to it. What was
+    // begun here is noted, and goes on.
+    if (operation == "open" && at(before.positions, owner).empty()) {
+        const auto nonces = host_.call("accountNonces", {{"accountIds", {owner}}});
+        const auto nonce = text(at(nonces, "nonces"), owner);
+        if (!isOk(nonces) || nonce.empty()) return bad("account_read_failed");
+        if (!path::isZero(nonce)) return bad("owner_used");
+    }
     request["accounts"] = associated(action.note);
     if (const auto problem = ours(request); !problem.empty()) return bad(problem);
     path::Chain chain;
@@ -446,12 +503,13 @@ Json Actions::start(Json request)
     // Somebody can send the owner a little collateral while the closing runs. That isn't worth
     // stopping for, or a proof.
     request["looseCollateral"] = !path::isZero(text(at(chain.funds, owner), "collateral"));
-    const auto plan = path::plan(request, request.at("accounts"), chain);
+    const auto plan = planFor(request, chain);
     if (!plan.error.empty()) {
         auto result = bad(plan.error);
         result["shortBy"] = plan.shortBy;
         return result;
     }
+    if (const auto refusal = unknownPrograms(plan); !refusal.empty()) return bad(refusal);
     // Without a price nobody has agreed to one.
     std::size_t most = 0;
     for (const char digit : text(agreed, "transactions"))
@@ -1022,7 +1080,11 @@ Json Actions::checkPublicUse(const Json& request)
         const auto found = at(funds, "accounts", Json::array());
         const Json row = found.empty() ? Json::object() : found[0];
         if (!isOk(funds) || text(row, "accountId") != owner) return answer("unknown", "account_read_failed", {owner});
-        if (!path::isZero(text(row, "native")) || !flag(row, "canHold")) return answer("private", "opening_is_private", {owner});
+        const auto nonces = host_.call("accountNonces", {{"accountIds", {owner}}});
+        const auto nonce = text(at(nonces, "nonces"), owner);
+        if (!isOk(nonces) || nonce.empty()) return answer("unknown", "account_read_failed", {owner});
+        if (!path::isZero(nonce) || !path::isZero(text(row, "native")) || !flag(row, "canHold"))
+            return answer("private", "opening_is_private", {owner});
     }
     // That is all that is proven. Without notes, as after a restore, there are only signs: the
     // private way always gives the owner an account for collateral, and after a closing that one and

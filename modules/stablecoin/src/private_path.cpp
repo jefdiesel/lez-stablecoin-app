@@ -259,7 +259,9 @@ struct Planner {
         plan.leaves = text(leaves + comes);
         const std::string operation = text(request, "operation");
         const Amount has = held(owner, NATIVE) + comes;
-        if (operation != "close" && operation != "hide")
+        // A closing empties the account in the end, unless nobody can pay for that.
+        if ((operation != "close" && operation != "hide")
+            || (operation == "close" && !plan.steps.empty() && !contains(plan.names(), "refund")))
             plan.stays = text(has > goes ? has - goes : 0);
     }
     // A closing names the way back of unused fees only if it can be paid in the end: by a private

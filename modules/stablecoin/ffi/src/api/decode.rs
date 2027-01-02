@@ -10,9 +10,16 @@ use super::{
     DecodeRedemptionPriceStateRequest, DecodeStabilityFeeAccumulatorRequest, StablecoinApiError,
     StablecoinResult,
 };
-use crate::{account::account_id_hex, AccountRead};
+use crate::{account::account_id_hex, pins::check_token_program, AccountRead};
 
+/// The engine of `program`, with a token program that may belong to it.
 pub(super) fn engine(program: AccountId, read: &AccountRead) -> Result<Engine, StablecoinApiError> {
+    let engine = read_engine(program, read)?;
+    check_token_program(program, engine.parameters.token_program_id)?;
+    Ok(engine)
+}
+
+fn read_engine(program: AccountId, read: &AccountRead) -> Result<Engine, StablecoinApiError> {
     let bytes = read.state(Actor::new(compute_engine_pda(program), program))?;
     if bytes.is_empty() {
         return Err(StablecoinApiError::new("not_initialized"));

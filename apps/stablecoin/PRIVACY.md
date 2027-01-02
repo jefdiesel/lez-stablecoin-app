@@ -149,8 +149,9 @@ None of it can be undone, and no later step of the app hides it again.
 ## Programs run on your device
 
 To make a proof, your device runs the program's code, and the node delivers that code. For the
-stablecoin and token programs on the public testnet the app knows the right versions and refuses others. For any
-other network it can't compare, and it says so before the first proof.
+stablecoin and token programs on the public testnet the app knows the right versions and refuses others. On any
+other network it doesn't run a program it can't compare: the private way stays closed there until the host lists the
+programs, and the app says so before anything is sent. The network's own token needs no program and can still move.
 
 ## Where this comes from
 

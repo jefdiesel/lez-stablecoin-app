@@ -304,6 +304,7 @@ struct FakeStablecoinModule {
         if (chain->sequencerDown || chain->protocolDown) return failed(QStringLiteral("account_read_failed"));
         return ok(QStringLiteral("protocol"), QVariantMap {
             { QStringLiteral("programId"), QStringLiteral("program") },
+            { QStringLiteral("programsKnown"), true },
             { QStringLiteral("liquidation"), chain->liquidates ? QVariant(QVariantMap { { QStringLiteral("ratioPercent"), QStringLiteral("150.00") } }) : QVariant() },
             { QStringLiteral("collateralDefinitionId"), QStringLiteral("collateral") },
             { QStringLiteral("stablecoinDefinitionId"), QStringLiteral("stable") } });
@@ -641,6 +642,7 @@ struct FakeStablecoinModule {
             { "accountFunds", [this](const QVariantMap& r, logos::CallError*) { return accountFunds(r); } },
             { "positionAccount", [this](const QVariantMap& r, logos::CallError*) { return positionAccount(r); } },
             { "positions", [this](const QVariantMap& r, logos::CallError*) { return positions(r); } },
+            { "protocolState", [this](const QVariantMap&, logos::CallError*) { return protocolState(); } },
             { "previewOperation", [this](const QVariantMap& r, logos::CallError*) { return previewOperation(r); } },
             { "transactionStatus", [this](const QVariantMap& r, logos::CallError*) { return transactionStatus(r); } },
             { "submissionState", [this](const QVariantMap& r, logos::CallError* e) { return submissionState(r, e); } },

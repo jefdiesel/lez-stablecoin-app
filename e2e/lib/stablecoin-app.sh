@@ -75,6 +75,8 @@ run "initialize the stablecoin with scripts/deploy-stablecoin.sh" 0 env \
 [ "$failed" = 0 ] || exit 1
 
 echo "# The app"
+STABLECOIN_PROGRAM_IMAGES="$(program_images token "$token" stablecoin "$stablecoin")" || exit 1
+export STABLECOIN_PROGRAM_IMAGES
 export STABLECOIN_PROGRAM_ID="$stablecoin" TWAP_ORACLE_PROGRAM_ID="$twap_oracle" TOKEN_PROGRAM_ID="$token"
 STABLECOIN_SEQUENCER_RPC_URL="$(jq -r .sequencer.sequencer_addr "$LEE_WALLET_HOME_DIR/wallet_config.json")"
 export STABLECOIN_SEQUENCER_RPC_URL QML_INSPECTOR_PORT="$port"

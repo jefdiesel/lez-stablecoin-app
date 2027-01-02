@@ -151,6 +151,19 @@ LOGOS_TEST(aPrivateAccountPaysForOneThatCannot)
     LOGOS_ASSERT_EQ(joined(world.run(request)), joined(Names { "back", "unlock" }));
 }
 
+// Nobody can pay for the last step: what then stays in the open is said before.
+LOGOS_TEST(aClosingThatCannotBringTheRestBackSaysHowMuchStays)
+{
+    World world;
+    world.add(OWNER, false, "35", "300", {});
+    world.add("savings", true, "5", {}, {});
+    const Plan plan = PrivatePath::plan(ask("close"), world.accounts, world.chain);
+    LOGOS_ASSERT_EQ(joined(plan.names()), joined(Names { "back", "unlock" }));
+    LOGOS_ASSERT_EQ(plan.stays, std::string("15"));
+    world.add("savings", true, "1000", {}, {});
+    LOGOS_ASSERT_EQ(PrivatePath::plan(ask("close"), world.accounts, world.chain).stays, std::string());
+}
+
 LOGOS_TEST(lessThanItsOwnFeeIsLeftAndSaidSo)
 {
     World world;

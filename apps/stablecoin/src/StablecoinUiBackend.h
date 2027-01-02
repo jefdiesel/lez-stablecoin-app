@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <QLockFile>
 #include <QObject>
@@ -166,6 +167,7 @@ private:
     // unused accounts that a restore stops at. Only the copy of the app that holds this does so.
     std::unique_ptr<QLockFile> m_unusedLock;
     QString savedOwner();
+    std::optional<bool> wasUsed(const QString& owner);
     bool saveOwner(const QString& ownerId);
     // The transaction the module knows and this app doesn't, that the person was told of last.
     QString m_toldOf;

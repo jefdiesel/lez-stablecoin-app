@@ -1146,6 +1146,32 @@ private slots:
         QVERIFY(app.backend->prepareOwner() != owner);
     }
 
+    // The network took it, so the account stands in public next to who paid for it.
+    void anAccountWhoseOpeningWasRevertedIsNotUsedAgain()
+    {
+        App app(*logos);
+        const QString owner = app.backend->prepareOwner();
+        QVariantMap request = app.question("open", 300, 0);
+        request[QStringLiteral("ownerId")] = owner;
+        request[QStringLiteral("shown")]
+            = app.backend->previewOperation(request).value(QStringLiteral("preview")).toMap();
+        chain().revertNext = true;
+        QCOMPARE(app.start(request), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(app.state() + QLatin1Char(' ') + app.error(), QStringLiteral("failed transaction_reverted"), 9000);
+        QVERIFY(app.backend->prepareOwner() != owner);
+    }
+
+    // Also without the app's doing: somebody else signed with it, in this session.
+    void anAccountThatSignedMeanwhileIsNotUsed()
+    {
+        App app(*logos);
+        const QString owner = app.backend->prepareOwner();
+        ++chain().nonces[owner];
+        const QString other = app.backend->prepareOwner();
+        QVERIFY(!other.isEmpty() && other != owner);
+        QCOMPARE(app.backend->prepareOwner(), other);
+    }
+
     // Each start of the app used to leave an unused account behind, and a restore stops at a row of 32.
     void anUnusedAccountIsUsedByTheNextRun()
     {

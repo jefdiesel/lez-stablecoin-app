@@ -44,10 +44,10 @@ pub(crate) struct ProgramRequest {
     images: String,
 }
 
-/// The program deployed at an account, read part by part and checked against its header. Where its
-/// image ID is known, from the host's list or [`crate::pins`], no other is taken.
+/// The program deployed at an account, read part by part and checked against its header. Only
+/// the image known for it is taken, from the host's list or [`crate::pins`].
 pub(crate) fn read_program(request: ProgramRequest) -> StablecoinResult {
-    let pinned = pins::image_of(&request.id, &request.images)?;
+    let pinned = pins::image_to_run(&request.id, &request.images)?;
     let account = PublicAccountRequest {
         id: request.id,
         sequencer: request.sequencer,

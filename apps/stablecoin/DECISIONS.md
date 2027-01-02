@@ -362,11 +362,12 @@ Newest last. Each entry is what was decided and why.
 56. **A private transaction runs only programs this version knows.** The device runs the program's
     code to prove it, and gets that code from the same node that says which code is right. The
     module therefore holds the published images of the stablecoin and the token program, and
-    refuses others. That holds for the programs it has images of: those on the public testnet. For
-    any other, as on a local chain, it has nothing to compare with and runs what the node gives.
-    The screen says so before the first proof. The price: if one of them is upgraded, the private way stops until the module
-    knows the new image. The public way goes on. The oracle is only read, and the clock program has
-    no published image.
+    refuses others, also programs it knows nothing of. For a deployment of your own, name the images
+    in `STABLECOIN_PROGRAM_IMAGES`; without them only the network's own token can move to private,
+    and the screen says so. Nothing is sent before that is checked. The price: if one of them is upgraded, the private way stops until the module
+    knows the new image. The public way goes on. The oracle is only read. The clock program has
+    no published image and another one on every network, so it is the one exception: it is only
+    asked for the time, and the network runs its own code for it.
 57. **Recovery is the wallet's own.** All accounts come from the recovery phrase, in the wallet's
     tree: each layer is filled before the next, for public and private accounts apart. The app adds
     no derivation of its own. The tree doesn't take the program's address as an input, which
@@ -614,5 +615,21 @@ Newest last. Each entry is what was decided and why.
     names an amount that is enough: it counts the fee of moving it and the fee of sending it on.
     Bringing unused fees back isn't counted as needed. An action that had just enough otherwise
     asked for more in the middle, once the private account could no longer pay for the last step.
-    A closing lists that step only if somebody can pay for it in the end; otherwise the page says that
-    the rest stays on the position's public account.
+    A closing lists that step only if somebody can pay for it in the end; otherwise the page says
+    before the button how much stays on the position's public account.
+85. **Moving something to private never brings money for fees into the open.** Where the public account
+    can pay for one of the two transactions and not for both, a private account now pays for each.
+    Before, it first sent the public account what a position gets for its later fees.
+86. **An account for a new position, or to repay from, is looked up on the chain each time.** One that
+    ever signed, holds something or can't take tokens any more is passed over, also in the
+    session that made it, and after a restore that didn't find it. If the network doesn't
+    answer, the app says so and makes no position. An opening that the network took and reverted
+    stands in public, so its account isn't used for the next one.
+87. **The module looks too before a position starts on an account.** An account without a note that
+    ever signed is refused for a private opening (`owner_used`), and one that a private opening
+    used isn't offered for a public one. The app passed over such accounts already; another program
+    that uses the module didn't have to.
+88. **Time asleep is not the silence of the network.** If the app asks much later than it meant to,
+    the computer slept. The three minutes of silence after which a transaction counts as unconfirmed
+    start anew then. Before, a laptop that woke up said "No confirmation yet" at the first question
+    its network didn't answer, and found the outcome only at a later one.

@@ -82,6 +82,8 @@ ColumnLayout {
     StableAmountField {
         id: amount
         visible: root.asset === "native" && root.plan === null
+        // What is being checked is what the next press sends.
+        enabled: !root.working
         fieldName: "stableHideAmount"
         label: qsTr("How much to move")
         hint: qsTr("Leave it empty to move all of it. If no private account can pay the fee, the fee stays.")

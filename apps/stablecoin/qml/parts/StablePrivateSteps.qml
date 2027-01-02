@@ -30,6 +30,12 @@ ColumnLayout {
         return count
     }
 
+    // The network's own token moves without a program of anybody's.
+    readonly property bool runsPrograms: (root.steps || []).some(function(step) {
+        return step.proof === true && step.name !== "fund" && step.name !== "refund"
+    })
+    readonly property bool closing: (root.steps || []).some(function(step) { return step.name === "close" || step.name === "sweep" })
+
     spacing: Theme.spacing.medium
 
     LogosText {
@@ -87,7 +93,7 @@ ColumnLayout {
     StableValue {
         objectName: "stableMoneyStays"
         visible: root.stays
-        label: qsTr("Stays with the position for later fees, about")
+        label: root.closing ? qsTr("Stays on the position's public account, about") : qsTr("Stays with the position for later fees, about")
         value: root.money ? T.amount(root.money.stays) : ""
         full: root.money ? T.clean(root.money.stays) : ""
     }
@@ -103,10 +109,10 @@ ColumnLayout {
     LogosNotice {
         objectName: "stableUnknownPrograms"
         Layout.fillWidth: true
-        shown: !root.programsKnown && root.proofs > 0
-        severity: LogosNotice.Warning
+        shown: !root.programsKnown && root.runsPrograms
+        severity: LogosNotice.Error
         title: qsTr("This app doesn't know these programs")
-        message: qsTr("Your computer runs the stablecoin's programs to make the proof. This version has nothing to compare them with, so it runs what your network node gives it. Go on only if you trust that node.")
+        message: qsTr("Your computer runs the stablecoin's programs to make the proof. This version has nothing to compare them with, so it doesn't run them. Only the network's own token can move to private here.")
     }
 
     Repeater {

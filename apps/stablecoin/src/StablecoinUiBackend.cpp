@@ -366,6 +366,7 @@ void StablecoinUiBackend::onContextReady()
         }
         // An account whose opening was refused can still take the next one.
         static const QStringList maybeUsed { QStringLiteral("outcome_unreadable"), QStringLiteral("transaction_replaced"),
+                                            QStringLiteral("transaction_reverted"),
                                             QStringLiteral("earlier_went_first") };
         if (text(flow, "kind") == QStringLiteral("open") && text(flow, "state") == QStringLiteral("failed")
             && flow.value(QStringLiteral("current")).toInt() == 0 && !maybeUsed.contains(text(flow, "error"))
@@ -990,22 +991,58 @@ QString StablecoinUiBackend::prepareOwner()
         return {};
     // Always public: nobody else could reach a position on a private account, so the
     // protocol could never clear its debt.
-    // The wallet names a new account in hex. Positions are listed in base58, and the view
-    // matches the two.
-    for (const QVariant& position : positions())
-        if (text(position.toMap(), "ownerId") == m_unusedOwner)
-            m_unusedOwner.clear();
-    if (m_unusedOwner.isEmpty())
-        m_unusedOwner = savedOwner();
-    if (m_unusedOwner.isEmpty()) {
-        const QString created = m_walletController->createAccount(true);
-        if (!created.isEmpty())
-            saveOwner(m_unusedOwner = m_logos->lez_core.account_id_to_base58(created));
+    QString owner = m_unusedOwner.isEmpty() ? savedOwner() : m_unusedOwner;
+    // A wallet restored from its phrase can make accounts again that it had before.
+    for (int tries = 0; tries < 64; ++tries) {
+        if (owner.isEmpty()) {
+            const QString created = m_walletController->createAccount(true);
+            if (created.isEmpty())
+                return {};
+            // The wallet names a new account in hex. Positions are listed in base58, and the view
+            // matches the two.
+            owner = m_logos->lez_core.account_id_to_base58(created);
+            saveOwner(owner);
+        }
+        m_unusedOwner = owner;
+        // Each time, not only after a start: what was sent since then is in public too.
+        const std::optional<bool> used = wasUsed(owner);
+        if (!used)
+            return {};
+        if (!*used)
+            return owner;
+        saveOwner({});
+        m_unusedOwner.clear();
+        owner.clear();
     }
-    return m_unusedOwner;
+    return {};
 }
 
-// An account an earlier run of the app made and never used.
+// Whether anybody ever did anything with an account, as far as the chain and the notes show.
+// Nothing if they can't be read.
+std::optional<bool> StablecoinUiBackend::wasUsed(const QString& owner)
+{
+    for (const QVariant& position : positions())
+        if (text(position.toMap(), "ownerId") == owner)
+            return true;
+    const QVariantMap known = publicUse({ { QStringLiteral("operation"), QStringLiteral("open") }, { QStringLiteral("feePayerId"), owner } });
+    if (text(known, "status") != QStringLiteral("ok") || text(known, "use") == QStringLiteral("unknown"))
+        return std::nullopt;
+    if (text(known, "use") == QStringLiteral("private"))
+        return true;
+    // Anything it signed is in public, also when nothing is left of it.
+    const QVariantMap nonces = answered(m_logos->stablecoin_module.accountNonces(
+        { { QStringLiteral("accountIds"), QVariantList { owner } } }));
+    const QVariantMap read = answered(m_logos->stablecoin_module.accountFunds(
+        { { QStringLiteral("accountIds"), QVariantList { owner } } }));
+    const QVariantMap row = read.value(QStringLiteral("accounts")).toList().value(0).toMap();
+    if (text(nonces, "status") != QStringLiteral("ok") || text(read, "status") != QStringLiteral("ok")
+        || text(row, "accountId") != owner)
+        return std::nullopt;
+    return isPositive(text(nonces.value(QStringLiteral("nonces")).toMap(), owner.toLatin1().constData()))
+        || isPositive(text(row, "native")) || !row.value(QStringLiteral("canHold")).toBool();
+}
+
+// The account an earlier run of the app made and didn't use.
 QString StablecoinUiBackend::savedOwner()
 {
     if (m_recordKey.isEmpty())
@@ -1021,30 +1058,7 @@ QString StablecoinUiBackend::savedOwner()
         m_unusedLock = std::move(lock);
     }
     const QString owner = settings().value(QStringLiteral("unused/") + m_recordKey).toString();
-    if (owner.isEmpty())
-        return {};
-    const QVariantMap known = publicUse({ { QStringLiteral("operation"), QStringLiteral("open") }, { QStringLiteral("feePayerId"), owner } });
-    if (text(known, "status") != QStringLiteral("ok") || text(known, "use") == QStringLiteral("private")
-        || text(known, "use") == QStringLiteral("unknown"))
-        return {};
-    // Anything it signed is in public, also when nothing is left of it.
-    const QVariantMap nonces = answered(m_logos->stablecoin_module.accountNonces(
-        { { QStringLiteral("accountIds"), QVariantList { owner } } }));
-    if (text(nonces, "status") != QStringLiteral("ok")
-        || isPositive(text(nonces.value(QStringLiteral("nonces")).toMap(), owner.toLatin1().constData())))
-        return {};
-    for (const QVariant& position : positions())
-        if (text(position.toMap(), "ownerId") == owner)
-            return {};
-    // Still in this wallet, and nothing was ever done with it, whoever did it.
-    const QVariantMap read = answered(m_logos->stablecoin_module.accountFunds(
-        { { QStringLiteral("accountIds"), QVariantList { owner } } }));
-    const QVariantMap row = read.value(QStringLiteral("accounts")).toList().value(0).toMap();
-    const bool untouched = text(read, "status") == QStringLiteral("ok")
-        && read.value(QStringLiteral("unreadAccounts")).toList().isEmpty()
-        && text(row, "accountId") == owner && !isPositive(text(row, "native"))
-        && row.value(QStringLiteral("canHold")).toBool();
-    return isInWallet(owner) && untouched ? owner : QString();
+    return !owner.isEmpty() && isInWallet(owner) ? owner : QString();
 }
 
 bool StablecoinUiBackend::isInWallet(const QString& accountId)

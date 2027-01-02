@@ -90,7 +90,7 @@ ColumnLayout {
             root.preparing = false
             root.ownerId = String(id)
             if (root.ownerId === "")
-                root.startError = qsTr("The wallet could not create an account for the position.")
+                root.startError = qsTr("The app couldn't prepare an account for the position: the network didn't answer, or the wallet made none. Nothing was sent. Go back and try again.")
         }, function(error) {
             root.preparing = false
             root.startError = String(error)

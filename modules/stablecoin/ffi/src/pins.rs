@@ -5,13 +5,17 @@
 //! header to match. The image IDs here come from this repository's `DEPLOYMENTS.md`, so they don't
 //! depend on any node.
 
+use lee_core::account::AccountId;
 use sequencer_reads::image_id;
 
-use crate::{account::account_id_from_hex, api::StablecoinApiError};
+use crate::{
+    account::{account_id_from_hex, account_id_hex},
+    api::StablecoinApiError,
+};
 
-/// By program address. The administrator can replace either program. It then needs a new entry
-/// here, or in the host's list, and is refused until it has one. A private transaction runs no
-/// others: the oracle is only read, and the network's clock runs in public.
+/// By program address, the stablecoin first and then the token program it was set up with. The
+/// administrator can replace either program. It then needs a new entry here, or in the host's
+/// list, and is refused until it has one. The oracle is only read.
 const KNOWN: [(&str, &str); 2] = [
     // Logos's public testnet: the stablecoin 6nAHoN…3d8X and the token program FWX7CE…aK2Y.
     (
@@ -25,7 +29,7 @@ const KNOWN: [(&str, &str); 2] = [
 ];
 
 /// The image a program must have, if this module or the host knows it. `images` is the host's own
-/// list, `address=image` in hex separated by commas, and goes before the one above.
+/// list, `address=image` separated by commas, the image in hex, and goes before the one above.
 ///
 /// # Errors
 /// `invalid_program_images` if the host's list can't be read: a typing error must not turn the
@@ -43,7 +47,10 @@ pub(crate) fn image_of(
         .filter(|entry| !entry.is_empty())
     {
         let (address, image) = entry.split_once('=').ok_or_else(invalid)?;
-        let address = account_id_from_hex(address.trim(), "program id").map_err(|_| invalid())?;
+        let address = address.trim();
+        let address = account_id_from_hex(address, "program id")
+            .or_else(|_| address.parse::<AccountId>().map_err(|error| error.to_string()))
+            .map_err(|_| invalid())?;
         let image = image_id(image.trim()).ok_or_else(invalid)?;
         if address == program {
             return Ok(Some(image));
@@ -56,6 +63,39 @@ pub(crate) fn image_of(
         })
         .map(|(_, image)| image_id(image).ok_or_else(invalid))
         .transpose()
+}
+
+/// The image a private transaction may run `program` by, as [`image_of`] knows it. None only for
+/// the network's own clock: it has no published image, differs between networks, and is only asked
+/// for the time. It runs in public, where the network uses its own code.
+///
+/// # Errors
+/// `program_not_known` for every other program without a known image, and as [`image_of`].
+pub(crate) fn image_to_run(
+    program: &str,
+    images: &str,
+) -> Result<Option<[u32; 8]>, StablecoinApiError> {
+    let image = image_of(program, images)?;
+    if image.is_none() && program != account_id_hex(clock_core::CLOCK_PROGRAM_ACCOUNT_ID) {
+        return Err(StablecoinApiError::new("program_not_known"));
+    }
+    Ok(image)
+}
+
+/// A known stablecoin goes with the token program it was set up with. Which one that is stands in
+/// the stablecoin's own account, and that comes from a node.
+///
+/// # Errors
+/// `program_not_known` if the node names another.
+pub(crate) fn check_token_program(
+    stablecoin: AccountId,
+    token: AccountId,
+) -> Result<(), StablecoinApiError> {
+    let [(known, _), (its_token, _)] = KNOWN;
+    if account_id_hex(stablecoin) == known && account_id_hex(token) != its_token {
+        return Err(StablecoinApiError::new("program_not_known"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -75,6 +115,11 @@ mod tests {
         assert_eq!(image_of(&other, "").unwrap(), None);
         let list = format!(" {} = {other} , {other}={own},", KNOWN[0].0);
         assert_eq!(image_of(&other, &list).unwrap(), image_id(&own));
+        let spelled = account_id_from_hex(&other, "program id").unwrap();
+        assert_eq!(
+            image_of(&other, &format!("{spelled}={own}")).unwrap(),
+            image_id(&own)
+        );
     }
 
     #[test]
@@ -89,6 +134,43 @@ mod tests {
             let error = image_of(&other, wrong).unwrap_err();
             assert_eq!(error.code(), "invalid_program_images", "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_private_transaction_runs_only_programs_with_a_known_image() {
+        let (other, own) = ("22".repeat(32), "11".repeat(32));
+        assert_eq!(
+            image_to_run(&other, "").unwrap_err().code(),
+            "program_not_known"
+        );
+        assert_eq!(
+            image_to_run(&other, &format!("{other}={own}")).unwrap(),
+            image_id(&own)
+        );
+        for (address, image) in KNOWN {
+            assert_eq!(image_to_run(address, "").unwrap(), image_id(image));
+        }
+        // The clock has no published image, and the host can still name one.
+        let clock = account_id_hex(clock_core::CLOCK_PROGRAM_ACCOUNT_ID);
+        assert_eq!(image_to_run(&clock, "").unwrap(), None);
+        assert_eq!(
+            image_to_run(&clock, &format!("{clock}={own}")).unwrap(),
+            image_id(&own)
+        );
+    }
+
+    #[test]
+    fn a_known_stablecoin_has_one_token_program() {
+        let id = |hex: &str| account_id_from_hex(hex, "id").unwrap();
+        let [(stablecoin, _), (token, _)] = KNOWN;
+        let (stablecoin, token, other) = (id(stablecoin), id(token), id(&"22".repeat(32)));
+        assert!(check_token_program(stablecoin, token).is_ok());
+        for wrong in [other, stablecoin] {
+            let error = check_token_program(stablecoin, wrong).unwrap_err();
+            assert_eq!(error.code(), "program_not_known");
+        }
+        // Of somebody's own deployment nothing is known here.
+        assert!(check_token_program(other, token).is_ok());
     }
 
     /// The list above and the published one can't drift apart.
