@@ -59,6 +59,8 @@ public:
         return createWalletResult;
     }
 
+    unsigned depth = 0;
+    unsigned searchedDepth() const override { return depth; }
     QString restoredPhrase;
     RestoreCallback pendingRestore;
     void restoreWalletAsync(const WalletPaths& paths, const QString&, const QString& mnemonic,

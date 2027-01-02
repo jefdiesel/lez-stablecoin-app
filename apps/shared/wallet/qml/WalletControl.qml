@@ -247,8 +247,8 @@ Item {
                                 root.showError(qsTr("Incorrect wallet password. Try again."))
                             else if (root.wallet.openExistingWithPassword)
                                 unlockWalletDialog.open()
-                        } else if (root.wallet.syncError === "reopen_needed")
-                            root.showError(createWalletDialog.explainRestore("reopen_needed"))
+                        } else if (root.wallet.syncError.startsWith("reopen_needed") || root.wallet.syncError === "restore_unfinished")
+                            root.showError(createWalletDialog.explainRestore(root.wallet.syncError))
                         else
                             root.showError(root.wallet.syncError
                                 ? root.explainSync(root.wallet.syncError)
@@ -869,7 +869,7 @@ Item {
                     if (mnemonic && mnemonic.length > 0)
                         createWalletDialog.mnemonic = mnemonic
                     else
-                        createWalletDialog.errorText = ["restart_needed", "restore_running"].indexOf(createWalletDialog.restoreError) >= 0
+                        createWalletDialog.errorText = ["restart_needed", "restore_running", "wallet_exists"].indexOf(createWalletDialog.restoreError) >= 0
                             ? createWalletDialog.explainRestore(createWalletDialog.restoreError) : qsTr("Wallet could not be created.")
                 }, function(error) {
                     root.busy = false

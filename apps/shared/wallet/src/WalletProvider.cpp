@@ -46,6 +46,8 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("reopen_needed");
     case WalletFailure::OtherPhrase:
         return QStringLiteral("other_phrase");
+    case WalletFailure::Unfinished:
+        return QStringLiteral("restore_unfinished");
     }
     return QStringLiteral("wallet_unavailable");
 }

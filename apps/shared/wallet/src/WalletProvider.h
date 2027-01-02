@@ -29,6 +29,8 @@ enum class WalletFailure {
     // through, so it can be used after the next start.
     ReopenNeeded,
     OtherPhrase,
+    // A wallet whose restore didn't get to the end, or whose phrase was never shown.
+    Unfinished,
 };
 
 QString walletFailureCode(WalletFailure failure);
@@ -148,6 +150,8 @@ public:
                               ProgressCallback progress = {}) = 0;
     virtual WalletCreation createWallet(const WalletPaths& paths,
                                         const QString& password) = 0;
+    // How many layers the last restore searched. It ends after 2^(layers - 2) unused accounts in a row.
+    virtual unsigned searchedDepth() const { return 0; }
     // Makes the wallet of a recovery phrase and finds its accounts on the chain, which reads
     // every block: many minutes, in which the wallet answers nothing else. lez_core can't go on
     // with a search that stopped, so that one starts at the first block again.

@@ -54,6 +54,8 @@ void LogosWalletProvider::connectAsync(const WalletPaths& paths, SessionCallback
     callback(connect(paths));
 }
 WalletCreation LogosWalletProvider::createWallet(const WalletPaths&, const QString&) { return {}; }
+unsigned LogosWalletProvider::searchedDepth() const { return 0; }
+
 void LogosWalletProvider::restoreWalletAsync(const WalletPaths&, const QString&, const QString&,
                                              RestoreCallback callback, ProgressCallback)
 {

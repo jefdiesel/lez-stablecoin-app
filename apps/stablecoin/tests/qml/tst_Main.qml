@@ -180,7 +180,7 @@ Item {
             fake.privateFunds = { native: "900", collateral: "7000", stablecoin: "0", exposed: [], owners: [], waiting: {}, unfinished: [] }
             fake.provingSince = ""
             fake.liquidations = {}
-            fake.claimPlan = { status: "ok", collateral: "90", toId: "collateralHolding", estimatedFee: "1234", setAside: "2000", ownAccount: false }
+            fake.claimPlan = { status: "ok", collateral: "90", toId: "collateralHolding", payerId: "payer", estimatedFee: "1234", setAside: "2000", ownAccount: false }
             fake.looked = []
             fake.protocol = fake.state(false, "fresh")
             fake.positions = [fake.position("healthyOwner", "healthy", "290.00"), fake.position("riskyOwner", "warning", "160.00")]
@@ -1756,6 +1756,7 @@ Item {
             tryVerify(function() { return shown("stableClaimFee") !== null })
             compare(fake.started, null)
             compare(shown("stableClaimFee").value, "1,234")
+            compare(shown("stableClaimPayer").value, "payer")
             verify(shown("stableClaimPublic").text.indexOf("Public:") >= 0)
             check(app, app, 390, "claim")
             // The same numbers read again don't take the question away.

@@ -104,7 +104,7 @@ if (part === "find") test("restore: the phrase alone finds it again", async (app
   }
   // Before the next start it can't be opened, and that is said.
   equal(await backend(app, "backend.isWalletOpen"), false, "open before the next start");
-  equal(await backend(app, "backend.syncError"), "reopen_needed", "what it waits for");
+  equal((await backend(app, "backend.syncError")).split(":")[0], "reopen_needed", "what it waits for");
 });
 
 if (part === "reopen") test("restore: after the next start everything is there", async (app) => {

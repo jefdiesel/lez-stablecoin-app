@@ -50,6 +50,7 @@ void LogosWalletActorTest::opensAndCreatesWithPassword()
     QTRY_VERIFY(connected);
     QVERIFY(modules.lez_core.openedForceRpc);
     provider.disconnect();
+    QVERIFY(storage.remove());
     QVERIFY(provider.createWallet(paths, "new-secret").ok());
     QCOMPARE(modules.lez_core.createdPassword, QStringLiteral("new-secret"));
     QVERIFY(modules.lez_core.createdForceRpc);

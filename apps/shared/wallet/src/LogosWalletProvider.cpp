@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +18,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -394,6 +396,8 @@ WalletSession LogosWalletProvider::connect(const WalletPaths& paths)
         return failedSession(WalletFailure::WalletUnavailable);
     if (!waitForCapability(m_impl->logos))
         return failedSession(WalletFailure::CapabilityUnavailable);
+    if (QFileInfo::exists(unfinishedRestorePath(paths.storage)))
+        return failedSession(WalletFailure::Unfinished);
 
     WalletSession session;
     if (!paths.requirePasswordCheck && paths.password.isEmpty() && sharedWalletIsOpen()) {
@@ -498,6 +502,10 @@ void LogosWalletProvider::openAfterCapabilityAsync(
             }, *progress);
     };
 
+    // Each time, not only when the app starts: another copy can be searching for its accounts now.
+    if (QFileInfo::exists(unfinishedRestorePath(paths.storage)))
+        return (*finishOpen)(false, WalletFailure::Unfinished);
+
     const auto openStored = [this, alive, generation, paths, finishOpen]() {
         if (!alive || generation != m_generation)
             return;
@@ -565,9 +573,16 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
         return failedCreation(WalletFailure::CreateFailed);
     }
     const QString unfinished = unfinishedRestorePath(paths.storage);
+    // One at a time here, whatever it makes the wallet from.
+    const bool held = m_impl->restoreLock != nullptr;
+    if (!m_impl->lockRestore(paths.storage))
+        return failedCreation(WalletFailure::RestoreRunning);
+    auto release = qScopeGuard([this, held, alive = QPointer<QObject>(m_impl->callbackContext.get())] {
+        if (alive && !held)
+            m_impl->restoreLock.reset();
+    });
     if (QFileInfo::exists(unfinished)) {
-        if (!m_impl->lockRestore(paths.storage))
-            return failedCreation(WalletFailure::RestoreRunning);
+        release.dismiss();
         // No answer: the wallet module is busy, and a search is what keeps it busy for long.
         if (!walletAnswers())
             return failedCreation(WalletFailure::RestoreRunning);
@@ -577,9 +592,18 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
             return failedCreation(WalletFailure::RestartNeeded);
         if (!setAsideUnfinishedRestore(paths.storage))
             return failedCreation(WalletFailure::CreateFailed);
+    } else if (QFileInfo::exists(paths.storage) || sharedWalletIsOpen()) {
+        // Looked at now and not at the start: another program can have put it there since. The
+        // wallet library would write over it.
+        return failedCreation(WalletFailure::WalletExists);
     }
     if (!QFileInfo::exists(paths.config))
         limitBlocksPerRequest(paths.config);
+    // Until its phrase is here to be shown. A wallet that gets done without it isn't opened by any app.
+    QFile mark(unfinished);
+    if (!mark.open(QIODevice::WriteOnly))
+        return failedCreation(WalletFailure::CreateFailed);
+    mark.close();
 
     struct CreationState {
         QString mnemonic;
@@ -587,6 +611,8 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     };
     const auto state = std::make_shared<CreationState>();
     const QPointer<QObject> alive(m_impl->callbackContext.get());
+    QElapsedTimer since;
+    since.start();
     QEventLoop waitForCreation;
     QObject::connect(m_impl->callbackContext.get(), &QObject::destroyed,
                      &waitForCreation, &QEventLoop::quit);
@@ -605,8 +631,13 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
 
     WalletCreation creation;
     creation.mnemonic = std::move(state->mnemonic);
-    if (creation.mnemonic.isEmpty())
+    if (creation.mnemonic.isEmpty()) {
+        // No answer in time isn't a refusal: it may still be made, or is made and open.
+        if (since.hasExpired(WALLET_CREATE_TIMEOUT_MS) || QFileInfo::exists(paths.storage) || sharedWalletIsOpen())
+            return failedCreation(WalletFailure::RestartNeeded);
+        QFile::remove(unfinished);
         return failedCreation(WalletFailure::CreateFailed);
+    }
 
     m_connected = true;
     // Not before there is a whole wallet in its place.
@@ -678,9 +709,11 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
             [this, alive, generation, phrase, marker, finish, keep, height, depth](int result) {
                 if (!alive || generation != m_generation)
                     return;
+                // After a deeper search the wallet is open with a password that isn't kept here any
+                // more, so only a restart goes on from there.
+                const auto failed = m_impl->restorePassword.isEmpty() ? WalletFailure::RestartNeeded : WalletFailure::RestoreFailed;
                 if (result != WALLET_FFI_SUCCESS)
-                    return (*finish)(result == WALLET_FFI_INVALID_PHRASE
-                                         ? WalletFailure::InvalidPhrase : WalletFailure::RestoreFailed);
+                    return (*finish)(result == WALLET_FFI_INVALID_PHRASE ? WalletFailure::InvalidPhrase : failed);
                 // A call that got no answer also gives 0. A wallet that was searched is synced.
                 // The chain grew while it searched, so what it read is at least what was there then.
                 if (*height <= 0) {
@@ -690,13 +723,13 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
                 }
                 const int synced = m_impl->logos->lez_core.get_last_synced_block();
                 if (*height <= 0 || synced < *height)
-                    return (*finish)(WalletFailure::RestoreFailed);
+                    return (*finish)(failed);
                 int used[2] = { 0, 0 };
                 logos::CallError listError;
                 const QVariantList accounts = m_impl->logos->lez_core.list_accounts(&listError);
                 // Every wallet has at least the first account of its phrase.
                 if (!listError.ok() || accounts.isEmpty())
-                    return (*finish)(WalletFailure::RestoreFailed);
+                    return (*finish)(failed);
                 for (const QVariant& account : accounts)
                     ++used[account.toMap().value(QStringLiteral("is_public")).toBool() ? 1 : 0];
                 // The wallet drops unused accounts from the last one back to the first used one,
@@ -754,19 +787,20 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
         m_impl->restoreLock.reset();
         return (*finish)(WalletFailure::WalletExists);
     }
-    QFile mark(marker);
-    if (!setAsideUnfinishedRestore(paths.storage) || !mark.open(QIODevice::WriteOnly))
-        return (*finish)(WalletFailure::CreateFailed);
-    mark.close();
     limitBlocksPerRequest(paths.config);
     const QString settings = restoreSettingsPath(paths.storage);
     const QUrl node = nodeAddress(paths.config);
     m_impl->relay = std::make_unique<RestoreRelay>(node);
+    QFile mark(marker);
+    // The mark comes last: what fails before it leaves no trace.
     if (node.isEmpty() || !m_impl->relay->start()
-        || !writeRestoreSettings(settings, paths.config, m_impl->relay->address())) {
+        || !writeRestoreSettings(settings, paths.config, m_impl->relay->address())
+        || !setAsideUnfinishedRestore(paths.storage) || !mark.open(QIODevice::WriteOnly)) {
         QFile::remove(settings);
+        m_impl->restoreLock.reset();
         return (*finish)(WalletFailure::CreateFailed);
     }
+    mark.close();
 
     // The wallet can only restore into one that is open. The phrase of this one is never used.
     m_impl->logos->lez_core.create_newAsync(
@@ -781,6 +815,11 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
             startWatch();
             (*search)(RESTORE_DEPTH);
         }, Timeout(WALLET_CREATE_TIMEOUT_MS));
+}
+
+unsigned LogosWalletProvider::searchedDepth() const
+{
+    return m_impl->foundDepth;
 }
 
 WalletSnapshot LogosWalletProvider::snapshot(bool forceRefresh)

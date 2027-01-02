@@ -291,17 +291,19 @@ Item {
             const reach = findChild(dialog, "walletSearchedTo")
             verify(reach.visible && reach.text.indexOf("32 accounts in a row") > 0)
             const deeper = findChild(dialog, "walletSearchDeeperButton")
-            for (const next of ["128", "512"]) {
+            // One can go deeper than asked by itself, and that counts.
+            for (const [depth, next, far] of [[10, "128", "256"], [12, "1,024", "1,024"], [13, "2,048", "2,048"]]) {
                 verify(deeper.visible)
                 mouseClick(deeper)
+                verify(dialog.unusedInARow(dialog.nextDepth) === next, dialog.unusedInARow(dialog.nextDepth))
                 verify(!found.shown && !reach.visible && !findChild(dialog, "walletPasswordField").visible)
                 findChild(dialog, "walletPhraseField").text = "a b c d e f g h i j k l"
                 mouseClick(findChild(dialog, "createWalletButton"))
                 compare(findChild(dialog, "walletPhraseField").text, "")
-                fixture.backend.syncError = "reopen_needed"
+                fixture.backend.syncError = "reopen_needed:" + depth
                 fixture.backend.syncStatus = "closed"
                 tryCompare(found, "shown", true)
-                verify(reach.text.indexOf(next + " accounts in a row") > 0, reach.text)
+                verify(reach.text.indexOf(far + " accounts in a row") > 0, reach.text)
             }
             verify(!deeper.visible)
             dialog.close()
@@ -319,6 +321,22 @@ Item {
             dialog.close()
             tryCompare(dialog, "opened", false)
             compare(phrase.text, "")
+        }
+
+        function test_closingForgetsANewWalletsSecrets() {
+            const fixture = createControl({ walletExists: false }, [])
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            tryCompare(dialog, "opened", true)
+            findChild(dialog, "walletPasswordField").text = "secret"
+            findChild(dialog, "walletConfirmPasswordField").text = "secret"
+            dialog.mnemonic = "made up words"
+            verify(findChild(dialog, "walletCopyWarning").visible)
+            dialog.close()
+            tryCompare(dialog, "opened", false)
+            compare(dialog.mnemonic, "")
+            compare(findChild(dialog, "walletPasswordField").text, "")
+            compare(findChild(dialog, "walletConfirmPasswordField").text, "")
         }
 
         function test_unfinishedRestoreIsSaid() {

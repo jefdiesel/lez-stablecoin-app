@@ -131,7 +131,7 @@ class StablecoinUiBackend
     // `withoutLiquidations`.
     SLOT(QVariantMap startOperation(QVariantMap request))
     // request: { ownerId, auctionId }. Where the collateral would go, what it costs and how much
-    // it is: { collateral, toId, estimatedFee, setAside, ownAccount }. startOperation sends it, as
+    // it is: { collateral, toId, payerId, estimatedFee, setAside, ownAccount }. startOperation sends it, as
     // the operation "claim" with these, collateral as collateralAmount.
     SLOT(QVariantMap previewClaim(QVariantMap request))
     // Reads the blocks that liquidation_module hasn't looked at, until stopped or done.

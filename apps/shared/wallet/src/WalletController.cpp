@@ -160,6 +160,15 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
                 emit stateChanged();
                 return;
             }
+            if (session.failure == WalletFailure::Unfinished) {
+                m_state.isWalletOpen = false;
+                m_state.initialSync = false;
+                m_state.syncStatus = QStringLiteral("closed");
+                m_state.syncError = walletFailureCode(session.failure);
+                m_state.walletExists = false;
+                emit stateChanged();
+                return;
+            }
             const bool locked = session.failure == WalletFailure::WrongPassword;
             if (session.failure == WalletFailure::WalletMissing || locked) {
                 m_state.isWalletOpen = false;
@@ -212,8 +221,12 @@ QString WalletController::createWallet(const QString& configPath,
     if (creation.mnemonic.isEmpty()) {
         qWarning() << "WalletController: wallet creation failed"
                    << walletFailureCode(creation.failure);
-        if (creation.failure == WalletFailure::RestartNeeded || creation.failure == WalletFailure::RestoreRunning) {
+        if (creation.failure == WalletFailure::RestartNeeded || creation.failure == WalletFailure::RestoreRunning
+            || creation.failure == WalletFailure::WalletExists) {
             m_state.syncError = walletFailureCode(creation.failure);
+            // So that connecting asks for its password and doesn't offer to make one again.
+            if (creation.failure == WalletFailure::WalletExists)
+                m_state.walletExists = true;
             emit stateChanged();
         }
         return {};
@@ -314,6 +327,8 @@ bool WalletController::restoreWallet(const QString& password, const QString& mne
                 }
                 m_state.syncStatus = QStringLiteral("closed");
                 m_state.syncError = walletFailureCode(failure);
+                if (const unsigned depth = m_wallet.searchedDepth(); failure == WalletFailure::ReopenNeeded && depth > 0)
+                    m_state.syncError += QStringLiteral(":%1").arg(depth);
                 emit stateChanged();
                 return;
             }

@@ -96,9 +96,14 @@ private slots:
     void wipesThePhrase();
     void restoreTellsItsProgress();
     void restoreNeverReplacesWallet();
+    void createNeverReplacesWallet();
+    void walletWhosePhraseWasNeverShownIsNotOpened();
+    void unfinishedWalletIsNotOpened();
+    void restoreThatCannotBeginLeavesNoTrace();
     void restoreStartsAgain();
     void limitsBlocksPerRequest();
     void controllerRestoresWallet();
+    void controllerKeepsToTheWalletThatIsThere();
     void cancelsWalletCreationOnDestruction_data();
     void cancelsWalletCreationOnDestruction();
     void cancelsControllerCreationOnDestruction();
@@ -491,6 +496,7 @@ void LogosWalletProviderTest::restoresWallet()
     deep.modules.lez_core.restores = { { 0, 32 }, { 0, 200 }, { 0, 200 } };
     QCOMPARE(deep.run(), WalletFailure::ReopenNeeded);
     QCOMPARE(deep.modules.lez_core.restoredDepths, std::vector<unsigned>({ 7, 9, 10 }));
+    QCOMPARE(deep.provider->searchedDepth(), 10u);
 
     // Stopped before the end of the chain, or nobody says what it found: not a wallet to trust.
     RestoreCase early, silent, none;
@@ -530,7 +536,9 @@ void LogosWalletProviderTest::restoresWallet()
     QCOMPARE(again.restoredDepths, std::vector<unsigned>({ 7, 9 }));
     QVERIFY(!test.unfinished());
     // One that fails leaves half a wallet, and that is marked.
-    QCOMPARE(test.run(PHRASE, {}), WalletFailure::RestoreFailed);
+    QCOMPARE(test.provider->searchedDepth(), 9u);
+    // Only a restart helps there, and that is said at once.
+    QCOMPARE(test.run(PHRASE, {}), WalletFailure::RestartNeeded);
     QCOMPARE(again.restoredDepths, std::vector<unsigned>({ 7, 9, 11 }));
     QVERIFY(test.unfinished());
 
@@ -935,6 +943,93 @@ void LogosWalletProviderTest::restoreNeverReplacesWallet()
     QVERIFY(open.modules.lez_core.restoredDepths.empty());
 }
 
+// It came after the app had looked: from the command line, a backup or a second copy.
+void LogosWalletProviderTest::createNeverReplacesWallet()
+{
+    RestoreCase stored;
+    QVERIFY(stored.write(stored.paths.storage, "somebody's"));
+    QCOMPARE(stored.provider->createWallet(stored.paths, QStringLiteral("secret")).failure, WalletFailure::WalletExists);
+    QCOMPARE(stored.modules.lez_core.createAsyncCalls, 0);
+    QFile file(stored.paths.storage);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("somebody's"));
+    QVERIFY(!stored.unfinished());
+
+    RestoreCase open;
+    open.modules.lez_core.sequencerAddress = QStringLiteral("http://node");
+    QCOMPARE(open.provider->createWallet(open.paths, QStringLiteral("secret")).failure, WalletFailure::WalletExists);
+    QCOMPARE(open.modules.lez_core.createAsyncCalls, 0);
+
+    // Another copy has begun a restore here, or a wallet of its own.
+    RestoreCase busy;
+    QVERIFY(QDir().mkpath(QFileInfo(busy.paths.storage).path()));
+    QLockFile lock(restoreLockPath(busy.paths.storage));
+    QVERIFY(lock.tryLock(0));
+    QCOMPARE(busy.provider->createWallet(busy.paths, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
+    QCOMPARE(busy.modules.lez_core.createAsyncCalls, 0);
+    lock.unlock();
+    QVERIFY(busy.provider->createWallet(busy.paths, QStringLiteral("secret")).ok());
+    QVERIFY(!busy.unfinished());
+    // And nothing stays locked.
+    QVERIFY(lock.tryLock(0));
+}
+
+void LogosWalletProviderTest::walletWhosePhraseWasNeverShownIsNotOpened()
+{
+    RestoreCase test;
+    test.modules.lez_core.mnemonic.clear();
+    // The wallet module made it, and its answer never came.
+    QTimer::singleShot(0, [&test] { test.write(test.paths.storage); });
+    QCOMPARE(test.provider->createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::RestartNeeded);
+    test.modules.lez_core.sequencerAddress = QStringLiteral("http://node");
+    LogosWalletProvider otherApp(&test.modules);
+    QCOMPARE(walletFailureCode(otherApp.connect(test.paths).failure), QStringLiteral("restore_unfinished"));
+    // After a restart a new one can be made, and the other is kept beside it.
+    test.provider.reset();
+    LogosModules modules;
+    LogosWalletProvider later(&modules);
+    QVERIFY(later.createWallet(test.paths, QStringLiteral("secret")).ok());
+    QVERIFY(!test.unfinished());
+    QCOMPARE(QFileInfo(test.paths.storage).dir().entryList({ QStringLiteral("storage.json.unfinished-*") }).size(), 1);
+
+    // A refusal leaves nothing.
+    RestoreCase refused;
+    refused.modules.lez_core.mnemonic.clear();
+    QCOMPARE(refused.provider->createWallet(refused.paths, QStringLiteral("secret")).failure, WalletFailure::CreateFailed);
+    QVERIFY(!refused.unfinished());
+}
+
+// A second copy that started before the search there broke off.
+void LogosWalletProviderTest::unfinishedWalletIsNotOpened()
+{
+    RestoreCase test;
+    QVERIFY(test.write(test.paths.storage));
+    QVERIFY(test.write(unfinishedRestorePath(test.paths.storage)));
+    for (const QString& password : { QString(), QStringLiteral("secret") }) {
+        WalletPaths paths = test.paths;
+        paths.password = password;
+        QCOMPARE(walletFailureCode(test.provider->connect(paths).failure), QStringLiteral("restore_unfinished"));
+        std::optional<WalletFailure> said;
+        test.provider->connectAsync(paths, [&said](WalletSession session) { said = session.failure; });
+        QTRY_VERIFY(said.has_value());
+        QCOMPARE(walletFailureCode(*said), QStringLiteral("restore_unfinished"));
+    }
+    QCOMPARE(test.modules.lez_core.openCalls, 0);
+}
+
+void LogosWalletProviderTest::restoreThatCannotBeginLeavesNoTrace()
+{
+    RestoreCase test;
+    QVERIFY(test.write(test.paths.config, R"({"sequencer":{"sequencer_addr":""}})"));
+    QCOMPARE(test.run(), WalletFailure::CreateFailed);
+    QVERIFY(!test.unfinished());
+    LogosModules modules;
+    LogosWalletProvider other(&modules);
+    WalletFailure said = WalletFailure::None;
+    other.restoreWalletAsync(test.paths, QStringLiteral("secret"), PHRASE, [&said](WalletFailure value) { said = value; });
+    QTRY_COMPARE(said, WalletFailure::CreateFailed);
+}
+
 void LogosWalletProviderTest::restoreStartsAgain()
 {
     RestoreCase test;
@@ -1081,11 +1176,34 @@ void LogosWalletProviderTest::controllerRestoresWallet()
     QCOMPARE(controller.state().syncError, QStringLiteral("other_phrase"));
     QVERIFY(controller.state().walletExists);
     QVERIFY(controller.restoreWallet({}, PHRASE));
+    provider.depth = 10;
     provider.pendingRestore(WalletFailure::ReopenNeeded);
+    QCOMPARE(controller.state().syncError, QStringLiteral("reopen_needed:10"));
 
     QVERIFY(controller.state().walletExists);
     QVERIFY(!controller.state().isWalletOpen);
     QVERIFY(!controller.state().canSubmit());
+    settings.clear();
+}
+
+void LogosWalletProviderTest::controllerKeepsToTheWalletThatIsThere()
+{
+    const QString settingsApplication = QStringLiteral("WalletThereTest");
+    QSettings settings(QStringLiteral("Logos"), settingsApplication);
+    settings.clear();
+    FakeWalletProvider provider;
+    provider.createWalletResult.failure = WalletFailure::WalletExists;
+    WalletController controller(provider, settingsApplication);
+    QVERIFY(controller.createDefaultWallet(QStringLiteral("secret")).isEmpty());
+    QVERIFY(controller.state().walletExists);
+    QCOMPARE(controller.state().syncError, QStringLiteral("wallet_exists"));
+
+    provider.connectResult.failure = WalletFailure::Unfinished;
+    QVERIFY(controller.open(QStringLiteral("secret"), true));
+    QVERIFY(!controller.state().walletExists);
+    QVERIFY(!controller.state().isWalletOpen);
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("closed"));
+    QCOMPARE(controller.state().syncError, QStringLiteral("restore_unfinished"));
     settings.clear();
 }
 
@@ -1138,7 +1256,8 @@ void LogosWalletProviderTest::cancelsControllerCreationOnDestruction()
     QVERIFY(!controller);
     QVERIFY(mnemonic.isEmpty());
     QCOMPARE(modules.lez_core.createAsyncCalls, 1);
-    QCOMPARE(modules.lez_core.listCalls, 0);
+    // Once before, to see whether a wallet is open. Never for the new one.
+    QCOMPARE(modules.lez_core.listCalls, 1);
 }
 
 void LogosWalletProviderTest::cancelsCapabilityRetryOnDestruction()

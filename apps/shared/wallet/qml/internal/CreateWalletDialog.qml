@@ -64,14 +64,14 @@ LogosDialog {
     function explainRestore(code) {
         if (code.startsWith("phrase_word:"))
             return qsTr("Word %1 isn't a recovery word. Check its spelling.").arg(code.slice(12))
-        switch (code) {
+        switch (code.split(":")[0]) {
         case "phrase_length": return qsTr("A recovery phrase has 12, 15, 18, 21 or 24 words, with a space between them.")
         case "": return ""
-        case "restore_unfinished": return qsTr("The last restore didn't get to the end. Enter your phrase to start again.")
+        case "restore_unfinished": return qsTr("The last wallet here wasn't finished. Restore it from your phrase, or create a new one.")
         case "phrase_checksum":
         case "invalid_phrase": return qsTr("This isn't a valid recovery phrase. Check the words and their order.")
         case "wallet_exists": return qsTr("There is a wallet here already, so nothing was changed.")
-        case "restart_needed": return qsTr("A restore that didn't finish is still open. Quit Basecamp and open it again, then try once more.")
+        case "restart_needed": return qsTr("A wallet that wasn't finished is still open. Quit Basecamp and open it again, then try once more.")
         case "restore_running": return qsTr("Another app or another copy of Basecamp is restoring a wallet here. Wait until it is done.")
         case "reopen_needed": return qsTr("Quit Basecamp and open it again, then unlock the wallet with its new password. Until then it can't send or show anything, here or in other apps.")
         case "other_phrase": return qsTr("This is another phrase than the one of this wallet. Nothing was changed.")
@@ -85,13 +85,12 @@ LogosDialog {
         root.errorText = root.explainRestore(root.restoreError)
     }
     // Everything was found, and the wallet waits for the next start.
-    readonly property bool restored: root.restoreMode && root.restoreError === "reopen_needed"
+    readonly property bool restored: root.restoreMode && root.restoreError.startsWith("reopen_needed")
     onRestoreErrorChanged: {
         if (!root.opened || !root.restoreMode || root.restoreError === "")
             return
-        if (root.restoreError === "reopen_needed") {
-            if (root.deeper)
-                ++root.searches
+        if (root.restoreError.startsWith("reopen_needed")) {
+            root.depth = Number(root.restoreError.split(":")[1]) || 7
             root.deeper = false
             return
         }
@@ -102,8 +101,11 @@ LogosDialog {
     }
     // Somebody misses an account. A search ends when this many in a row were never used.
     property bool deeper: false
-    property int searches: 0
-    readonly property var unusedInARow: [32, 128, 512]
+    // How many layers the last search had, and the next one would have, as in LogosWalletProvider.
+    property int depth: 7
+    readonly property int deepest: 13
+    readonly property int nextDepth: Math.min(Math.max(root.depth + 2, 9), root.deepest)
+    function unusedInARow(layers) { return Number(Math.pow(2, layers - 2)).toLocaleString(Qt.locale("en_US"), "f", 0) }
     onRestoringChanged: {
         if (!root.restoring)
             return
@@ -154,11 +156,16 @@ LogosDialog {
         root.confirmError = ""
         root.mnemonic = ""
         root.deeper = false
-        root.searches = 0
+        root.depth = 7
         root.restoreMode = root.canRestore && root.restoreError === "restore_unfinished"
         root.errorText = root.restoreMode ? root.explainRestore(root.restoreError) : ""
     }
-    onClosed: root.forgetPhrase()
+    onClosed: {
+        root.forgetPhrase()
+        root.mnemonic = ""
+        passwordField.text = ""
+        confirmField.text = ""
+    }
     onOpened: passwordField.forceActiveFocus()
 
     body: ColumnLayout {
@@ -173,7 +180,7 @@ LogosDialog {
                 Layout.fillWidth: true
                 text: root.deeper
                     ? qsTr("Looks further, until %1 accounts in a row were never used. It reads the whole chain again and takes several times as long as the first search. If it is cut off, you start again from your phrase.")
-                        .arg(root.unusedInARow[root.searches + 1])
+                        .arg(root.unusedInARow(root.nextDepth))
                     : root.restoreMode
                     ? qsTr("Restoring downloads the whole chain. At the end of 2026 that was 1.5 GB and about 25 minutes on the public testnet, and it grows. The time left is shown after half a minute. If Basecamp is closed meanwhile, it starts over. The network node is asked about all public accounts of this phrase, also ones you'll only use later. For privacy, set up your own node first.")
                     : root.walletHome.length > 0
@@ -294,14 +301,14 @@ LogosDialog {
             Layout.fillWidth: true
             visible: root.restored && !root.restoring && !root.deeper
             text: qsTr("The search stopped where %1 accounts in a row were never used, for public and private accounts apart, or after 4,095 of each. An account after such a gap isn't found. Every valid phrase opens a wallet, so if yours seems empty after the restart, check the phrase.")
-                .arg(root.unusedInARow[root.searches])
+                .arg(root.unusedInARow(root.depth))
             color: Theme.palette.textSecondary
             wrapMode: Text.WordWrap
         }
         LogosButton {
             objectName: "walletSearchDeeperButton"
             Layout.fillWidth: true
-            visible: root.restored && !root.restoring && !root.deeper && root.searches + 1 < root.unusedInARow.length
+            visible: root.restored && !root.restoring && !root.deeper && root.depth < root.deepest
             text: qsTr("Search deeper")
             onClicked: root.deeper = true
         }
@@ -362,6 +369,14 @@ LogosDialog {
                 Layout.fillWidth: true
                 text: qsTr("Copy recovery phrase")
                 onClicked: root.copyRequested(root.mnemonic)
+            }
+
+            LogosText {
+                objectName: "walletCopyWarning"
+                Layout.fillWidth: true
+                text: qsTr("A copy stays on the clipboard, where other programs can read it, until you copy something else.")
+                color: Theme.palette.textSubtle
+                wrapMode: Text.WordWrap
             }
 
             LogosCheckbox {

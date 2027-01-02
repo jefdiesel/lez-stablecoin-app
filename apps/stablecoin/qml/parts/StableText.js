@@ -272,6 +272,7 @@ function explain(code, reason) {
         return qsTr("The chosen fee payer belongs to a position from private accounts. Paying from it would show that both are yours. Nothing was sent. Choose another fee payer in the wallet menu.")
     case "nothing_to_claim": return qsTr("Nothing is left to claim from this auction. Nothing was sent.")
     case "auction_running": return qsTr("This auction is still running. What is left can be claimed once its debt is covered. Nothing was sent.")
+    case "claim_payer_changed": return qsTr("Another account would pay the fee now than the one shown. Nothing was sent. Look at the new one, then claim again.")
     case "claim_changed": return qsTr("The auction isn't what was shown any more. Nothing was sent. Look at the new numbers, then claim again.")
     case "claim_refused":
         return qsTr("The program refused this claim, so nothing was sent.") + (clean(reason) ? " " + qsTr("Its words: %1").arg(clean(reason)) : "")

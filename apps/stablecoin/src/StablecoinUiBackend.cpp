@@ -164,6 +164,16 @@ QString savedWarningMargin()
     return isMargin(saved) ? saved : DEFAULT_MARGIN;
 }
 
+// An address can carry the name and password for the node. They are nothing to show or copy.
+QString withoutLogin(const QString& address)
+{
+    QUrl url(address);
+    if (url.userInfo().isEmpty())
+        return address;
+    url.setUserInfo({});
+    return url.toString();
+}
+
 // One spelling for a sequencer's address, so that a record is found again.
 QString networkName(const QString& address)
 {
@@ -429,10 +439,21 @@ WalletAccountModel* StablecoinUiBackend::accountModel() const
 
 QString StablecoinUiBackend::createAccountPublic()
 {
-    const QString made = m_walletController->createAccount(true);
-    if (!made.isEmpty())
-        agreePublicUse({ m_logos->lez_core.account_id_to_base58(made) });
-    return made;
+    // A wallet restored from its phrase can make an account again that it had before. That may have
+    // been the one of a private position, so only one that was never used counts as agreed to.
+    for (int tries = 0; tries < 64; ++tries) {
+        const QString made = m_walletController->createAccount(true);
+        if (made.isEmpty())
+            return {};
+        const QString id = m_logos->lez_core.account_id_to_base58(made);
+        const std::optional<bool> used = wasUsed(id);
+        if (used && *used)
+            continue;
+        if (used)
+            agreePublicUse({ id });
+        return made;
+    }
+    return {};
 }
 
 QString StablecoinUiBackend::createAccountPrivate()
@@ -465,7 +486,7 @@ QString StablecoinUiBackend::createNewDefault(QString password)
         settings().remove(RESTORING);
     syncWalletState();
     if (!mnemonic.isEmpty())
-        settings().remove(RESTORED + walletKey());
+        settings().remove(RESTORED + walletKey(m_walletController->state().storagePath));
     return mnemonic;
 }
 
@@ -489,7 +510,7 @@ QString StablecoinUiBackend::createNew(QString configPath, QString storagePath, 
         settings().remove(RESTORING);
     syncWalletState();
     if (!mnemonic.isEmpty())
-        settings().remove(RESTORED + walletKey());
+        settings().remove(RESTORED + walletKey(m_walletController->state().storagePath));
     return mnemonic;
 }
 
@@ -529,7 +550,7 @@ void StablecoinUiBackend::syncWalletState()
     setWalletHome(state.walletHome);
     setLastSyncedBlock(state.lastSyncedBlock);
     setCurrentBlockHeight(state.currentBlockHeight);
-    setSequencerAddr(state.sequencerAddress);
+    setSequencerAddr(withoutLogin(state.sequencerAddress));
     setSequencerReachable(state.sequencerReachable);
     m_feePayer = state.isWalletOpen ? feePayer() : QString();
     setFeePayerId(m_feePayer);
@@ -598,10 +619,10 @@ void StablecoinUiBackend::forgetAwaited()
 }
 
 // The file, whatever network or program it is used with.
-QString StablecoinUiBackend::walletKey() const
+QString StablecoinUiBackend::walletKey(const QString& storage)
 {
-    const QString file = QFileInfo(m_flowWallet).canonicalFilePath();
-    const QString wallet = file.isEmpty() ? QDir::cleanPath(m_flowWallet) : file;
+    const QString file = QFileInfo(storage).canonicalFilePath();
+    const QString wallet = file.isEmpty() ? QDir::cleanPath(storage) : file;
     return QString::fromLatin1(QCryptographicHash::hash(wallet.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
@@ -679,7 +700,7 @@ bool StablecoinUiBackend::readRecords()
     }
     // A wallet from its phrase brings accounts of which no note here says what they were.
     if (settings().value(RESTORING).toBool()) {
-        settings().setValue(RESTORED + walletKey(), true);
+        settings().setValue(RESTORED + walletKey(m_flowWallet), true);
         settings().remove(RESTORING);
     }
     const QVariantMap open = records.value(OperationRecords::OPEN).toMap();
@@ -1442,6 +1463,9 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
             return now;
         if (text(now, "collateral") != text(request, "collateralAmount") || text(now, "toId") != text(request, "toId"))
             return errorResult(QStringLiteral("claim_changed"));
+        // Everybody sees who pays, so it is the one that was shown or nobody.
+        if (const QString shown = request.take(QStringLiteral("payerId")).toString(); !shown.isEmpty() && shown != text(now, "payerId"))
+            return errorResult(QStringLiteral("claim_payer_changed"));
         // As for the private way: a quarter more is the same price.
         if (rose(text(now, "setAside"), text(agreedFee, "setAside"))
             || (now.contains(QStringLiteral("feeEach")) && text(agreedFee, "transactions") != QStringLiteral("2")))
@@ -1607,7 +1631,7 @@ void StablecoinUiBackend::keepApart()
 QVariantMap StablecoinUiBackend::publicUse(QVariantMap request)
 {
     request[QStringLiteral("positions")] = positions();
-    request[QStringLiteral("restored")] = settings().value(RESTORED + walletKey()).toBool();
+    request[QStringLiteral("restored")] = settings().value(RESTORED + walletKey(m_flowWallet)).toBool();
     return answered(m_logos->stablecoin_module.checkPublicUse(request));
 }
 
@@ -2111,13 +2135,14 @@ QVariantMap StablecoinUiBackend::previewClaim(QVariantMap request)
         return errorResult(why);
     if (const QString why = itself ? QString() : submitBlocker(); !why.isEmpty())
         return errorResult(why);
+    const QString payer = itself ? owner : feePayer();
     const QString to = itself ? owner : text(collateralHoldings().value(0).toMap(), "id");
     if (to.isEmpty())
         return errorResult(holdingsError().isEmpty() ? QStringLiteral("no_collateral_account") : QStringLiteral("holdings_unread"));
     logos::CallError error;
     QVariantMap found = answered(m_logos->liquidation_module.previewClaim(
         { { QStringLiteral("auctionId"), text(request, "auctionId") }, { QStringLiteral("toId"), to },
-          { QStringLiteral("feePayerId"), itself ? owner : feePayer() } }, &error, Timeout(SUBMIT_TIMEOUT_MILLISECONDS)));
+          { QStringLiteral("feePayerId"), payer } }, &error, Timeout(SUBMIT_TIMEOUT_MILLISECONDS)));
     if (!error.ok())
         return errorResult(error.code == "object_unavailable" ? QStringLiteral("liquidations_missing")
                                                               : QStringLiteral("account_read_failed"));
@@ -2149,6 +2174,7 @@ QVariantMap StablecoinUiBackend::previewClaim(QVariantMap request)
     result[QStringLiteral("estimatedFee")] = text(fee, "expected");
     result[QStringLiteral("setAside")] = text(fee, "maximum");
     result[QStringLiteral("ownAccount")] = itself;
+    result[QStringLiteral("payerId")] = payer;
     result[QStringLiteral("most")] = aQuarterMore(text(fee, "maximum"));
     return result;
 }

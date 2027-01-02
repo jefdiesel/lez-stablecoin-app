@@ -84,7 +84,7 @@ private:
     // Where records of sent transactions of this wallet, program and network are kept.
     // Empty while one of the three isn't known.
     QString recordKey() const;
-    QString walletKey() const;
+    static QString walletKey(const QString& storage);
     // Fills in `records`, or says why it can't: records_unread, records_denied or
     // records_damaged. If any part of the file is damaged it may be this wallet's.
     static QString savedRecords(const QString& key, QVariantMap& records);

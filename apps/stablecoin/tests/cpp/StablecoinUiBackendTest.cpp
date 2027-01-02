@@ -20,6 +20,7 @@
 #include <QJsonDocument>
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
 
 // The real backend, wallet controller and settings on a small fake chain. Every case is
@@ -158,6 +159,7 @@ struct App {
         const QVariantMap plan = backend->previewClaim(request);
         request[QStringLiteral("toId")] = request[QStringLiteral("userCollateralHoldingId")] = plan.value(QStringLiteral("toId"));
         request[QStringLiteral("collateralAmount")] = plan.value(QStringLiteral("collateral"));
+        request[QStringLiteral("payerId")] = plan.value(QStringLiteral("payerId"));
         request[QStringLiteral("agreedFee")] = plan;
         request[QStringLiteral("earlier")] = earlier();
         return request;
@@ -1170,6 +1172,26 @@ private slots:
         const QString other = app.backend->prepareOwner();
         QVERIFY(!other.isEmpty() && other != owner);
         QCOMPARE(app.backend->prepareOwner(), other);
+    }
+
+    // A wallet from its phrase makes an account again that it had before, perhaps for a private position.
+    void anAddedAccountWasNeverUsedOrIsAskedAbout()
+    {
+        App app(*logos);
+        const auto next = [](int more) { return QStringLiteral("fresh%1").arg(walletAccountsCreated + more); };
+        const QString old = next(1), fresh = next(2);
+        chain().nonces[old] = 3;
+        QVERIFY(app.backend->createAccountPublic().endsWith(fresh));
+        const auto agreed = [&](const QString& id) {
+            const auto opened = logos->stablecoin_module.book().read().opened;
+            return std::count(opened.begin(), opened.end(), id.toStdString()) > 0;
+        };
+        QVERIFY(agreed(fresh) && !agreed(old));
+        // Nobody can tell now: it is there, and the person is asked when it is used.
+        chain().sequencerDown = true;
+        const QString unknown = next(1);
+        QVERIFY(app.backend->createAccountPublic().endsWith(unknown));
+        QVERIFY(!agreed(unknown));
     }
 
     // Each start of the app used to leave an unused account behind, and a restore stops at a row of 32.
@@ -2607,6 +2629,10 @@ private slots:
         module.rows = { FakeLiquidationModule::auction(ME, 90) };
         App app(*logos);
         const QVariantMap request = app.claim(ME);
+        QCOMPARE(request.value(QStringLiteral("payerId")).toString(), app.backend->property("feePayerId").toString());
+        QVariantMap otherPayer = request;
+        otherPayer[QStringLiteral("payerId")] = QStringLiteral("another");
+        QCOMPARE(app.start(otherPayer), QStringLiteral("claim_payer_changed"));
         module.rows = { FakeLiquidationModule::auction(ME, 80) };
         QCOMPARE(app.start(request), QStringLiteral("claim_changed"));
         module.rows = { FakeLiquidationModule::auction(ME, 90) };

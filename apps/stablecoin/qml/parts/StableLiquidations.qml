@@ -108,7 +108,7 @@ ColumnLayout {
                 card.working = true
                 root.runtime.watch(root.backend.startOperation({ operation: "claim", ownerId: card.owner,
                     auctionId: T.clean(card.row.auctionId), toId: T.clean(card.plan.toId), userCollateralHoldingId: T.clean(card.plan.toId),
-                    collateralAmount: T.clean(card.plan.collateral), agreedFee: T.priceOf(card.plan), knownPublic: known,
+                    collateralAmount: T.clean(card.plan.collateral), payerId: T.clean(card.plan.payerId), agreedFee: T.priceOf(card.plan), knownPublic: known,
                     earlier: (root.backend.earlierTransactions || []).length }), function(result) {
                     if (result.status === "ok")
                         root.started()
@@ -189,6 +189,13 @@ ColumnLayout {
                     label: qsTr("Goes to")
                     value: card.plan ? T.shortId(card.plan.toId) : ""
                     full: card.plan ? T.clean(card.plan.toId) : ""
+                }
+                StableValue {
+                    objectName: "stableClaimPayer"
+                    visible: !card.funded && full !== ""
+                    label: qsTr("Fee paid by")
+                    value: card.plan ? T.shortId(card.plan.payerId) : ""
+                    full: card.plan ? T.clean(card.plan.payerId) : ""
                 }
                 StablePrivateSteps {
                     objectName: "stableClaimSteps"
