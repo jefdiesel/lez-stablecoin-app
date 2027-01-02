@@ -16,6 +16,8 @@ bool walletPayerUnread = false;
 bool walletMeFunded = false;
 // Accounts besides the two, as the wallet lists them: whether each is public.
 QMap<QString, bool> walletOthers;
+// What a restore ends with.
+WalletFailure walletRestoreEnd = WalletFailure::CapabilityUnavailable;
 // It has more than the payer.
 bool walletMeRich = false;
 
@@ -54,12 +56,13 @@ void LogosWalletProvider::connectAsync(const WalletPaths& paths, SessionCallback
     callback(connect(paths));
 }
 WalletCreation LogosWalletProvider::createWallet(const WalletPaths&, const QString&) { return {}; }
+bool LogosWalletProvider::confirmPhrase(const WalletPaths&) { return true; }
 unsigned LogosWalletProvider::searchedDepth() const { return 0; }
 
 void LogosWalletProvider::restoreWalletAsync(const WalletPaths&, const QString&, const QString&,
                                              RestoreCallback callback, ProgressCallback)
 {
-    callback(WalletFailure::CapabilityUnavailable);
+    callback(walletRestoreEnd);
 }
 WalletSnapshot LogosWalletProvider::snapshot(bool) { return opened(); }
 void LogosWalletProvider::snapshotAsync(bool, SnapshotCallback callback, ProgressCallback) { callback(opened()); }

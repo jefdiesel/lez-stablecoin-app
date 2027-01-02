@@ -54,6 +54,15 @@ Item {
                 return "alpha beta gamma"
             }
 
+            property int confirmCalls: 0
+            property bool confirmAnswer: true
+            function confirmRecoveryPhrase() {
+                confirmCalls++
+                if (confirmAnswer)
+                    syncError = ""
+                return confirmAnswer
+            }
+
             property string restoredPhrase: ""
             property string refuseRestore: ""
             function restoreWallet(_password, phrase) {
@@ -310,6 +319,21 @@ Item {
             tryCompare(dialog, "opened", false)
         }
 
+        function test_restoringForgetsThePasswords() {
+            const fixture = createControl({ walletExists: false }, [])
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            tryCompare(dialog, "opened", true)
+            mouseClick(findChild(dialog, "walletRestoreModeButton"))
+            findChild(dialog, "walletPhraseField").text = "some words"
+            findChild(dialog, "walletPasswordField").text = "secret"
+            findChild(dialog, "walletConfirmPasswordField").text = "secret"
+            mouseClick(findChild(dialog, "createWalletButton"))
+            compare(fixture.backend.syncStatus, "restoring")
+            compare(findChild(dialog, "walletPasswordField").text, "")
+            compare(findChild(dialog, "walletConfirmPasswordField").text, "")
+        }
+
         function test_closingForgetsThePhrase() {
             const fixture = createControl({ walletExists: false }, [])
             mouseClick(findChild(fixture.control, "walletConnectButton"))
@@ -392,8 +416,62 @@ Item {
             verify(!continueButton.enabled)
             mouseClick(acknowledgement)
             verify(continueButton.enabled)
+            compare(fixture.backend.confirmCalls, 0)
             mouseClick(continueButton)
             tryCompare(dialog, "opened", false)
+            compare(fixture.backend.confirmCalls, 1)
+            compare(fixture.backend.openCalls, 0)
+        }
+
+        // Basecamp ended while the phrase was on the screen.
+        function test_unconfirmedPhraseIsSaidBeforeOpening() {
+            const fixture = createControl({ walletExists: true, syncError: "phrase_unconfirmed" }, [])
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            tryCompare(dialog, "opened", true)
+            compare(fixture.backend.openCalls, 0)
+            verify(findChild(dialog, "walletUnconfirmedText").visible)
+            verify(!findChild(dialog, "walletPasswordField").visible)
+            verify(!findChild(dialog, "createWalletButton").visible)
+            const open = findChild(dialog, "walletOpenUnconfirmedButton")
+            // Another copy of Basecamp is showing it right now.
+            fixture.backend.confirmAnswer = false
+            mouseClick(open)
+            verify(findChild(dialog, "walletUnconfirmedError").shown)
+            compare(fixture.backend.openCalls, 0)
+            fixture.backend.confirmAnswer = true
+            mouseClick(open)
+            tryCompare(dialog, "opened", false)
+            compare(fixture.backend.confirmCalls, 2)
+            compare(fixture.backend.openCalls, 1)
+        }
+
+        function test_unconfirmedWalletCanBeReplaced() {
+            const fixture = createControl({ walletExists: true, syncError: "phrase_unconfirmed" }, [])
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            tryCompare(dialog, "opened", true)
+            // It can lie below the edge of this small window.
+            findChild(dialog, "walletReplaceButton").clicked()
+            tryCompare(findChild(dialog, "createWalletButton"), "visible", true)
+            findChild(dialog, "walletPasswordField").text = "secret"
+            findChild(dialog, "walletConfirmPasswordField").text = "secret"
+            mouseClick(findChild(dialog, "createWalletButton"))
+            compare(fixture.backend.createCalls, 1)
+            compare(fixture.backend.confirmCalls, 0)
+            compare(dialog.mnemonic, "alpha beta gamma")
+        }
+
+        function test_unsavedWalletSaysSoBesideItsPhrase() {
+            const fixture = createControl({ walletExists: false }, [])
+            const dialog = findChild(fixture.control, "createWalletDialog")
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            tryCompare(dialog, "opened", true)
+            fixture.backend.syncError = "save_failed"
+            dialog.mnemonic = "alpha beta gamma"
+            const status = findChild(dialog, "walletSyncStatus")
+            verify(status.shown)
+            verify(status.text.indexOf("could not be saved") >= 0)
         }
 
         function test_displaysAndCancelsSync() {

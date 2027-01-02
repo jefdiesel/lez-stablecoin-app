@@ -398,6 +398,8 @@ WalletSession LogosWalletProvider::connect(const WalletPaths& paths)
         return failedSession(WalletFailure::CapabilityUnavailable);
     if (QFileInfo::exists(unfinishedRestorePath(paths.storage)))
         return failedSession(WalletFailure::Unfinished);
+    if (phraseIsUnconfirmed(paths.storage))
+        return failedSession(WalletFailure::PhraseUnconfirmed);
 
     WalletSession session;
     if (!paths.requirePasswordCheck && paths.password.isEmpty() && sharedWalletIsOpen()) {
@@ -505,6 +507,8 @@ void LogosWalletProvider::openAfterCapabilityAsync(
     // Each time, not only when the app starts: another copy can be searching for its accounts now.
     if (QFileInfo::exists(unfinishedRestorePath(paths.storage)))
         return (*finishOpen)(false, WalletFailure::Unfinished);
+    if (phraseIsUnconfirmed(paths.storage))
+        return (*finishOpen)(false, WalletFailure::PhraseUnconfirmed);
 
     const auto openStored = [this, alive, generation, paths, finishOpen]() {
         if (!alive || generation != m_generation)
@@ -573,16 +577,19 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
         return failedCreation(WalletFailure::CreateFailed);
     }
     const QString unfinished = unfinishedRestorePath(paths.storage);
-    // One at a time here, whatever it makes the wallet from.
-    const bool held = m_impl->restoreLock != nullptr;
+    const QString unconfirmed = unconfirmedPhrasePath(paths.storage);
+    // One at a time here, whatever it makes the wallet from. Held for as long as the wallet module
+    // may have one open that isn't whole, or whose phrase is on the screen: another copy of
+    // Basecamp would write over its file.
+    bool mayBeOpen = m_impl->restoreLock != nullptr;
     if (!m_impl->lockRestore(paths.storage))
         return failedCreation(WalletFailure::RestoreRunning);
-    auto release = qScopeGuard([this, held, alive = QPointer<QObject>(m_impl->callbackContext.get())] {
-        if (alive && !held)
+    const auto release = qScopeGuard([this, &mayBeOpen, alive = QPointer<QObject>(m_impl->callbackContext.get())] {
+        if (alive && !mayBeOpen)
             m_impl->restoreLock.reset();
     });
-    if (QFileInfo::exists(unfinished)) {
-        release.dismiss();
+    if (QFileInfo::exists(unfinished) || (paths.replaceUnconfirmed && phraseIsUnconfirmed(paths.storage))) {
+        mayBeOpen = true;
         // No answer: the wallet module is busy, and a search is what keeps it busy for long.
         if (!walletAnswers())
             return failedCreation(WalletFailure::RestoreRunning);
@@ -590,6 +597,7 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
         // that was found would pass for a whole one.
         if (sharedWalletIsOpen())
             return failedCreation(WalletFailure::RestartNeeded);
+        mayBeOpen = false;
         if (!setAsideUnfinishedRestore(paths.storage))
             return failedCreation(WalletFailure::CreateFailed);
     } else if (QFileInfo::exists(paths.storage) || sharedWalletIsOpen()) {
@@ -599,10 +607,14 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     }
     if (!QFileInfo::exists(paths.config))
         limitBlocksPerRequest(paths.config);
-    // Until its phrase is here to be shown. A wallet that gets done without it isn't opened by any app.
-    QFile mark(unfinished);
-    if (!mark.open(QIODevice::WriteOnly))
+    // One until it is whole and its phrase is here to be shown: no app opens such a wallet. The
+    // other until somebody says that they have the phrase.
+    QFile mark(unfinished), note(unconfirmed);
+    if (!note.open(QIODevice::WriteOnly) || !mark.open(QIODevice::WriteOnly)) {
+        note.remove();
         return failedCreation(WalletFailure::CreateFailed);
+    }
+    note.close();
     mark.close();
 
     struct CreationState {
@@ -632,28 +644,43 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     WalletCreation creation;
     creation.mnemonic = std::move(state->mnemonic);
     if (creation.mnemonic.isEmpty()) {
-        // No answer in time isn't a refusal: it may still be made, or is made and open.
-        if (since.hasExpired(WALLET_CREATE_TIMEOUT_MS) || QFileInfo::exists(paths.storage) || sharedWalletIsOpen())
+        // No answer isn't a refusal, in time or before it: it may still be made, or is made and open.
+        if (since.hasExpired(WALLET_CREATE_TIMEOUT_MS) || QFileInfo::exists(paths.storage) || !walletAnswers()
+            || sharedWalletIsOpen()) {
+            mayBeOpen = true;
             return failedCreation(WalletFailure::RestartNeeded);
+        }
+        mayBeOpen = false;
         QFile::remove(unfinished);
+        QFile::remove(unconfirmed);
         return failedCreation(WalletFailure::CreateFailed);
     }
+    // Until somebody says that they have the phrase.
+    mayBeOpen = true;
 
     m_connected = true;
-    // Not before there is a whole wallet in its place.
-    if (QFileInfo::exists(unfinished) && !QFile::remove(unfinished)) {
-        creation.failure = WalletFailure::SaveFailed;
-        creation.snapshot.failure = creation.failure;
-        return creation;
-    }
-    m_impl->restoreLock.reset();
-    if (!save()) {
+    // Only this writes the wallet's file. The mark goes once there is a whole one.
+    if (!save() || !QFile::remove(unfinished)) {
         creation.failure = WalletFailure::SaveFailed;
         creation.snapshot.failure = creation.failure;
         return creation;
     }
 
     return creation;
+}
+
+bool LogosWalletProvider::confirmPhrase(const WalletPaths& paths)
+{
+    const QString note = unconfirmedPhrasePath(paths.storage);
+    const bool held = m_impl->restoreLock != nullptr;
+    // Held by another copy: there the phrase is on the screen, or a wallet is being made.
+    if (!m_impl->lockRestore(paths.storage))
+        return false;
+    const bool gone = !QFile::exists(note) || QFile::remove(note);
+    // One that couldn't be saved is open and stays unfinished.
+    if (!held || (gone && !QFileInfo::exists(unfinishedRestorePath(paths.storage))))
+        m_impl->restoreLock.reset();
+    return gone;
 }
 
 void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QString& password,
@@ -738,7 +765,7 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
                     return (*keep)(qMax(depth + 1, RESTORE_SECOND_DEPTH));
                 if (!save() || !QFile::remove(marker))
                     return (*finish)(WalletFailure::SaveFailed);
-                m_impl->restorePassword.clear();
+                wipe(m_impl->restorePassword);
                 m_impl->restoreLock.reset();
                 m_impl->foundDepth = depth;
                 m_impl->foundSalt = QUuid::createUuid().toRfc4122();
@@ -801,6 +828,8 @@ void LogosWalletProvider::restoreWalletAsync(const WalletPaths& paths, const QSt
         return (*finish)(WalletFailure::CreateFailed);
     }
     mark.close();
+    // Whoever restores has the phrase.
+    QFile::remove(unconfirmedPhrasePath(paths.storage));
 
     // The wallet can only restore into one that is open. The phrase of this one is never used.
     m_impl->logos->lez_core.create_newAsync(

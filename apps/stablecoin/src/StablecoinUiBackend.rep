@@ -40,6 +40,9 @@ class StablecoinUiBackend
     SLOT(void refreshBalances())
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
     SLOT(QString createNewDefault(QString password))
+    // The person has the phrase that createNewDefault() gave, or opens that wallet without it. Until
+    // then the wallet isn't opened at a start, and syncError is "phrase_unconfirmed".
+    SLOT(bool confirmRecoveryPhrase())
     SLOT(bool restoreWallet(QString password, QString mnemonic))
     SLOT(QString createNew(QString configPath, QString storagePath, QString password))
     SLOT(bool openExisting())

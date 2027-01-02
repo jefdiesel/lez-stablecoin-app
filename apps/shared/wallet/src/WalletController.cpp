@@ -61,6 +61,10 @@ WalletController::WalletController(WalletProvider& wallet,
     m_state.walletExists = !unfinished && QFileInfo::exists(defaultStoragePath());
     if (unfinished)
         m_state.syncError = QStringLiteral("restore_unfinished");
+    else if (phraseIsUnconfirmed(defaultStoragePath())) {
+        m_unconfirmed = true;
+        m_state.syncError = walletFailureCode(WalletFailure::PhraseUnconfirmed);
+    }
 
     m_reachabilityTimer->setObjectName(QStringLiteral("walletReachabilityTimer"));
     m_reachabilityTimer->setInterval(10000);
@@ -111,7 +115,7 @@ void WalletController::openOnStartup()
 
     const QString config = defaultConfigPath();
     const QString storage = defaultStoragePath();
-    if (QFileInfo::exists(unfinishedRestorePath(storage)))
+    if (QFileInfo::exists(unfinishedRestorePath(storage)) || phraseIsUnconfirmed(storage))
         return;
     beginOpen(config, storage, {}, true);
 }
@@ -151,7 +155,8 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
         [this, generation, config, storage, onStartup](WalletSession session) {
             if (generation != m_operationGeneration)
                 return;
-            if (session.failure == WalletFailure::ReopenNeeded) {
+            m_unconfirmed = session.failure == WalletFailure::PhraseUnconfirmed;
+            if (session.failure == WalletFailure::ReopenNeeded || m_unconfirmed) {
                 m_state.isWalletOpen = false;
                 m_state.initialSync = false;
                 m_state.syncStatus = QStringLiteral("closed");
@@ -215,7 +220,7 @@ QString WalletController::createWallet(const QString& configPath,
     const QString config = toLocalPath(configPath);
     const QString storage = toLocalPath(storagePath);
     const QPointer<WalletController> alive(this);
-    const WalletCreation creation = m_wallet.createWallet({ config, storage }, password);
+    const WalletCreation creation = m_wallet.createWallet({ config, storage, {}, false, m_unconfirmed }, password);
     if (!alive)
         return {};
     if (creation.mnemonic.isEmpty()) {
@@ -234,17 +239,40 @@ QString WalletController::createWallet(const QString& configPath,
 
     m_state.configPath = config;
     m_state.storagePath = storage;
-    m_state.walletExists = true;
+    m_unconfirmed = false;
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, false);
     if (!creation.ok()) {
         qWarning() << "WalletController: wallet creation failed"
                    << walletFailureCode(creation.failure);
+        // The phrase is all there is of it then, and the page says so beside it.
+        m_state.walletExists = !QFileInfo::exists(unfinishedRestorePath(storage));
+        m_state.syncStatus = QStringLiteral("closed");
+        m_state.syncError = walletFailureCode(creation.failure);
         emit stateChanged();
         return creation.mnemonic;
     }
+    m_state.walletExists = true;
 
     syncNewWallet();
     return creation.mnemonic;
+}
+
+bool WalletController::confirmPhrase()
+{
+    const QString config = m_state.configPath.isEmpty() ? defaultConfigPath() : m_state.configPath;
+    const QString storage = m_state.storagePath.isEmpty() ? defaultStoragePath() : m_state.storagePath;
+    const bool gone = m_wallet.confirmPhrase({ config, storage });
+    const QString said = walletFailureCode(WalletFailure::PhraseUnconfirmed);
+    const QString busy = walletFailureCode(WalletFailure::RestoreRunning);
+    if (gone && (m_unconfirmed || m_state.syncError == said)) {
+        m_unconfirmed = false;
+        m_state.syncError.clear();
+        emit stateChanged();
+    } else if (!gone && !m_state.isWalletOpen && m_state.syncError != busy) {
+        m_state.syncError = busy;
+        emit stateChanged();
+    }
+    return gone;
 }
 
 void WalletController::syncNewWallet()
@@ -318,6 +346,9 @@ bool WalletController::restoreWallet(const QString& password, const QString& mne
                     // Half a wallet isn't one.
                     if (QFileInfo::exists(unfinishedRestorePath(storage)))
                         m_state.walletExists = false;
+                    // So that connecting asks for its password.
+                    else if (failure == WalletFailure::WalletExists)
+                        m_state.walletExists = true;
                 }
                 if (failure == WalletFailure::ReopenNeeded) {
                     m_state.configPath = config;

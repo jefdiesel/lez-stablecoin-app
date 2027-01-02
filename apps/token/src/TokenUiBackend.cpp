@@ -58,6 +58,13 @@ QString TokenUiBackend::getBalance(QString accountIdHex, bool isPublic)
     return m_walletController->balance(accountIdHex, isPublic);
 }
 
+bool TokenUiBackend::confirmRecoveryPhrase()
+{
+    const bool confirmed = m_walletController->confirmPhrase();
+    syncWalletState();
+    return confirmed;
+}
+
 QString TokenUiBackend::createNewDefault(QString password)
 {
     const QPointer<TokenUiBackend> guard(this);

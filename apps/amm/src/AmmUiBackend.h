@@ -55,6 +55,7 @@ public slots:
     // Return the new wallet's BIP39 mnemonic (empty string on failure) so the
     // UI can force a one-time seed-phrase backup step.
     QString createNewDefault(QString password) override;
+    bool confirmRecoveryPhrase() override;
     QString createNew(QString configPath, QString storagePath, QString password) override;
     bool openExisting() override;
     bool openExistingWithPassword(QString password) override;

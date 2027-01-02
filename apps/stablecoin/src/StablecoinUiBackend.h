@@ -49,6 +49,7 @@ public slots:
     void refreshBalances() override;
     QString getBalance(QString accountIdHex, bool isPublic) override;
     QString createNewDefault(QString password) override;
+    bool confirmRecoveryPhrase() override;
     bool restoreWallet(QString password, QString mnemonic) override;
     QString createNew(QString configPath, QString storagePath, QString password) override;
     bool openExisting() override;
@@ -85,6 +86,9 @@ private:
     // Empty while one of the three isn't known.
     QString recordKey() const;
     static QString walletKey(const QString& storage);
+    // The note of a running restore, until it is known whether it made a wallet.
+    QString m_restoreMark;
+    void dropRestoreMark();
     // Fills in `records`, or says why it can't: records_unread, records_denied or
     // records_damaged. If any part of the file is damaged it may be this wallet's.
     static QString savedRecords(const QString& key, QVariantMap& records);

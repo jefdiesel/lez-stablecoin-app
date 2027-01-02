@@ -167,7 +167,7 @@ QString savedWarningMargin()
 // An address can carry the name and password for the node. They are nothing to show or copy.
 QString withoutLogin(const QString& address)
 {
-    QUrl url(address);
+    QUrl url(address.trimmed());
     if (url.userInfo().isEmpty())
         return address;
     url.setUserInfo({});
@@ -307,8 +307,6 @@ constexpr int FEW_BLOCKS = 300;
 constexpr qsizetype OWN_AUCTIONS_AT_ONCE = 200;
 // By wallet: it came from its phrase, so there are accounts of which nothing says what they were.
 const QString RESTORED = QStringLiteral("restored/");
-// Set from the start of a restore until the wallet it made is open.
-const QString RESTORING = QStringLiteral("restoring");
 
 // The most that rose() still lets through, for what is shown.
 QString aQuarterMore(const QString& amount)
@@ -476,14 +474,19 @@ QString StablecoinUiBackend::getBalance(QString accountIdHex, bool isPublic)
     return m_walletController->balance(accountIdHex, isPublic);
 }
 
+bool StablecoinUiBackend::confirmRecoveryPhrase()
+{
+    const bool confirmed = m_walletController->confirmPhrase();
+    syncWalletState();
+    return confirmed;
+}
+
 QString StablecoinUiBackend::createNewDefault(QString password)
 {
     const QPointer<StablecoinUiBackend> guard(this);
     const QString mnemonic = m_walletController->createDefaultWallet(password);
     if (!guard)
         return {};
-    if (!mnemonic.isEmpty())
-        settings().remove(RESTORING);
     syncWalletState();
     if (!mnemonic.isEmpty())
         settings().remove(RESTORED + walletKey(m_walletController->state().storagePath));
@@ -492,10 +495,19 @@ QString StablecoinUiBackend::createNewDefault(QString password)
 
 bool StablecoinUiBackend::restoreWallet(QString password, QString mnemonic)
 {
+    const QString storage = m_walletController->defaultStoragePath();
+    // A folder that isn't there yet has no one spelling.
+    QDir().mkpath(QFileInfo(storage).absolutePath());
+    const QString mark = RESTORED + walletKey(storage);
+    // Noted before it starts and for this wallet only, so that no end of the app can lose it. The
+    // note goes again if there was a whole wallet here already, which a restore never touches.
+    const bool before = settings().value(mark).toBool();
+    settings().setValue(mark, true);
+    m_restoreMark = before ? QString() : mark;
     const bool started = m_walletController->restoreWallet(password, mnemonic);
     wipe(mnemonic);
-    if (started)
-        settings().setValue(RESTORING, true);
+    if (!started)
+        dropRestoreMark();
     return started;
 }
 
@@ -506,8 +518,6 @@ QString StablecoinUiBackend::createNew(QString configPath, QString storagePath, 
         configPath, storagePath, password);
     if (!guard)
         return {};
-    if (!mnemonic.isEmpty())
-        settings().remove(RESTORING);
     syncWalletState();
     if (!mnemonic.isEmpty())
         settings().remove(RESTORED + walletKey(m_walletController->state().storagePath));
@@ -540,9 +550,24 @@ void StablecoinUiBackend::disconnectWallet()
     syncWalletState();
 }
 
+void StablecoinUiBackend::dropRestoreMark()
+{
+    if (!m_restoreMark.isEmpty())
+        settings().remove(m_restoreMark);
+    m_restoreMark.clear();
+}
+
 void StablecoinUiBackend::syncWalletState()
 {
     const WalletUiState& state = m_walletController->state();
+    // It ended. What it found, or half of it, keeps the note.
+    if (!m_restoreMark.isEmpty() && state.syncStatus != QStringLiteral("restoring")) {
+        if (state.syncError.startsWith(QStringLiteral("reopen_needed"))
+            || QFileInfo::exists(unfinishedRestorePath(m_walletController->defaultStoragePath())))
+            m_restoreMark.clear();
+        else
+            dropRestoreMark();
+    }
     setIsWalletOpen(state.isWalletOpen);
     setWalletExists(state.walletExists);
     setConfigPath(state.configPath);
@@ -622,7 +647,10 @@ void StablecoinUiBackend::forgetAwaited()
 QString StablecoinUiBackend::walletKey(const QString& storage)
 {
     const QString file = QFileInfo(storage).canonicalFilePath();
-    const QString wallet = file.isEmpty() ? QDir::cleanPath(storage) : file;
+    // The same before the wallet is made as after it.
+    const QString folder = QFileInfo(QFileInfo(storage).absolutePath()).canonicalFilePath();
+    const QString wallet = !file.isEmpty() ? file : folder.isEmpty() ? QDir::cleanPath(storage)
+        : folder + QLatin1Char('/') + QFileInfo(storage).fileName();
     return QString::fromLatin1(QCryptographicHash::hash(wallet.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
@@ -697,11 +725,6 @@ bool StablecoinUiBackend::readRecords()
     if (!problem.isEmpty()) {
         m_recordsTimer.start();
         return false;
-    }
-    // A wallet from its phrase brings accounts of which no note here says what they were.
-    if (settings().value(RESTORING).toBool()) {
-        settings().setValue(RESTORED + walletKey(m_flowWallet), true);
-        settings().remove(RESTORING);
     }
     const QVariantMap open = records.value(OperationRecords::OPEN).toMap();
     if (!open.isEmpty() && !m_flow->isRunning() && !m_flow->isUnknown())
@@ -1464,7 +1487,7 @@ QVariantMap StablecoinUiBackend::startOperation(QVariantMap request)
         if (text(now, "collateral") != text(request, "collateralAmount") || text(now, "toId") != text(request, "toId"))
             return errorResult(QStringLiteral("claim_changed"));
         // Everybody sees who pays, so it is the one that was shown or nobody.
-        if (const QString shown = request.take(QStringLiteral("payerId")).toString(); !shown.isEmpty() && shown != text(now, "payerId"))
+        if (request.take(QStringLiteral("payerId")).toString() != text(now, "payerId"))
             return errorResult(QStringLiteral("claim_payer_changed"));
         // As for the private way: a quarter more is the same price.
         if (rose(text(now, "setAside"), text(agreedFee, "setAside"))

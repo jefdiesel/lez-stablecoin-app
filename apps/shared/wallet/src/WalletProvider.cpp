@@ -48,6 +48,8 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("other_phrase");
     case WalletFailure::Unfinished:
         return QStringLiteral("restore_unfinished");
+    case WalletFailure::PhraseUnconfirmed:
+        return QStringLiteral("phrase_unconfirmed");
     }
     return QStringLiteral("wallet_unavailable");
 }
@@ -60,6 +62,16 @@ QString unfinishedRestorePath(const QString& storage)
 QString restoreLockPath(const QString& storage)
 {
     return storage + QStringLiteral(".restore-lock");
+}
+
+QString unconfirmedPhrasePath(const QString& storage)
+{
+    return storage + QStringLiteral(".phrase-unconfirmed");
+}
+
+bool phraseIsUnconfirmed(const QString& storage)
+{
+    return QFile::exists(unconfirmedPhrasePath(storage)) && QFile::exists(storage);
 }
 
 QString restoreSettingsPath(const QString& storage)

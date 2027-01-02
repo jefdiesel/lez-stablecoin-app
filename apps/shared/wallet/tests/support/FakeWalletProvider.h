@@ -59,6 +59,13 @@ public:
         return createWalletResult;
     }
 
+    bool confirmResult = true;
+    bool confirmPhrase(const WalletPaths& paths) override
+    {
+        lastPaths = paths;
+        return confirmResult;
+    }
+
     unsigned depth = 0;
     unsigned searchedDepth() const override { return depth; }
     QString restoredPhrase;

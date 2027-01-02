@@ -40,6 +40,10 @@ LogosDialog {
     signal restoreRequested(string password, string phrase)
     signal copyRequested(string text)
     signal cancelSyncRequested()
+    // The phrase is written down, or the wallet is opened without it.
+    signal phraseConfirmed()
+    // Nobody confirmed the phrase of the wallet here, as when Basecamp ended while it was shown.
+    property bool unconfirmed: false
 
     function tryCreate() {
         root.errorText = ""
@@ -67,12 +71,14 @@ LogosDialog {
         switch (code.split(":")[0]) {
         case "phrase_length": return qsTr("A recovery phrase has 12, 15, 18, 21 or 24 words, with a space between them.")
         case "": return ""
+        case "save_failed": return qsTr("The wallet could not be saved on this computer. These words are all there is of it: write them down. Then make room on the disk, start Basecamp again and restore the wallet from them.")
+        case "phrase_unconfirmed": return qsTr("Nobody confirmed that the recovery phrase of this wallet was written down, and it can't be shown again. Without it, everything in this wallet is lost if this computer breaks.")
         case "restore_unfinished": return qsTr("The last wallet here wasn't finished. Restore it from your phrase, or create a new one.")
         case "phrase_checksum":
         case "invalid_phrase": return qsTr("This isn't a valid recovery phrase. Check the words and their order.")
         case "wallet_exists": return qsTr("There is a wallet here already, so nothing was changed.")
         case "restart_needed": return qsTr("A wallet that wasn't finished is still open. Quit Basecamp and open it again, then try once more.")
-        case "restore_running": return qsTr("Another app or another copy of Basecamp is restoring a wallet here. Wait until it is done.")
+        case "restore_running": return qsTr("Another app or another copy of Basecamp is making or restoring a wallet here. Wait until it is done.")
         case "reopen_needed": return qsTr("Quit Basecamp and open it again, then unlock the wallet with its new password. Until then it can't send or show anything, here or in other apps.")
         case "other_phrase": return qsTr("This is another phrase than the one of this wallet. Nothing was changed.")
         case "restore_failed": return qsTr("The search for your accounts stopped. Nothing is lost: check your connection and start again.")
@@ -110,6 +116,8 @@ LogosDialog {
         if (!root.restoring)
             return
         root.forgetPhrase()
+        passwordField.text = ""
+        confirmField.text = ""
         root.firstBlock = -1
         root.timeLeft = ""
     }
@@ -139,6 +147,7 @@ LogosDialog {
 
     parent: Overlay.overlay
     title: root.showingPhrase ? qsTr("Back up recovery phrase")
+         : root.unconfirmed ? qsTr("Recovery phrase not confirmed")
          : root.restoreMode ? qsTr("Restore wallet") : qsTr("Create wallet")
     preferredWidth: 420
     fullPage: true
@@ -157,6 +166,7 @@ LogosDialog {
         root.mnemonic = ""
         root.deeper = false
         root.depth = 7
+        root.unconfirmed = root.restoreError === "phrase_unconfirmed"
         root.restoreMode = root.canRestore && root.restoreError === "restore_unfinished"
         root.errorText = root.restoreMode ? root.explainRestore(root.restoreError) : ""
     }
@@ -174,7 +184,7 @@ LogosDialog {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Theme.spacing.large
-            visible: !root.showingPhrase && !root.restoring && (!root.restored || root.deeper)
+            visible: !root.unconfirmed && !root.showingPhrase && !root.restoring && (!root.restored || root.deeper)
 
             LogosText {
                 Layout.fillWidth: true
@@ -276,6 +286,42 @@ LogosDialog {
             }
         }
 
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing.large
+            visible: root.unconfirmed
+
+            LogosText {
+                objectName: "walletUnconfirmedText"
+                Layout.fillWidth: true
+                text: root.explainRestore("phrase_unconfirmed")
+                wrapMode: Text.WordWrap
+            }
+            LogosText {
+                Layout.fillWidth: true
+                text: qsTr("If you have the words, open it. If you don't, create a new wallet: this one stays in the same folder under another name. Is there something in it already? Then open it and send that to a wallet whose words you have.")
+                color: Theme.palette.textSecondary
+                wrapMode: Text.WordWrap
+            }
+            LogosNotice {
+                objectName: "walletUnconfirmedError"
+                Layout.fillWidth: true
+                shown: root.errorText.length > 0
+                severity: LogosNotice.Error
+                message: root.errorText
+            }
+            LogosButton {
+                objectName: "walletReplaceButton"
+                Layout.fillWidth: true
+                text: qsTr("Create a new wallet")
+                onClicked: {
+                    root.errorText = ""
+                    root.unconfirmed = false
+                    passwordField.forceActiveFocus()
+                }
+            }
+        }
+
         LogosNotice {
             objectName: "walletRestoring"
             Layout.fillWidth: true
@@ -347,7 +393,8 @@ LogosDialog {
                 severity: root.syncError.length > 0 ? LogosNotice.Error : LogosNotice.Info
                 // The status as text, for the tests.
                 readonly property string text: message
-                message: root.syncError.length > 0
+                message: root.syncError === "save_failed" ? root.explainRestore(root.syncError)
+                    : root.syncError.length > 0
                     ? qsTr("Synchronization failed: %1").arg(root.syncError)
                     : root.syncProgressKnown && root.syncTargetBlock > 0
                         ? qsTr("Synchronizing wallet: %1 / %2 (%3 blocks left)")
@@ -407,7 +454,7 @@ LogosDialog {
         LogosButton {
             id: createButton
             objectName: "createWalletButton"
-            visible: !root.showingPhrase && (!root.restored || root.deeper)
+            visible: !root.unconfirmed && !root.showingPhrase && (!root.restored || root.deeper)
             variant: LogosButton.Variant.Primary
             text: root.restoring ? qsTr("Restoring...") : root.busy ? qsTr("Creating...")
                 : root.deeper ? qsTr("Search deeper") : root.restoreMode ? qsTr("Restore wallet") : qsTr("Create wallet")
@@ -420,7 +467,18 @@ LogosDialog {
             variant: LogosButton.Variant.Primary
             text: qsTr("Continue")
             enabled: acknowledgement.checked
-            onClicked: root.close()
+            onClicked: {
+                root.phraseConfirmed()
+                root.close()
+            }
+        },
+        LogosButton {
+            objectName: "walletOpenUnconfirmedButton"
+            visible: root.unconfirmed
+            variant: LogosButton.Variant.Primary
+            text: qsTr("Open this wallet")
+            enabled: !root.busy
+            onClicked: root.phraseConfirmed()
         }
     ]
 }

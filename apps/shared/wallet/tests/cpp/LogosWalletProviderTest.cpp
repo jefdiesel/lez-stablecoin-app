@@ -99,6 +99,10 @@ private slots:
     void createNeverReplacesWallet();
     void walletWhosePhraseWasNeverShownIsNotOpened();
     void unfinishedWalletIsNotOpened();
+    void walletWhosePhraseNobodyConfirmedSaysSo();
+    void walletThatCannotBeSavedStaysUnfinished();
+    void noAnswerWhileMakingAWalletIsNoRefusal();
+    void controllerAsksAboutAnUnconfirmedPhrase();
     void restoreThatCannotBeginLeavesNoTrace();
     void restoreStartsAgain();
     void limitsBlocksPerRequest();
@@ -432,6 +436,7 @@ void LogosWalletProviderTest::createsAndPersistsWallet()
     QCOMPARE(modules.lez_core.createdPassword, QStringLiteral("secret"));
     QVERIFY(modules.lez_core.saveCalls >= 1);
 
+    QVERIFY(provider.confirmPhrase(paths));
     LogosModules rejectedModules;
     rejectedModules.lez_core.mnemonic.clear();
     LogosWalletProvider rejectedProvider(&rejectedModules);
@@ -970,7 +975,9 @@ void LogosWalletProviderTest::createNeverReplacesWallet()
     lock.unlock();
     QVERIFY(busy.provider->createWallet(busy.paths, QStringLiteral("secret")).ok());
     QVERIFY(!busy.unfinished());
-    // And nothing stays locked.
+    // And once its phrase is confirmed nothing stays locked.
+    QVERIFY(!lock.tryLock(0));
+    QVERIFY(busy.provider->confirmPhrase(busy.paths));
     QVERIFY(lock.tryLock(0));
 }
 
@@ -997,6 +1004,161 @@ void LogosWalletProviderTest::walletWhosePhraseWasNeverShownIsNotOpened()
     refused.modules.lez_core.mnemonic.clear();
     QCOMPARE(refused.provider->createWallet(refused.paths, QStringLiteral("secret")).failure, WalletFailure::CreateFailed);
     QVERIFY(!refused.unfinished());
+}
+
+// Basecamp ended, or was ended, with the phrase on the screen.
+void LogosWalletProviderTest::walletWhosePhraseNobodyConfirmedSaysSo()
+{
+    RestoreCase test;
+    QVERIFY(test.provider->createWallet(test.paths, QStringLiteral("secret")).ok());
+    QVERIFY(test.write(test.paths.storage, "first"));
+    const auto said = [](LogosWalletProvider& provider, WalletPaths paths, const QString& password = {}) {
+        paths.password = password;
+        const QString now = walletFailureCode(provider.connect(paths).failure);
+        std::optional<WalletFailure> later;
+        provider.connectAsync(paths, [&later](WalletSession session) { later = session.failure; });
+        [&] { QTRY_VERIFY(later.has_value()); }();
+        return later && walletFailureCode(*later) == now ? now : QStringLiteral("differs");
+    };
+    // While it is shown a second Basecamp neither opens, confirms nor replaces it.
+    LogosModules otherModules;
+    LogosWalletProvider other(&otherModules);
+    QCOMPARE(said(other, test.paths), QStringLiteral("phrase_unconfirmed"));
+    QVERIFY(!other.confirmPhrase(test.paths));
+    WalletPaths instead = test.paths;
+    instead.replaceUnconfirmed = true;
+    QCOMPARE(other.createWallet(instead, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
+    QCOMPARE(otherModules.lez_core.createAsyncCalls, 0);
+
+    test.provider.reset();
+    LogosModules modules;
+    LogosWalletProvider next(&modules);
+    QCOMPARE(said(next, test.paths), QStringLiteral("phrase_unconfirmed"));
+    QCOMPARE(said(next, test.paths, QStringLiteral("secret")), QStringLiteral("phrase_unconfirmed"));
+    QCOMPARE(modules.lez_core.openCalls, 0);
+    // Only who was told so replaces it, and it is kept.
+    QCOMPARE(next.createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::WalletExists);
+    const auto text = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    QCOMPARE(text(test.paths.storage), QByteArray("first"));
+    QVERIFY(next.createWallet(instead, QStringLiteral("secret")).ok());
+    const QDir folder = QFileInfo(test.paths.storage).dir();
+    const QStringList kept = folder.entryList({ QStringLiteral("storage.json.unfinished-*") });
+    QCOMPARE(kept.size(), 1);
+    QCOMPARE(text(folder.filePath(kept.first())), QByteArray("first"));
+    // The new one is asked about as well, until somebody has its phrase.
+    QVERIFY(test.write(test.paths.storage));
+    QCOMPARE(said(next, test.paths), QStringLiteral("phrase_unconfirmed"));
+    QVERIFY(next.confirmPhrase(test.paths));
+    QCOMPARE(said(next, test.paths), QString());
+
+    // Whoever restores has the phrase.
+    RestoreCase restored;
+    QVERIFY(restored.write(unconfirmedPhrasePath(restored.paths.storage)));
+    restored.modules.lez_core.lastSyncedBlock = 90;
+    restored.modules.lez_core.restores = { { 0, 3 } };
+    QCOMPARE(restored.run(), WalletFailure::ReopenNeeded);
+    QVERIFY(!QFile::exists(unconfirmedPhrasePath(restored.paths.storage)));
+}
+
+// As on a full disk. Only saving writes the file of a new wallet.
+void LogosWalletProviderTest::walletThatCannotBeSavedStaysUnfinished()
+{
+    RestoreCase test;
+    test.modules.lez_core.saveResult = 1;
+    const WalletCreation made = test.provider->createWallet(test.paths, QStringLiteral("secret"));
+    QCOMPARE(made.failure, WalletFailure::SaveFailed);
+    QCOMPARE(made.mnemonic, test.modules.lez_core.mnemonic);
+    QVERIFY(test.unfinished());
+    // Also after its phrase was confirmed, and no other copy makes one while it is open.
+    QVERIFY(test.provider->confirmPhrase(test.paths));
+    QVERIFY(test.unfinished());
+    LogosModules otherModules;
+    LogosWalletProvider other(&otherModules);
+    QCOMPARE(other.createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
+}
+
+// The wallet module was lost or busy, which isn't a refusal.
+void LogosWalletProviderTest::noAnswerWhileMakingAWalletIsNoRefusal()
+{
+    RestoreCase test;
+    test.modules.lez_core.mnemonic.clear();
+    test.modules.lez_core.silent = true;
+    QCOMPARE(test.provider->createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::RestartNeeded);
+    QVERIFY(test.unfinished());
+    LogosModules otherModules;
+    LogosWalletProvider other(&otherModules);
+    QCOMPARE(other.createWallet(test.paths, QStringLiteral("secret")).failure, WalletFailure::RestoreRunning);
+
+    // After a real refusal nothing is open, also in the place of an unfinished one.
+    RestoreCase refused;
+    QVERIFY(refused.write(unfinishedRestorePath(refused.paths.storage)));
+    refused.modules.lez_core.mnemonic.clear();
+    QCOMPARE(refused.provider->createWallet(refused.paths, QStringLiteral("secret")).failure, WalletFailure::CreateFailed);
+    QVERIFY(!refused.unfinished());
+    QVERIFY(other.createWallet(refused.paths, QStringLiteral("secret")).ok());
+}
+
+void LogosWalletProviderTest::controllerAsksAboutAnUnconfirmedPhrase()
+{
+    RestoreCase test;
+    const QString application = QStringLiteral("WalletPhraseTest");
+    qputenv("LEE_WALLET_HOME_DIR", QFileInfo(test.paths.storage).path().toLocal8Bit());
+    const auto reset = qScopeGuard([&application] {
+        qunsetenv("LEE_WALLET_HOME_DIR");
+        QSettings(QStringLiteral("Logos"), application).clear();
+    });
+    const QString note = unconfirmedPhrasePath(test.paths.storage);
+    QVERIFY(test.write(test.paths.storage) && test.write(note));
+    FakeWalletProvider provider;
+    WalletController controller(provider, application);
+    QCOMPARE(controller.state().syncError, QStringLiteral("phrase_unconfirmed"));
+    QVERIFY(controller.state().walletExists);
+    controller.start();
+    QTest::qWait(20);
+    QCOMPARE(provider.connectCalls, 0);
+    controller.createDefaultWallet(QStringLiteral("secret"));
+    QVERIFY(provider.lastPaths.replaceUnconfirmed);
+    // Another copy is showing it: nothing is opened.
+    provider.confirmResult = false;
+    QVERIFY(!controller.confirmPhrase());
+    QCOMPARE(controller.state().syncError, QStringLiteral("restore_running"));
+    provider.confirmResult = true;
+    QVERIFY(controller.confirmPhrase());
+    QCOMPARE(provider.lastPaths.storage, test.paths.storage);
+    controller.createDefaultWallet(QStringLiteral("secret"));
+    QVERIFY(!provider.lastPaths.replaceUnconfirmed);
+
+    // One that appears later, from another app.
+    FakeWalletProvider later;
+    later.connectResult.failure = WalletFailure::PhraseUnconfirmed;
+    QVERIFY(QFile::remove(note));
+    WalletController started(later, application);
+    QVERIFY(started.state().syncError.isEmpty());
+    started.open();
+    QTRY_COMPARE(started.state().syncError, QStringLiteral("phrase_unconfirmed"));
+    QCOMPARE(started.state().syncStatus, QStringLiteral("closed"));
+    QVERIFY(started.state().walletExists);
+
+    // It couldn't be saved: the phrase is shown, and why.
+    FakeWalletProvider full;
+    QVERIFY(QFile::remove(test.paths.storage));
+    full.createWalletResult.mnemonic = QStringLiteral("one two three");
+    full.createWalletResult.failure = WalletFailure::SaveFailed;
+    WalletController unsaved(full, application);
+    QCOMPARE(unsaved.createDefaultWallet(QStringLiteral("secret")), QStringLiteral("one two three"));
+    QCOMPARE(unsaved.state().syncError, QStringLiteral("save_failed"));
+
+    // A wallet that was there when a restore was asked for is unlocked next.
+    FakeWalletProvider there;
+    WalletController restores(there, application);
+    QVERIFY(!restores.state().walletExists);
+    QVERIFY(restores.restoreWallet(QStringLiteral("secret"), PHRASE));
+    there.pendingRestore(WalletFailure::WalletExists);
+    QCOMPARE(restores.state().syncError, QStringLiteral("wallet_exists"));
+    QVERIFY(restores.state().walletExists);
 }
 
 // A second copy that started before the search there broke off.

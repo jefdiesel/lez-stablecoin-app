@@ -247,7 +247,9 @@ Item {
                                 root.showError(qsTr("Incorrect wallet password. Try again."))
                             else if (root.wallet.openExistingWithPassword)
                                 unlockWalletDialog.open()
-                        } else if (root.wallet.syncError.startsWith("reopen_needed") || root.wallet.syncError === "restore_unfinished")
+                        } else if (root.wallet.syncError === "phrase_unconfirmed")
+                            createWalletDialog.open()
+                        else if (root.wallet.syncError.startsWith("reopen_needed") || root.wallet.syncError === "restore_unfinished")
                             root.showError(createWalletDialog.explainRestore(root.wallet.syncError))
                         else
                             root.showError(root.wallet.syncError
@@ -349,7 +351,7 @@ Item {
         Accessible.name: qsTr("Connect wallet")
 
         onClicked: {
-            if (root.wallet && root.wallet.walletExists)
+            if (root.wallet && root.wallet.walletExists && root.wallet.syncError !== "phrase_unconfirmed")
                 root.openWallet()
             else
                 createWalletDialog.open()
@@ -882,6 +884,21 @@ Item {
         }
 
         onCopyRequested: function(text) { root.copyToClipboard(text) }
+        onPhraseConfirmed: {
+            if (!root.wallet || !root.wallet.confirmRecoveryPhrase)
+                return
+            const opens = createWalletDialog.unconfirmed
+            root.watchResult(root.wallet.confirmRecoveryPhrase(), function(confirmed) {
+                if (!opens)
+                    return
+                if (!confirmed) {
+                    createWalletDialog.errorText = createWalletDialog.explainRestore("restore_running")
+                    return
+                }
+                createWalletDialog.close()
+                root.openWallet()
+            }, function(error) { createWalletDialog.errorText = String(error) })
+        }
         onCancelSyncRequested: {
             root.waitingForWallet = false
             root.busy = false

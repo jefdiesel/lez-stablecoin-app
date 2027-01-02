@@ -103,6 +103,13 @@ WalletAccountModel* AmmUiBackend::accountModel() const
     return m_walletController->accountModel();
 }
 
+bool AmmUiBackend::confirmRecoveryPhrase()
+{
+    const bool confirmed = m_walletController->confirmPhrase();
+    syncWalletState();
+    return confirmed;
+}
+
 QString AmmUiBackend::createNewDefault(QString password)
 {
     const QPointer<AmmUiBackend> guard(this);

@@ -80,10 +80,14 @@ public:
     QString createWallet(const QString& configPath,
                          const QString& storagePath,
                          const QString& password);
+    // The person has the phrase that createWallet() gave, or wants to use that wallet without.
+    bool confirmPhrase();
     // Makes the wallet of a recovery phrase. The state says "restoring" until it is found, then
     // goes on like an opening, or "closed" with the reason in syncError.
     // Without a password after a restore that found its wallet: searches that one deeper.
     bool restoreWallet(const QString& password, const QString& mnemonic);
+    // Where a restored wallet goes.
+    QString defaultStoragePath() const;
     bool open(const QString& password = {}, bool requirePasswordCheck = false);
     void cancelSync();
     void disconnect();
@@ -94,7 +98,6 @@ signals:
 private:
     static QString defaultWalletHome();
     QString defaultConfigPath() const;
-    QString defaultStoragePath() const;
 
     void openOnStartup();
     bool beginOpen(const QString& config, const QString& storage,
@@ -123,6 +126,8 @@ private:
     bool m_started = false;
     // A restore found the wallet, and the next start opens it.
     bool m_restored = false;
+    // It was said that nobody confirmed the phrase of the wallet here. Only then is another made in its place.
+    bool m_unconfirmed = false;
     QVector<WalletAccount> m_accounts;
     QStringList m_accountIdentities;
     QStringList m_reserved;

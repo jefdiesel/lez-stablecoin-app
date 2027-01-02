@@ -366,9 +366,10 @@ Newest last. Each entry is what was decided and why.
     in `STABLECOIN_PROGRAM_IMAGES`; without them only the network's own token can move to private,
     and the screen says so. Nothing is sent before that is checked. The price: if one of them is upgraded, the private way stops until the module
     knows the new image. The public way goes on. The oracle is only read. The clock program has
-    no published image and another one on every network, so it is the one exception: it is only
-    asked for the time, and the network runs its own code for it. Before each release a test reads all
-    of them from the public testnet by this list.
+    another build on every network. The module knows the public testnet's and that of a local
+    LEZ v0.4.1. If a network changes its clock, minting and withdrawing from private accounts stop
+    before the first step, and the screen says why. Before each release a test reads all of them from
+    the public testnet by this list.
 57. **Recovery is the wallet's own.** All accounts come from the recovery phrase, in the wallet's
     tree: each layer is filled before the next, for public and private accounts apart. The app adds
     no derivation of its own. The tree doesn't take the program's address as an input, which
@@ -656,3 +657,15 @@ Newest last. Each entry is what was decided and why.
 94. **The note of a finished action goes, the money doesn't.** What is left on a position's accounts
     stays visible on the Privacy page and can be moved from there, and the accounts stay marked as
     private.
+95. **A new wallet isn't finished until somebody says that they have its phrase.** The phrase is shown
+    once and can't be shown again. If Basecamp ends meanwhile, the next start doesn't open the wallet
+    but says so, and offers two things: open it, for who has the words, or make another. The first one is
+    then kept beside it under another name. While the phrase is on the screen, other apps and other
+    copies of Basecamp neither open nor replace that wallet.
+96. **A wallet that can't be saved says so beside its phrase.** Only saving writes its file. On a full
+    disk the words are all there is, so the page says to write them down and to restore from them
+    later. No answer from the wallet module while it makes a wallet isn't a refusal: the app asks
+    for a restart.
+97. **"Restored" is noted for the one wallet that is restored, before the search starts.** The app asks
+    before the first public use of an account of such a wallet. Before, the note went to whichever
+    wallet was opened next.

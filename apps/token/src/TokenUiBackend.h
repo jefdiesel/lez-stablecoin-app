@@ -43,6 +43,7 @@ public slots:
     void refreshBalances() override;
     QString getBalance(QString accountIdHex, bool isPublic) override;
     QString createNewDefault(QString password) override;
+    bool confirmRecoveryPhrase() override;
     QString createNew(QString configPath, QString storagePath, QString password) override;
     bool openExisting() override;
     bool openExistingWithPassword(QString password) override;

@@ -31,6 +31,8 @@ enum class WalletFailure {
     OtherPhrase,
     // A wallet whose restore didn't get to the end, or whose phrase was never shown.
     Unfinished,
+    // Nobody said that they have the phrase of this wallet, as when Basecamp ended with it on the screen.
+    PhraseUnconfirmed,
 };
 
 QString walletFailureCode(WalletFailure failure);
@@ -41,6 +43,9 @@ struct WalletPaths {
     // Empty for an unencrypted storage.
     QString password;
     bool requirePasswordCheck = false;
+    // Making a wallet: whoever asks was told that the phrase of the one here was never confirmed,
+    // and wants another. That one is kept under another name.
+    bool replaceUnconfirmed = false;
 };
 
 struct WalletAccountRead {
@@ -71,6 +76,10 @@ bool balanceLess(QString left, QString right);
 QString unfinishedRestorePath(const QString& storage);
 // Held while a wallet is being restored there.
 QString restoreLockPath(const QString& storage);
+// Beside a new wallet from before its phrase is shown until somebody says that they have it.
+QString unconfirmedPhrasePath(const QString& storage);
+// There is a wallet with such a note.
+bool phraseIsUnconfirmed(const QString& storage);
 // The settings a wallet is restored with. They exist for a moment, and name an address that is
 // gone after the restore.
 QString restoreSettingsPath(const QString& storage);
@@ -150,6 +159,9 @@ public:
                               ProgressCallback progress = {}) = 0;
     virtual WalletCreation createWallet(const WalletPaths& paths,
                                         const QString& password) = 0;
+    // The person has the phrase of the wallet made here. False: another copy is still showing it, or
+    // the note can't be removed.
+    virtual bool confirmPhrase(const WalletPaths& paths) = 0;
     // How many layers the last restore searched. It ends after 2^(layers - 2) unused accounts in a row.
     virtual unsigned searchedDepth() const { return 0; }
     // Makes the wallet of a recovery phrase and finds its accounts on the chain, which reads

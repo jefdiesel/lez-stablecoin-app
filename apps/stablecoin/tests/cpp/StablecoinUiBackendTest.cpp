@@ -5,10 +5,12 @@
 #include "WalletController.h"
 #include "logos_sdk.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QScopeGuard>
 #include <QSettings>
 
 #include <csignal>
@@ -31,6 +33,7 @@ extern bool walletBalancesUnread;
 extern bool walletPayerUnread;
 extern bool walletMeFunded;
 extern bool walletMeRich;
+extern WalletFailure walletRestoreEnd;
 extern QMap<QString, bool> walletOthers;
 
 namespace {
@@ -67,6 +70,14 @@ QStringList damagedFiles()
     for (const QString& name : file.absoluteDir().entryList({ file.fileName() + QStringLiteral(".damaged-*") }))
         found << file.absoluteDir().filePath(name);
     return found;
+}
+
+// The wallet of these tests was restored here.
+void cameFromItsPhrase()
+{
+    const QString file = QFileInfo(qEnvironmentVariable("LEE_WALLET_HOME_DIR")).canonicalFilePath() + QStringLiteral("/storage.json");
+    QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).setValue(QStringLiteral("restored/")
+        + QString::fromLatin1(QCryptographicHash::hash(file.toUtf8(), QCryptographicHash::Sha256).toHex()), true);
 }
 
 struct App {
@@ -2195,10 +2206,50 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 9000);
     }
 
+    // The note belongs to the wallet that was restored, and not to whichever opens next.
+    void aRestoreMarksItsOwnWalletOnly()
+    {
+        const QString words = QStringLiteral("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
+        QTemporaryDir other;
+        const QByteArray before = qgetenv("LEE_WALLET_HOME_DIR");
+        qputenv("LEE_WALLET_HOME_DIR", other.filePath(QStringLiteral("wallet")).toLocal8Bit());
+        const auto reset = qScopeGuard([&before] {
+            qputenv("LEE_WALLET_HOME_DIR", before);
+            walletRestoreEnd = WalletFailure::CapabilityUnavailable;
+        });
+        const auto marks = [] {
+            QSettings saved(QStringLiteral("Logos"), QStringLiteral("StablecoinUI"));
+            saved.beginGroup(QStringLiteral("restored"));
+            return saved.childKeys();
+        };
+        const QStringList was = marks();
+        const auto restore = [&](WalletFailure end) {
+            walletRestoreEnd = end;
+            StablecoinUiBackend backend;
+            backend.setModules(logos.get());
+            backend.onContextReady();
+            backend.restoreWallet(QStringLiteral("secret"), words);
+        };
+        // Nothing came of it, or there is a wallet that wasn't touched.
+        for (const WalletFailure end : { WalletFailure::CapabilityUnavailable, WalletFailure::WalletExists }) {
+            restore(end);
+            QCOMPARE(marks(), was);
+        }
+        restore(WalletFailure::ReopenNeeded);
+        QStringList now = marks();
+        for (const QString& key : was)
+            now.removeAll(key);
+        QCOMPARE(now.size(), 1);
+        QFile made(other.filePath(QStringLiteral("wallet/storage.json")));
+        QVERIFY(made.open(QIODevice::WriteOnly));
+        QCOMPARE(now.first(), QString::fromLatin1(QCryptographicHash::hash(
+            QFileInfo(made.fileName()).canonicalFilePath().toUtf8(), QCryptographicHash::Sha256).toHex()));
+    }
+
     // In a wallet that came from its phrase no account is known, whatever it holds.
     void afterARestoreEveryAccountIsAskedAboutOnce()
     {
-        QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).setValue(QStringLiteral("restoring"), true);
+        cameFromItsPhrase();
         App app(*logos);
         QVariantMap request = app.agreed("deposit", 50, 0);
         const QVariantMap answer = app.backend->startOperation(request);
@@ -2215,7 +2266,7 @@ private slots:
     void aPrivateActionAnswersNothingAboutPublicAccounts()
     {
         const QString own = savings();
-        QSettings(QStringLiteral("Logos"), QStringLiteral("StablecoinUI")).setValue(QStringLiteral("restoring"), true);
+        cameFromItsPhrase();
         App app(*logos);
         QCOMPARE(app.start(app.agreedPrivately("open", 300, 0, own)), QString());
         QTRY_COMPARE_WITH_TIMEOUT(app.state(), QStringLiteral("done"), 20000);
@@ -2632,6 +2683,9 @@ private slots:
         QCOMPARE(request.value(QStringLiteral("payerId")).toString(), app.backend->property("feePayerId").toString());
         QVariantMap otherPayer = request;
         otherPayer[QStringLiteral("payerId")] = QStringLiteral("another");
+        QCOMPARE(app.start(otherPayer), QStringLiteral("claim_payer_changed"));
+        // None was shown, as when the position's own account gets the fee first.
+        otherPayer[QStringLiteral("payerId")] = QString();
         QCOMPARE(app.start(otherPayer), QStringLiteral("claim_payer_changed"));
         module.rows = { FakeLiquidationModule::auction(ME, 80) };
         QCOMPARE(app.start(request), QStringLiteral("claim_changed"));
