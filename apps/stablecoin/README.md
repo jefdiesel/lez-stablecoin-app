@@ -203,6 +203,10 @@ and closes from them, and every transaction is written down with what the accoun
 and compares. Use a published phrase, never your own. `e2e/suites/stablecoin-app-private.sh`
 runs both.
 
+`tests/phrase.mjs` cuts off the making of a wallet, one start of Basecamp per part: killed with the
+new phrase on the screen, a second Basecamp beside it, a full disk, a restore killed while it searches.
+`e2e/suites/stablecoin-app-wallet.sh` runs them, except for the full disk.
+
 `tests/newcomer.mjs` is the first mint of a wallet that never held the stablecoin.
 `tests/local-newcomer.sh` makes that wallet on the running local chain; start Basecamp with
 the `basecamp.env` it writes.

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # What the stablecoin app's suites share: Basecamp with the app, a protocol of their own and the
-# journey named in $tests, one of apps/stablecoin/tests. Source it after e2e_init.
+# journey named in $tests, one of apps/stablecoin/tests, or none if it is empty. Source it after e2e_init.
 
 # The Basecamp release for this LEZ testnet.
 BASECAMP="github:logos-co/logos-basecamp/0.4.2#bin-bundle-dir-inspector"
@@ -86,6 +86,7 @@ start_basecamp() {
   [ -d "$1/user" ] || cp -R "$user" "$1/user"
   env HOME="$1/home" XDG_CONFIG_HOME="$1/config" XDG_DATA_HOME="$1/data" XDG_CACHE_HOME="$1/cache" \
     XDG_STATE_HOME="$1/state" TMPDIR="${TMPDIR:-/tmp}" LEE_WALLET_HOME_DIR="$2" \
+    LOGOS_INSTANCE_ID="$(basename "$work")-$(basename "$1")" QML_INSPECTOR_PORT="$port" \
     QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 LD_LIBRARY_PATH="$bundle/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     "$bundle/bin/LogosBasecamp" --user-dir "$1/user" -platform offscreen >>"$output/basecamp.log" 2>&1 &
   basecamp_pid=$!
@@ -100,10 +101,17 @@ stop_basecamp() {
   wait "$basecamp_pid" 2>/dev/null || true
   basecamp_pid=""
 }
+# end_tree <pid>: ends a process and everything below it at once, also when it is stopped.
+end_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do end_tree "$child"; done
+  kill -KILL "$1" 2>/dev/null || true
+}
 # journey <file> <wallet folder>: one of apps/stablecoin/tests, over the Basecamp that runs.
 journey() {
   LEE_WALLET_HOME_DIR="$2" STABLECOIN_E2E_WALLET="$(command -v wallet)" STABLECOIN_E2E_PASSWORD="${LEE_WALLET_PASSWORD:-}" \
     STABLECOIN_E2E_OUTPUT="$output" node "$repo_root/apps/stablecoin/tests/$1"
 }
+[ -n "$tests" ] || return 0
 start_basecamp "$work/first" "$chain/wallet"
 journey "$tests" "$chain/wallet"

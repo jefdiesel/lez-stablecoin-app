@@ -32,13 +32,6 @@ tests=private.mjs
 export PRIVATE_COLLATERAL="${PRIVATE_COLLATERAL:-900000000}" PRIVATE_MINT="${PRIVATE_MINT:-100000000}"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/stablecoin-app.sh"
 
-# end_tree <pid>: ends a process and everything below it at once, also when it is stopped.
-end_tree() {
-  local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do end_tree "$child"; done
-  kill -KILL "$1" 2>/dev/null || true
-}
-
 echo "# A laptop that sleeps while a transaction is on its way"
 export STABLECOIN_E2E_BASECAMP_PID="$basecamp_pid"
 PRIVATE_PART=asleep journey private.mjs "$chain/wallet"
