@@ -113,6 +113,7 @@ damaged file is kept, as `StablecoinUI.transactions.damaged-<time>` or with a si
   the one that brings it back, and the page says that it stays.
 - **A private balance can show a little too little.** The network sets aside more for a fee than it takes.
   After a private account paid one, the wallet shows the rest only after that account's next payment.
+  On the testnet that was about 3.2 million per account. The Privacy page says so below the balance.
 - **A restore reads the whole chain, and starts over if it is interrupted.** Until it finishes,
   a throwaway wallet stands in the wallet's folder. Don't use another program with that folder meanwhile.
 - **Use a wallet in one place only.** A copy that doesn't know what another copy did makes private

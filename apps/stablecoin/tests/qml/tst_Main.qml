@@ -542,6 +542,16 @@ Item {
                 verify(!shown("stableOpenSubmit").enabled)
             }
         }
+        function test_the_private_balance_says_that_part_of_a_fee_comes_later() {
+            open()
+            shown("stablePrivacyTab").click()
+            tryVerify(function() { return shown("stablePrivateNative") !== null })
+            verify(shown("stablePrivateNativeLater").text.indexOf("only after the same account's next payment") > 0)
+            // Nothing read yet: no number, and no word about one.
+            fake.privateFunds = {}
+            tryVerify(function() { return shown("stablePrivateNative") === null && shown("stablePrivateNativeLater") === null })
+        }
+
         function test_moving_to_private_shows_what_it_takes_first() {
             fake.privateFunds = Object.assign({}, fake.privateFunds, { exposed: [{ id: "openAccount", native: "0", collateral: "500", stablecoin: "" }] })
             fake.estimate = { status: "ok", estimatedFee: "5", transactions: "2", proofs: "2", steps: [{ name: "back", proof: true }, { name: "unlock", proof: true }] }

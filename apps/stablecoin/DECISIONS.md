@@ -670,3 +670,9 @@ Newest last. Each entry is what was decided and why.
 97. **"Restored" is noted for the one wallet that is restored, before the search starts.** The app asks
     before the first public use of an account of such a wallet. Before, the note went to whichever
     wallet was opened next.
+98. **The Privacy page says that part of a fee comes back later.** The network sets aside more for a
+    private fee than it takes, and sends the rest to a one-time address of the payer. The wallet
+    finds it there and uses it in that account's next payment, but leaves it out of the balance.
+    `lez_core` can't list it, so the app can't name the amount. On the testnet it was 6,475,655
+    after the first run: 3,237,515 and 3,238,140 on two accounts, as the receipts of `caf485c3` and
+    `c87eb237` say. Everything else on the page added up, account by account.

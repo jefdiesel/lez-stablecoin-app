@@ -83,6 +83,12 @@ ColumnLayout {
                     value: T.amount(root.funds.native)
                     full: T.clean(root.funds.native)
                 }
+                // The wallet has no way to say how much that is.
+                Say {
+                    objectName: "stablePrivateNativeLater"
+                    visible: root.known
+                    text: qsTr("The network gives part of each fee back. That part shows here only after the same account's next payment.")
+                }
                 LogosNotice {
                     Layout.fillWidth: true
                     shown: root.backend !== null && T.clean(root.backend.privateError) !== ""
