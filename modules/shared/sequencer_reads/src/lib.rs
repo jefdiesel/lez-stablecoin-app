@@ -227,10 +227,31 @@ fn read_account(request: &PublicAccountRequest, config: Option<WalletConfig>) ->
 pub fn deployed_program(
     program: AccountId,
     pinned: Option<ProgramId>,
+    state: impl FnMut(AccountId) -> Result<Vec<u8>, ReadError>,
+) -> ReadResult {
+    checked_program(program, pinned.as_ref().map(core::slice::from_ref), state)
+}
+
+/// [`deployed_program`] if its image is one of `images`, for a program that has another build on
+/// each network. Without any image it is always refused.
+///
+/// # Errors
+/// As [`deployed_program`].
+pub fn deployed_program_of(
+    program: AccountId,
+    images: &[ProgramId],
+    state: impl FnMut(AccountId) -> Result<Vec<u8>, ReadError>,
+) -> ReadResult {
+    checked_program(program, Some(images), state)
+}
+
+fn checked_program(
+    program: AccountId,
+    images: Option<&[ProgramId]>,
     mut state: impl FnMut(AccountId) -> Result<Vec<u8>, ReadError>,
 ) -> ReadResult {
     let header = ProgramHeader::from_loader_actor_state(&state(program)?).ok_or(NO_PROGRAM)?;
-    if pinned.is_some_and(|image_id| image_id != header.image_id) {
+    if images.is_some_and(|images| !images.contains(&header.image_id)) {
         return Err(NOT_PINNED);
     }
     let mut bytecode = Vec::new();
@@ -256,7 +277,7 @@ pub fn deployed_program(
     Ok(json!({
         "imageIdHex": hex::encode(image_id.map(u32::to_le_bytes).concat()),
         "elf": hex::encode(binary.encode()),
-        "pinned": pinned.is_some(),
+        "pinned": images.is_some(),
     }))
 }
 
@@ -269,8 +290,29 @@ pub fn read_program(
     pinned: Option<ProgramId>,
     wallet_config: &str,
 ) -> ReadResult {
+    let images = pinned.as_ref().map(core::slice::from_ref);
+    read_checked_program(request, images, wallet_config)
+}
+
+/// [`deployed_program_of`] from a sequencer, part by part.
+///
+/// # Errors
+/// As [`read_program`].
+pub fn read_program_of(
+    request: &PublicAccountRequest,
+    images: &[ProgramId],
+    wallet_config: &str,
+) -> ReadResult {
+    read_checked_program(request, Some(images), wallet_config)
+}
+
+fn read_checked_program(
+    request: &PublicAccountRequest,
+    images: Option<&[ProgramId]>,
+    wallet_config: &str,
+) -> ReadResult {
     let program = account_id(&request.id).ok_or(ReadError("invalid_account_id"))?;
-    deployed_program(program, pinned, |account| {
+    checked_program(program, images, |account| {
         let response = rpc(
             &request.sequencer,
             self::wallet_config(wallet_config),
@@ -779,7 +821,7 @@ mod tests {
             program_first_segment: id(2),
             immutable: true,
         };
-        let read_pinned = |header: ProgramHeader, second: ProgramSegment, pinned| {
+        let states = |header: ProgramHeader, second: ProgramSegment| {
             let states = [
                 (id(1), header.to_loader_actor_state()),
                 (id(2), part(&elf[..60], Some(id(3))).to_loader_actor_state()),
@@ -788,11 +830,13 @@ mod tests {
             if std::env::var_os("SHOW_PROGRAM").is_some() {
                 println!("{states:?}");
             }
-            deployed_program(id(1), pinned, |account| {
+            move |account| {
                 let found = states.iter().find(|(id, _)| *id == account);
                 Ok(found.map(|(_, state)| state.clone()).unwrap_or_default())
-            })
+            }
         };
+        let read_pinned =
+            |header, second, pinned| deployed_program(id(1), pinned, states(header, second));
         let read = |header, second| read_pinned(header, second, None);
         let program = read(header(image_id), part(&elf[60..], None)).expect("the program");
         let expected = hex::encode(ProgramBinary::new(&elf, V1COMPAT_ELF).encode());
@@ -822,6 +866,22 @@ mod tests {
         let pinned = read_pinned(header(image_id), part(&elf[60..], None), Some(image_id));
         assert_eq!(pinned.expect("the program")["pinned"], true);
         assert_eq!(program["pinned"], false);
+        // Of several builds one is enough, and none known means none is taken.
+        let read_of = |images: &[ProgramId]| {
+            deployed_program_of(
+                id(1),
+                images,
+                states(header(image_id), part(&elf[60..], None)),
+            )
+        };
+        let one = read_of(&[[7; 8], image_id]).expect("the program");
+        assert_eq!(
+            (&one["elf"], &one["pinned"]),
+            (&program["elf"], &json!(true))
+        );
+        for others in [&[][..], &[[7; 8], [8; 8]][..]] {
+            assert_eq!(read_of(others), Err(NOT_PINNED));
+        }
         let text = program["imageIdHex"].as_str().expect("text");
         assert_eq!(super::image_id(text), Some(image_id));
         // Parts in a circle end.
