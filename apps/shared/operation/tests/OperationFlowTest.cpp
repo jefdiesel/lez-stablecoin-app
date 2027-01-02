@@ -619,6 +619,29 @@ private slots:
         QCOMPARE(sent, (QStringList { QStringLiteral("repay"), QStringLiteral("withdraw") }));
     }
 
+    // A laptop that slept: the first answers after it are missing, because its network isn't back yet.
+    void timeAsleepIsNotTheSilenceOfTheNetwork()
+    {
+        int sent = 0, asked = 0;
+        bool awake = false;
+        OperationFlow flow(calls([&](const QString& step) { ++sent; return ok(step); }, [&](const QString&) {
+            if (!awake)
+                return receipt(QStringLiteral("pending"));
+            return ++asked < 3 ? QVariantMap() : receipt(QStringLiteral("applied"));
+        }));
+        flow.pollMilliseconds = 5;
+        flow.patienceMilliseconds = 400;
+        QStringList seen;
+        connect(&flow, &OperationFlow::changed, this, [&] { seen << state(flow); });
+        flow.start(QStringLiteral("mint"), QStringLiteral("owner"), { QStringLiteral("mint") });
+        QTest::qWait(20);
+        QTest::qSleep(600);
+        awake = true;
+        QTRY_COMPARE(state(flow), QStringLiteral("done"));
+        QVERIFY2(!seen.contains(QStringLiteral("unknown")), qPrintable(seen.join(QLatin1Char(' '))));
+        QCOMPARE(sent, 1);
+    }
+
     // The amounts weren't checked for that long, and the user may have left.
     void pastTheLimitTheNextStepIsNotSent()
     {

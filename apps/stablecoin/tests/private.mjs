@@ -1,6 +1,8 @@
 // The private way through the app, against a local chain: money goes to private accounts, a
 // position is opened and closed from them, and everything is private again in the end.
 // Environment as for positions.mjs. PRIVATE_PART picks one part: looks, small, fund, open, change or close.
+// asleep, cut and woken need STABLECOIN_E2E_BASECAMP_PID, the process of Basecamp, and run only when
+// asked for: cut leaves it stopped with a mint on its way, and woken wants a new Basecamp after it.
 // PRIVATE_MARGIN is how many thousandths more than the debt there must be to close at once.
 //
 // Every transaction and what the accounts held before and after are written to
@@ -282,6 +284,102 @@ part("change", "a position changes from private accounts", async (app) => {
   await note({ funds: now });
   equal(BigInt(now.collateral), BigInt(before.collateral) + tenth, "the private collateral");
   equal(chainBalance(owner), 0n, "chain: nothing waits on the account");
+});
+
+// Everything of Basecamp, as when a laptop goes to sleep: the app, its module and the wallet.
+function signalBasecamp(what) {
+  const tree = (pid) => {
+    let below = "";
+    try { below = execFileSync("pgrep", ["-P", pid], { encoding: "utf8" }); } catch { /* none */ }
+    return [pid, ...below.split("\n").filter(Boolean).flatMap(tree)];
+  };
+  for (const pid of tree(process.env.STABLECOIN_E2E_BASECAMP_PID)) process.kill(Number(pid), what);
+}
+// Begins a mint and stops everything while its last transaction is out. That one lands meanwhile.
+async function sleepDuringAMint(app, milliseconds) {
+  await enter(app);
+  await tab(app, "stablePositionsTab");
+  const before = await settled(app);
+  const owner = before.owners[0];
+  const was = chainPosition(owner).normalizedDebt;
+  const root = await waitShown(app, "stablecoinApp");
+  await evaluate(app, root, `(function () { show("position", ${JSON.stringify(owner)}); return true })()`);
+  await click(app, "stableAction_mint");
+  await readNotice(app);
+  await type(app, "stableAmount", ASLEEP);
+  await waitShown(app, "stablePrivateSteps", 300000);
+  await click(app, "stableOperationSubmit", 300000);
+  let flow;
+  await app.waitFor(async () => {
+    flow = await backend(app, "backend.flow");
+    if (flow.kind !== "mint" || flow.state !== "running" || flow.current !== flow.steps.length - 1 || flow.steps[flow.current].status !== "pending")
+      throw new Error(`${flow.kind} ${flow.state} ${flow.current}`);
+  }, { timeout: PATIENCE, interval: 50, description: "the mint to be sent" });
+  signalBasecamp("SIGSTOP");
+  const since = Date.now();
+  const transaction = flow.steps[flow.current].transactionId;
+  while (chainPosition(owner).normalizedDebt === was) {
+    if (Date.now() - since > 600000) throw new Error("chain: the mint didn't land");
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  await new Promise((r) => setTimeout(r, Math.max(0, milliseconds - (Date.now() - since))));
+  await note({ asleep: Math.round((Date.now() - since) / 1000), owner, transaction, was: String(was), before });
+  return { owner, was, transaction, before };
+}
+async function mintedOnce(app, { owner, was, transaction, before }, flow) {
+  equal(flow.state, "done", "app: the mint");
+  equal(flow.steps.at(-1).transactionId, transaction, "app: the transaction");
+  await blocksPass(4);
+  const more = chainPosition(owner).normalizedDebt - BigInt(was);
+  if (more > BigInt(ASLEEP) || more < (BigInt(ASLEEP) * 99n) / 100n) throw new Error(`chain: the debt grew by ${more}, not once by ${ASLEEP}`);
+  const now = await settled(app);
+  equal(BigInt(now.stablecoin), BigInt(before.stablecoin) + BigInt(ASLEEP), "the private stablecoins");
+  equal((now.unfinished || []).length, 0, "unfinished actions");
+}
+// Watches without a click. Until the app knows, nothing else may be sent for this position.
+async function findsOut(app, owner) {
+  const seen = [];
+  let flow, offered = false;
+  await app.waitFor(async () => {
+    flow = await backend(app, "backend.flow");
+    const says = `${flow.state} ${flow.error || ""}`.trim();
+    if (seen.at(-1) !== says) seen.push(says);
+    if (flow.state === "unknown" && flow.ownerId === owner) {
+      const button = await shown(app, "stableAction_mint");
+      if (button !== null && await evaluate(app, button, "enabled") === true && (await backend(app, "backend.flow")).state === "unknown")
+        offered = true;
+    }
+    if (flow.state !== "done" && flow.state !== "failed") throw new Error(says);
+  }, { timeout: 600000, interval: 100, description: "the app to find out by itself" });
+  await note({ seen });
+  equal(offered, false, "app: a second mint is offered before the first is known");
+  return { flow, seen };
+}
+const ASLEEP = String(BigInt(MINT) / 10n);
+
+part("asleep", "a laptop that slept finds its mint by itself", async (app) => {
+  // Longer than the three minutes after which a silent network counts as no confirmation.
+  const slept = await sleepDuringAMint(app, 200000);
+  signalBasecamp("SIGCONT");
+  const { flow, seen } = await findsOut(app, slept.owner);
+  await shot(app, "private-asleep");
+  equal(seen.some((says) => says.startsWith("unknown")), false, `app: unsure after waking (${seen.join(" | ")})`);
+  await mintedOnce(app, slept, flow);
+});
+
+part("cut", "Basecamp ends while it sleeps and a mint lands", async (app) => {
+  await sleepDuringAMint(app, 0);
+});
+
+part("woken", "after a restart the app finds that mint by itself", async (app) => {
+  const slept = JSON.parse(await readFile(log, "utf8")).findLast((entry) => entry.asleep !== undefined);
+  await openApp(app);
+  await app.waitFor(async () => {
+    if (!(await backend(app, "backend.flow")).state) throw new Error("nothing yet");
+  }, { timeout: 180000, interval: 100, description: "the mint to be remembered" });
+  const { flow } = await findsOut(app, slept.owner);
+  await shot(app, "private-woken");
+  await mintedOnce(app, slept, flow);
 });
 
 part("close", "the position closes, and nothing stays public", async (app) => {

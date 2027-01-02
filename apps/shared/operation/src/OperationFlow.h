@@ -119,6 +119,7 @@ signals:
 private:
     void submitCurrent();
     void poll();
+    void askAgainIn(int milliseconds);
     // Asks `resume`. True when there is nothing else to ask now.
     bool resumes();
     void applied(const QString& feePaid);
@@ -160,6 +161,8 @@ private:
     qint64 m_sentAt = 0;
     // When the sequencer last said that it still waits, or when it was sent.
     qint64 m_heardAt = 0;
+    // When the next question was due.
+    qint64 m_dueAt = 0;
     // The height after it was sent; 0 while not known.
     int m_sentBlock = 0;
     // Started here and not taken up from a record: the user is waiting for the rest.

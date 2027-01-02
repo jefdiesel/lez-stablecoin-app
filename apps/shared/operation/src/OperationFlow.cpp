@@ -317,7 +317,7 @@ void OperationFlow::submitCurrent()
         readNoncesAfter();
         if (session != m_session)
             return;
-        m_timer.start(pollMilliseconds);
+        askAgainIn(pollMilliseconds);
         emit changed();
     } else if (unknown) {
         m_calls.save(m_context, record());
@@ -361,7 +361,7 @@ bool OperationFlow::resumes()
     const bool changes = working != m_working;
     m_working = working;
     if (working)
-        m_timer.start(pollMilliseconds);
+        askAgainIn(pollMilliseconds);
     if (changes) {
         m_error = working ? QStringLiteral("still_working") : QStringLiteral("restored");
         emit changed();
@@ -369,9 +369,20 @@ bool OperationFlow::resumes()
     return working || session != m_session;
 }
 
+void OperationFlow::askAgainIn(int milliseconds)
+{
+    m_dueAt = QDateTime::currentMSecsSinceEpoch() + milliseconds;
+    m_timer.start(milliseconds);
+}
+
 void OperationFlow::poll()
 {
     const quint64 session = m_session;
+    // Far later than it was due: this computer slept, or the app stood still. Then it was the app
+    // that didn't ask, not the network that was silent. What was sent can be in a block by now.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - m_dueAt >= patienceMilliseconds / 4)
+        m_heardAt = now;
     if (resumes())
         return;
     QVariantMap receipt;
@@ -455,7 +466,7 @@ void OperationFlow::poll()
         leaveOpen(QStringLiteral("inclusion_timeout"), text(receipt, "error"));
         return;
     }
-    m_timer.start(isUnknown() ? pollMilliseconds * UNKNOWN_POLL_FACTOR : pollMilliseconds);
+    askAgainIn(isUnknown() ? pollMilliseconds * UNKNOWN_POLL_FACTOR : pollMilliseconds);
     if (QVariantMap now = value(); isUnknown() || now != m_told) {
         m_told = std::move(now);
         emit changed();
@@ -501,7 +512,7 @@ void OperationFlow::leaveOpen(const QString& error, const QString& reason)
     m_state = QStringLiteral("unknown");
     m_error = error;
     m_reason = reason;
-    m_timer.start(pollMilliseconds);
+    askAgainIn(pollMilliseconds);
     emit changed();
 }
 
