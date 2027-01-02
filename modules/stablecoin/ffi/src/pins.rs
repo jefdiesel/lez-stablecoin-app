@@ -49,7 +49,11 @@ pub(crate) fn image_of(
         let (address, image) = entry.split_once('=').ok_or_else(invalid)?;
         let address = address.trim();
         let address = account_id_from_hex(address, "program id")
-            .or_else(|_| address.parse::<AccountId>().map_err(|error| error.to_string()))
+            .or_else(|_| {
+                address
+                    .parse::<AccountId>()
+                    .map_err(|error| error.to_string())
+            })
             .map_err(|_| invalid())?;
         let image = image_id(image.trim()).ok_or_else(invalid)?;
         if address == program {
