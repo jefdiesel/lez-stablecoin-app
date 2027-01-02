@@ -28,8 +28,8 @@ const KNOWN: [(&str, &str); 2] = [
     ),
 ];
 
-/// The code of the network's clock. It is at the same address on every network, and each network has
-/// a build of its own, so there are several.
+/// The code of the network's clock. It is at the same address on every network, and each network
+/// has a build of its own, so there are several.
 const CLOCKS: [&str; 2] = [
     // Logos's public testnet, read on 1 January 2027.
     "f867a36a4a5fed88fc460ff86981aeaaa6cbcf5a266c0af66f3f58dd00b5e72d",
@@ -103,8 +103,8 @@ pub(crate) fn images_to_run(
 }
 
 /// A known stablecoin goes with the token program it was set up with. Which one that is stands in
-/// the stablecoin's own account, and that comes from a node. The network's clock is neither of them,
-/// of any deployment.
+/// the stablecoin's own account, and that comes from a node. The network's clock is neither of
+/// them, of any deployment.
 ///
 /// # Errors
 /// `program_not_known` if the node names another.

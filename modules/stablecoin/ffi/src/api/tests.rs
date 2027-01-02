@@ -192,11 +192,21 @@ fn closing_a_position_uses_only_the_owner_and_requires_a_settled_position() {
     assert_eq!(
         close_position_plan(request(Position {
             normalized_debt_amount: 1,
-            ..position
+            ..position.clone()
         }))
         .unwrap_err()
         .code(),
         "position_has_debt"
+    );
+    // The network's clock is no token program, whoever's stablecoin this is.
+    assert_eq!(
+        close_position_plan(request(Position {
+            token_program_id: clock_actor().program_account_id,
+            ..position
+        }))
+        .unwrap_err()
+        .code(),
+        "program_not_known"
     );
 }
 
