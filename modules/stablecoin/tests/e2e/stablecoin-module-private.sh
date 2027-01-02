@@ -158,13 +158,20 @@ echo "# As little money, and as little known, as after a restore on the public t
 # What the position's account and the largest private one held there on 1 January 2027, when the
 # closing was refused for its fees. The public account that paid for all of this pays here too.
 native() { ask accountFunds '{accountIds: [$id]}' --arg id "$1" | jq -r '.accounts[0].native'; }
+synced_native() { module_call syncPrivateAccounts >/dev/null && native "$1"; }
+take() {
+  answer="$(ask transferFunds '{asset: "native", fromId: $from, toId: $to, signerId: $to, feePayerId: $to, amount: $much}' \
+    --arg from "$1" --arg to "$payer" --arg much "$2")"
+  [ "$(field .status)" = ok ] || stop "taking money from $1"
+}
 leave() {
   local have
+  # What a private account's last fee left unused shows only after its next payment.
   have="$(native "$1")"
-  answer="$(ask transferFunds '{asset: "native", fromId: $from, toId: $to, signerId: $to, feePayerId: $to, amount: $much}' \
-    --arg from "$1" --arg to "$payer" --arg much "$((have - $2))")"
-  [ "$(field .status)" = ok ] || stop "taking money from $1"
-  synced_native() { module_call syncPrivateAccounts >/dev/null && native "$1"; }
+  take "$1" 1
+  changed() { [ "$(synced_native "$1")" != "$2" ] && echo yes; }
+  eventually "$1 has paid once more" yes changed "$1" "$have"
+  take "$1" "$(($(native "$1") - $2))"
   eventually "what $1 holds" "$2" synced_native "$1"
 }
 module_call syncPrivateAccounts >/dev/null
