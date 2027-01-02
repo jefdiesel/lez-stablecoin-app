@@ -28,6 +28,11 @@ new_folder() {
   cp "$chain/wallet/wallet_config.json" "$here/wallet/"
 }
 part() { PHRASE_PART="$1" journey phrase.mjs "$here/wallet"; }
+# What the wallet in the folder holds. Its file alone says nothing: an open wallet saves it again.
+accounts() {
+  LEE_WALLET_HOME_DIR="$here/wallet" wallet account list </dev/null 2>/dev/null \
+    | grep -oE '(Public|Private)/[1-9A-HJ-NP-Za-km-z]{32,}' | sort
+}
 restart() {
   stop_basecamp
   start_basecamp "$here" "$here/wallet"
@@ -66,7 +71,8 @@ new_folder shared
 start_basecamp "$here" "$here/wallet"
 part make
 first_pid="$basecamp_pid"
-made="$(sha256sum "$here/wallet/storage.json")"
+made="$(accounts)"
+[ -n "$made" ] || { echo "the first wallet has no accounts to compare" >&2; exit 1; }
 port=$((first_port + 1))
 export QML_INSPECTOR_PORT="$port"
 start_basecamp "$work/beside" "$here/wallet"
@@ -75,7 +81,7 @@ stop_basecamp
 basecamp_pid="$first_pid"
 port="$first_port"
 export QML_INSPECTOR_PORT="$port"
-[ "$made" = "$(sha256sum "$here/wallet/storage.json")" ] || { echo "the first wallet's file was changed" >&2; exit 1; }
+[ "$made" = "$(accounts)" ] || { echo "another wallet is in the place of the first" >&2; exit 1; }
 stop_basecamp
 
 echo "# Killed while a restore searches"

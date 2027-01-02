@@ -227,7 +227,7 @@ QString WalletController::createWallet(const QString& configPath,
         qWarning() << "WalletController: wallet creation failed"
                    << walletFailureCode(creation.failure);
         if (creation.failure == WalletFailure::RestartNeeded || creation.failure == WalletFailure::RestoreRunning
-            || creation.failure == WalletFailure::WalletExists) {
+            || creation.failure == WalletFailure::WalletExists || creation.failure == WalletFailure::FolderUnwritable) {
             m_state.syncError = walletFailureCode(creation.failure);
             // So that connecting asks for its password and doesn't offer to make one again.
             if (creation.failure == WalletFailure::WalletExists)

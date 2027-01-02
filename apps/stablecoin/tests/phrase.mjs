@@ -48,7 +48,7 @@ async function confirm(app) {
 
 async function says(app, name, pattern) {
   const id = await waitShown(app, name);
-  const text = await evaluate(app, id, "message !== undefined ? message : text");
+  const text = await evaluate(app, id, name === "walletUnconfirmedText" ? "text" : "message");
   if (!pattern.test(text)) throw new Error(`${name} says: ${text}`);
 }
 

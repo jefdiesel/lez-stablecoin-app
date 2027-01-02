@@ -1170,6 +1170,14 @@ void LogosWalletProviderTest::controllerAsksAboutAnUnconfirmedPhrase()
     QCOMPARE(unsaved.createDefaultWallet(QStringLiteral("secret")), QStringLiteral("one two three"));
     QCOMPARE(unsaved.state().syncError, QStringLiteral("save_failed"));
 
+    // Nothing was begun, and the page can say why.
+    FakeWalletProvider unwritable;
+    unwritable.createWalletResult = {};
+    unwritable.createWalletResult.failure = WalletFailure::FolderUnwritable;
+    WalletController stopped(unwritable, application);
+    QVERIFY(stopped.createDefaultWallet(QStringLiteral("secret")).isEmpty());
+    QCOMPARE(stopped.state().syncError, QStringLiteral("folder_unwritable"));
+
     // A wallet that was there when a restore was asked for is unlocked next.
     FakeWalletProvider there;
     WalletController restores(there, application);
